@@ -8,3 +8,7 @@ packages/office-pptx/vendor/packages/pptx-engine/src/vendor/mtx/LICENSE whitespa
 packages/** -text
 scripts/dsh-runtime-licenses/** -text
 scripts/vendor-licenses/** -text
+
+# Preserve upstream license bytes and whitespace inside generated JS strings.
+packages/markdown-editor/vendor/gpt-mermaid/LICENSES/packages/iconv-lite-0.6.3.txt whitespace=-blank-at-eof
+packages/markdown-editor/vendor/gpt-mermaid/gpt-mermaid.runtime.min.mjs whitespace=-blank-at-eol

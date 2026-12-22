@@ -10,7 +10,12 @@ test('diagram and DOCX browser graphs retain Mermaid without WaveDrom or its eva
     bundle: true, splitting: true, format: 'esm', platform: 'browser', outdir: 'output/diagrams',
     write: false, metafile: true});
   const inputs = Object.keys(result.metafile.inputs);
-  assert.ok(inputs.some(input => input.includes('/node_modules/mermaid/')));
+  const runtime = 'vendor/gpt-mermaid/gpt-mermaid.runtime.min.mjs';
+  assert.ok(inputs.includes(runtime));
+  assert.ok(inputs.includes('vendor/gpt-mermaid/gpt-mermaid.esm.mjs'));
+  assert.ok(!inputs.some(input => input.includes('/node_modules/mermaid/')), 'avoid shipping two runtimes');
+  const renderer = result.metafile.inputs['src/adapters/mermaidRenderer.ts'];
+  assert.ok(renderer.imports.some(entry => entry.path === runtime && entry.kind === 'dynamic-import'));
   assert.deepEqual(inputs.filter(input => /(?:\/wavedrom(?:\/|\.)|\/node_modules\/(?:bit-field|logidrom|onml|tspan|json5)\/)/u.test(input)), []);
 });
 
@@ -23,6 +28,7 @@ test('declared runtime dependencies and lockfile drop the exclusive WaveDrom pac
     assert.equal(lock.packages[''].dependencies[name], undefined, name);
     assert.equal(lock.packages[`node_modules/${name}`], undefined, name);
   }
-  assert.equal(pkg.dependencies.mermaid, lock.packages[''].dependencies.mermaid);
+  assert.equal(pkg.dependencies.mermaid, undefined);
+  assert.equal(lock.packages['node_modules/mermaid'], undefined);
   assert.equal(pkg.dependencies.katex, lock.packages[''].dependencies.katex);
 });

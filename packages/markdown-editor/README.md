@@ -29,7 +29,9 @@ npm --prefix packages/markdown-editor run verify:vendor
 - React / React DOM 19、lucide-react、dompurify、diff 和项目已有 DSH Markdown renderer。
 - `@tiptap/{core,react,pm,starter-kit,markdown,extensions,extension-table,extension-list,extension-code-block,extension-image,extension-link,extension-paragraph,extension-mathematics,suggestion}`：3.31.0；根现有 Tiptap 扩展一起对齐。React optional bubble-menu / floating-menu 同样 3.31.0，避免精确 peer 冲突。
 - `@codemirror/autocomplete` 6.20.3、commands 6.11.0、language 6.12.4、search 6.7.2、state 6.7.4、view 6.43.11、lang-markdown 6.5.2；lang-json 6.0.2 为同时安装的上游依赖。
-- mermaid 11.17.2、katex 0.16.47、`@types/katex` 0.16.8。
+- katex 0.16.47、`@types/katex` 0.16.8。
+
+图表按需加载本地 [gpt-mermaid 1.0.2](vendor/gpt-mermaid/NOTICE.md) 和配套的 Mermaid 12.3.0 运行时。同步与验收方法见 [Mermaid 渲染说明](../../docs/implementation/mermaid-diagrams.md)。
 
 导出局部依赖由本包 `package.json` / `package-lock.json` 精确锁定，`npm ci --prefix packages/markdown-editor` 安装，不改变根依赖：html-to-image 1.11.13、pdf-lib 1.17.1、jszip 3.10.1、fast-xml-parser 5.3.4、utif2 4.1.0；生成工具 esbuild 0.25.12。编辑器点击导出后才加载相关模块。
 

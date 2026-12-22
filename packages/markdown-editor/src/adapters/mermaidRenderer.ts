@@ -1,4 +1,3 @@
-import type { Mermaid, MermaidConfig } from 'mermaid';
 import type { DiagramResult } from '../genoffice/editor/diagrams';
 import type { DiagramTheme } from './diagramTheme';
 
@@ -8,66 +7,82 @@ export const MERMAID_TEMPLATE = [
   '    B -->|通过| C[完成]', '    B -->|调整| A', '```',
 ].join('\n');
 
-// The neutral hierarchy of beautiful-mermaid's zinc themes inspired this
-// adaptation. Colors and configuration are Project Mind's own; keep Mermaid's
-// complete syntax rather than replacing it with a subset renderer.
-export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
-  const dark = theme === 'dark';
-  const colors = dark
-    ? { background: '#202124', text: '#eeece6', surface: '#2c2e32', border: '#777973', line: '#a5aaa5', accent: '#80b7e9', soft: '#283a4a', note: '#35342c' }
-    : { background: '#fbfbfa', text: '#37352f', surface: '#f3f2ee', border: '#98958c', line: '#77736b', accent: '#1976c9', soft: '#edf4fa', note: '#f6f1e4' };
+// Keep the upstream rounded geometry and directional contrast, in graphite.
+// Set both Mermaid's theme and the post-processor's flowchart variables.
+function graphiteTheme(dark: boolean) {
+  const node = dark ? '#303236' : '#f6f8fa';
+  const paper = dark ? '#242629' : '#ffffff';
+  const text = dark ? '#e7e9eb' : '#1f2328';
+  const border = dark ? '#73777e' : '#aeb4bb';
+  const line = dark ? '#b0b5bc' : '#646b73';
+  const emphasis = dark ? '#d2d6db' : '#505860';
   return {
-    startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-    theme: 'base', htmlLabels: false,
-    fontFamily: 'SF Pro Text, -apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif',
-    themeVariables: {
-      darkMode: dark, background: colors.background, fontSize: '15px',
-      primaryColor: colors.surface, primaryTextColor: colors.text, primaryBorderColor: colors.border,
-      secondaryColor: colors.soft, secondaryTextColor: colors.text, secondaryBorderColor: colors.accent,
-      tertiaryColor: colors.background, tertiaryTextColor: colors.text, tertiaryBorderColor: colors.border,
-      lineColor: colors.line, textColor: colors.text, mainBkg: colors.surface,
-      nodeBorder: colors.border, clusterBkg: colors.background, clusterBorder: colors.border,
-      edgeLabelBackground: colors.background, titleColor: colors.text,
-      actorBkg: colors.surface, actorBorder: colors.border, actorTextColor: colors.text,
-      actorLineColor: colors.line, signalColor: colors.line, signalTextColor: colors.text,
-      labelBoxBkgColor: colors.soft, labelBoxBorderColor: colors.border, labelTextColor: colors.text,
-      loopTextColor: colors.text, noteBkgColor: colors.note, noteBorderColor: colors.border,
-      noteTextColor: colors.text, activationBkgColor: colors.soft, activationBorderColor: colors.accent,
-    },
-    flowchart: { htmlLabels: false, curve: 'basis', nodeSpacing: 32, rankSpacing: 48, padding: 16 },
-    sequence: { actorMargin: 48, boxMargin: 12, messageMargin: 32, noteMargin: 12, wrap: true },
+    background: dark ? '#202124' : '#ffffff',
+    primaryColor: node, primaryBorderColor: border, primaryTextColor: text,
+    secondaryColor: paper, secondaryBorderColor: line, secondaryTextColor: text,
+    tertiaryColor: paper, tertiaryBorderColor: border, tertiaryTextColor: text,
+    mainBkg: node, nodeBkg: node, nodeBorder: border, nodeTextColor: text,
+    clusterBkg: paper, clusterBorder: border, edgeLabelBackground: paper,
+    textColor: text, titleColor: text, lineColor: line, arrowheadColor: line,
+    flowchartNodeColor: node, flowchartNodeBorderColor: border, flowchartTextColor: text,
+    flowchartDecisionColor: paper, flowchartLineColor: line,
+    flowchartEdgeLabelColor: paper, flowchartEdgeLabelBorderColor: border,
+    gptMermaidLineRight: emphasis, gptMermaidLineDown: emphasis,
+    gptMermaidLineLeft: line, gptMermaidLineUp: line,
+    actorBkg: node, actorBorder: border, actorTextColor: text, actorLineColor: line,
+    signalColor: line, signalTextColor: text, labelBoxBkgColor: paper,
+    labelBoxBorderColor: border, labelTextColor: text, loopTextColor: text,
+    sectionBkgColor: paper, sectionBkgColor2: node, taskBkgColor: node,
+    taskBorderColor: border, taskTextColor: text, taskTextOutsideColor: text,
+    activeTaskBkgColor: node, activeTaskBorderColor: line,
+    doneTaskBkgColor: paper, doneTaskBorderColor: border,
+    noteBkgColor: node, noteBorderColor: border, noteTextColor: text,
   };
 }
 
-let loading: Promise<Mermaid> | null = null;
-export function loadMermaid(): Promise<Mermaid> {
-  loading ??= import('mermaid').then(({ default: mermaid }) => mermaid).catch(error => {
-    loading = null;
-    throw error;
-  });
-  return loading;
+// Both modules are local assets. Use only the SVG API; the upstream page
+// scanner, global stylesheet and classic-script loader must stay inactive.
+export async function loadMermaid() {
+  return (await import('../../vendor/gpt-mermaid/gpt-mermaid.runtime.min.mjs')).default;
 }
 
-let renderSeq = 0;
-let rendering: Promise<unknown> = Promise.resolve();
-export function renderMermaid(source: string, theme: DiagramTheme = 'light'): Promise<DiagramResult> {
-  // Mermaid's configuration is global. Hold initialize + render together so
-  // concurrent dark previews and light exports cannot change each other's ink.
-  const next = rendering.then(async (): Promise<DiagramResult> => {
-    try {
-      const mermaid = await loadMermaid();
-      const config = mermaidConfig(theme);
-      mermaid.initialize(config);
-      const { svg } = await mermaid.render(`md-mermaid-${++renderSeq}`, source);
-      // A standalone SVG/image has no host surface. Carry its paper as well as
-      // its ink so dark labels remain legible in every container and decoder.
-      const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
-      root.style.backgroundColor = String(mermaid.mermaidAPI.getConfig().themeVariables.background ?? config.themeVariables.background);
-      return { ok: true, svg: root.outerHTML };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+export async function renderMermaid(source: string, theme: DiagramTheme = 'light'): Promise<DiagramResult> {
+  try {
+    const [runtime, { renderSvg }] = await Promise.all([
+      loadMermaid(), import('../../vendor/gpt-mermaid/gpt-mermaid.esm.mjs'),
+    ]);
+    const dark = theme === 'dark';
+    const themeVariables = graphiteTheme(dark);
+    // renderSvg serializes initialize + render per runtime. An export can use
+    // light ink while an editor requests the dark palette without racing it.
+    const { svg, width, height } = await renderSvg(source, {
+      runtime, preset: dark ? 'nord' : 'github', autoInjectStyles: false,
+      adaptiveLayout: { maxWidth: 640, maxHeight: 900, gap: 44 },
+      themeVariables,
+    });
+    const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+    // This runtime already emits scoped theme CSS. Remove the extra global
+    // compatibility sheet before embedding multiple SVGs in an editor.
+    root.querySelector('style#mgpt-global-theme')?.remove();
+    // Upstream assumes its own scrollable canvas. Let inline previews and
+    // printed diagrams shrink to the document column without cropping.
+    root.style.removeProperty('max-width');
+    // Layout can leave near-zero origins such as 1.45e-11. Document
+    // rasterizers read decimal viewBox coordinates, including for DOCX.
+    const box = root.getAttribute('viewBox')?.split(/[\s,]+/).map(Number);
+    if (box) {
+      root.setAttribute('viewBox', box.map(n => Math.abs(n) < 1e-6 ? 0 : n).join(' '));
     }
-  });
-  rendering = next;
-  return next;
+    root.setAttribute('data-diagram-paper', theme);
+    root.style.backgroundColor = themeVariables.background;
+    // Match the 12 px table body in both editors. Scale the whole diagram
+    // from the preset's 14 px grid so label bounds and ports stay aligned.
+    const scale = 12 / 14;
+    root.setAttribute('width', String(width * scale));
+    root.setAttribute('height', String(height * scale));
+    root.style.setProperty('--diagram-width', width * scale + 'px');
+    return { ok: true, svg: root.outerHTML };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }

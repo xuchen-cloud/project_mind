@@ -1,18 +1,13 @@
+import './fixtures/svgGeometry';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { MarkdownEditor } from '../../../src/components/markdown/MarkdownEditor';
-import mermaidRenderer from 'mermaid';
+import mermaidRenderer from '../vendor/gpt-mermaid/gpt-mermaid.runtime.min.mjs';
 import { SafeMarkdownPreview } from '../src/adapters/SafeMarkdownPreview';
 function Preview({ value }: { value: string; [key: string]: unknown }) {
   return <div className="mind-markdown__preview"><SafeMarkdownPreview text={value} resources={{}} /></div>;
 }
 
-// jsdom has no SVG layout. The real renderers still parse and generate their
-// SVG; the one headless browser round checks the actual geometry.
-beforeAll(() => {
-  Object.defineProperty(SVGElement.prototype, 'getBBox', { configurable: true, value() { return { x: 0, y: 0, width: 80, height: 24 }; } });
-  Object.defineProperty(SVGElement.prototype, 'getComputedTextLength', { configurable: true, value() { return 80; } });
-});
 afterEach(() => vi.restoreAllMocks());
 
 const mermaid = 'flowchart LR\n  A[开始] --> B[完成]';

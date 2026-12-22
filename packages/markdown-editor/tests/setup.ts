@@ -18,4 +18,9 @@ Object.defineProperty(HTMLIFrameElement.prototype,'contentDocument',{configurabl
 }});
 Range.prototype.getClientRects = function () { return [] as unknown as DOMRectList; };
 Range.prototype.getBoundingClientRect = function () { return new DOMRect(); };
-afterEach(cleanup);
+afterEach(async () => {
+  cleanup();
+  // Tiptap defers destruction for a tick to allow React remounts. Let its
+  // plugin views detach before Vitest disposes the jsdom window.
+  await new Promise(resolve => setTimeout(resolve, 1));
+});

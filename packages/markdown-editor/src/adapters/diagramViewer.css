@@ -1,0 +1,108 @@
+/* Rendered diagrams sit on the page, with no code-block chrome. Source
+   editing and ordinary fenced code keep their existing toolbar and surface. */
+.rich-editor__surface pre.rich-editor__mermaid.pm-diagram-reading,
+.mind-markdown .md-codeblock.md-diagram-collapsed {
+  background: transparent; border: 0; border-radius: 0; padding: 0;
+  overflow: visible; box-shadow: none;
+}
+.pm-diagram-frame:not([hidden]) {
+  /* Keep the pointer inside the frame all the way from a node to the
+     controls, including for a short diagram in a wide document. */
+  display: block; position: relative; box-sizing: border-box; margin-inline: auto;
+  width: fit-content; min-width: min(100%, 268px); max-width: 100%;
+  padding-block: 28px 2px;
+}
+.mind-markdown .pm-diagram-frame .md-diagram-preview { padding: 0; }
+/* The SVG carries its own paper for exports and isolated decoding. */
+.pm-diagram-frame svg[data-diagram-paper="light"] { background-color: transparent !important; }
+.pm-diagram-frame svg {
+  display: block; margin-inline: auto; width: calc(var(--diagram-width) * var(--md-zoom, 1));
+}
+.pm-diagram-frame .pm-diagram-tools {
+  position: absolute; inset: 0 2px auto auto; z-index: 1;
+  display: flex; align-items: center; gap: 1px; padding: 2px; max-width: 100%;
+  border: 1px solid var(--color-border, #e3e4e6); border-radius: 8px;
+  background: var(--color-bg, white); box-shadow: 0 2px 8px #0000000b;
+  opacity: 0; pointer-events: none; transform: translateY(2px);
+  transition: opacity .12s ease .16s, transform .12s ease .16s;
+}
+.pm-diagram-frame .pm-diagram-tools[role="group"] :is(button, select) {
+  display: block; min-width: 0; height: 28px; margin: 0; padding: 0 9px;
+  border: 0; border-radius: 5px; background: transparent; box-shadow: none;
+  font: 12px/1.4 var(--font-ui, sans-serif); color: var(--color-text-muted, #535862);
+  cursor: pointer; white-space: nowrap;
+}
+.pm-diagram-frame .pm-diagram-tools[role="group"] select { width: 88px; padding-inline: 5px 0; }
+.pm-diagram-frame .pm-diagram-tools select:disabled { cursor: default; }
+.pm-diagram-frame .pm-diagram-tools :is(button, select):enabled:hover {
+  background: var(--color-bg-subtle, #f4f5f6); color: var(--color-text-primary, #222);
+}
+.pm-diagram-tools :is(button, select):focus-visible { outline: 2px solid var(--color-accent, #2563eb); }
+.pm-diagram-frame:is(:hover, :has(:focus-visible), :has(select:focus)) .pm-diagram-tools {
+  opacity: 1; pointer-events: auto; transform: none; transition-delay: 0s;
+}
+@media (hover: none) {
+  .pm-diagram-frame:not([hidden]) { padding-block-start: 36px; }
+  .pm-diagram-frame .pm-diagram-tools[role="group"] :is(button, select) { height: 34px; }
+  .pm-diagram-frame .pm-diagram-tools { opacity: 1; pointer-events: auto; transform: none; transition-delay: 0s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-diagram-frame .pm-diagram-tools { transition: none; transform: none; }
+}
+@media print { .pm-diagram-frame .pm-diagram-tools, .pm-diagram-viewer[open] { display: none; } }
+
+.pm-diagram-viewer {
+  box-sizing: border-box; width: calc(100vw - 48px); height: calc(100vh - 48px);
+  max-width: 1600px; max-height: 1100px; padding: 0; margin: auto;
+  border: 1px solid var(--color-border, #dddde2); border-radius: 16px;
+  background: #fff; color: #29292e; box-shadow: 0 24px 100px #0004;
+  overflow: hidden; overscroll-behavior: contain;
+}
+.pm-diagram-viewer[open] { display: flex; flex-direction: column; }
+.pm-diagram-viewer::backdrop { background: #18182099; backdrop-filter: blur(4px); }
+.pm-diagram-viewer header {
+  display: flex; align-items: center; justify-content: center;
+  gap: 8px; padding: 12px; border-bottom: 1px solid var(--color-border, #dddde2);
+}
+.pm-diagram-viewer button {
+  border: 1px solid var(--color-border, #dddde2); border-radius: 7px;
+  background: var(--color-bg, #fff); color: var(--color-text-primary, #29292e);
+  padding: 7px 12px; cursor: pointer; font: 13px/1.4 var(--font-ui, sans-serif);
+}
+.pm-diagram-viewer button:hover { background: var(--color-bg-subtle, #ededf2); }
+.pm-diagram-viewer output { min-width: 48px; text-align: center; font: 13px monospace; }
+.pm-diagram-viewer-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  overflow: clip; touch-action: none; cursor: grab; outline-offset: -4px;
+}
+.pm-diagram-viewer-stage:active { cursor: grabbing; }
+.pm-diagram-viewer img { max-width: none; max-height: none; user-select: none; pointer-events: none; flex: none; }
+.pm-diagram-viewer button:focus-visible { outline: 2px solid var(--color-accent, #2563eb); outline-offset: 2px; }
+.pm-diagram-viewer[data-theme="dark"] { background: #202124; color: #eeeef2; }
+@media (max-width: 600px) {
+  .pm-diagram-viewer { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .pm-diagram-viewer header { gap: 4px; padding: 10px 4px; flex-wrap: wrap; }
+  .pm-diagram-viewer button { padding: 6px; }
+}
+
+.pm-diagram-viewer header { position: relative; }
+.pm-diagram-copy::after {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 1px 3px 7px;
+  border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+.pm-diagram-copy-menu {
+  display: grid; position: absolute; inset: calc(100% + 3px) auto auto 50%; z-index: 2;
+  transform: translateX(-50%); padding: 4px; min-width: 140px;
+  background: var(--color-bg, white); color: var(--color-text-primary, #29292e);
+  border: 1px solid var(--color-border, #dddde2); border-radius: 9px;
+  box-shadow: 0 5px 18px #0001;
+}
+.pm-diagram-copy-menu.pm-diagram-copy-above { top: auto; bottom: calc(100% + 3px); }
+.pm-diagram-frame:has(.pm-diagram-copy-menu) .pm-diagram-tools,
+.pm-diagram-frame:has(.pm-diagram-copy:is([aria-busy], [data-feedback])) .pm-diagram-tools {
+  opacity: 1; pointer-events: auto; transform: none; transition-delay: 0s;
+}
+.pm-diagram-frame .pm-diagram-tools[role="group"] .pm-diagram-copy-menu button,
+.pm-diagram-viewer .pm-diagram-copy-menu button {
+  height: 30px; text-align: start; white-space: nowrap; border: 0; padding: 0 9px;
+}

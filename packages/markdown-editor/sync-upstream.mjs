@@ -75,7 +75,31 @@ for (const entry of lock.files) {
     content=content.replace('[diagramLang, source]', '[diagramLang, source, theme]');
     content=content.replace('className="md-diagram-error"', 'role="alert" className="md-diagram-error"');
     content=content.replace('role="button"', 'aria-label="编辑图表源码" role="button"');
+    // Tiptap initializes its selection in the first block even without focus.
+    content=content.replace('setCaretInside(from >= pos', 'setCaretInside(editor.isEditable && editor.isFocused && from >= pos');
+    content=content.replace("editor.on('selectionUpdate', update)", "editor.on('selectionUpdate', update)\n    editor.on('focus', update)");
+    content=content.replace("editor.off('selectionUpdate', update)", "editor.off('selectionUpdate', update)\n      editor.off('focus', update)");
+    // Reuse the editor's language picker without displaying the normal
+    // code toolbar when the diagram is collapsed.
+    const picker = content.match(/        <Dropdown\n[\s\S]*?\n        \/>/)?.[0];
+    if (!picker) throw Error('Code block language picker changed upstream');
+    content=content.replace(picker,'        {languagePicker}');
+    content=content.replace('  return (\n    <NodeViewWrapper', `  const languagePicker = (
+${picker.replace(/^    /gm, '')}
+  )
 
+  return (
+    <NodeViewWrapper`);
+    content=content.replace('      <div className="md-codeblock-bar"', '      {showSource && <div className="md-codeblock-bar"');
+    content=content.replace('      </div>\n      {copyError', '        {hasPicture && <button type="button" onClick={() => setCaretInside(false)}>预览图表</button>}\n      </div>}\n      {copyError');
+    content=content.replace('if (pos === undefined || !editor.isEditable) return', 'if (pos === undefined) return\n    setCaretInside(true)\n    if (!editor.isEditable) return');
+    content=content.replace('  const copy = () => {', "  const copy = () => {\n    setCopyError('')");
+    content="import { DiagramFrame } from '../../adapters/DiagramFrame'\n"+content;
+    content=content.replace(/      \{diagram\?\.ok && \(\n(        <div\n[\s\S]*?\n        \/>)/, (_, preview) => `      {diagram?.ok && (
+        <DiagramFrame svg={diagram.svg} source={source}
+          languagePicker={!showSource && languagePicker} onSource={showSource ? undefined : editSource}>
+${preview.replace(/^/gm, '  ')}
+        </DiagramFrame>`);
   }
   if(relative==='editor/blockKeymap.ts')content=content.replace('  addKeyboardShortcuts() {','  addKeyboardShortcuts() {').replace('return {\n', 'const editable = (run: () => boolean) => () => this.editor.isEditable && run()\n    return {\n').replaceAll("() => uiOp(this.editor, { op: 'duplicateBlocks', target: 'selection' })","editable(() => uiOp(this.editor, { op: 'duplicateBlocks', target: 'selection' }))").replace("() => uiOp(this.editor, { op: 'deleteBlocks', target: 'selection' })","editable(() => uiOp(this.editor, { op: 'deleteBlocks', target: 'selection' }))").replace('() => moveSelectedBlocks(this.editor, -1)','editable(() => moveSelectedBlocks(this.editor, -1))').replace('() => moveSelectedBlocks(this.editor, 1)','editable(() => moveSelectedBlocks(this.editor, 1))').replace("'Mod-k': () => {","'Mod-k': () => {\n        if(!this.editor.isEditable)return false");
   if (relative==='editor/mathEdit.ts') {
