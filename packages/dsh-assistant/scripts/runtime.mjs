@@ -1,3 +1,4 @@
+import { installUiModules } from './ui-modules.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -139,6 +140,7 @@ try {
     }
     provideCmdline(host, { args, exit: stop, ready: { onReady(listener) { readyListeners.push(listener); return () => { const index = readyListeners.indexOf(listener); if (index >= 0) readyListeners.splice(index, 1); }; } } });
   });
+  if (embedded && !historyOnly) installUiModules(ctx, dir);
   if (cli) {
     await mindCli;
     if (!ctx.shell || !ctx.sessionController || !ctx.systemPrompt) throw new Error('Native Mind CLI binding requires shell, Session and system prompt services');

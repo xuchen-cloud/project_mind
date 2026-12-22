@@ -15,7 +15,7 @@ import { HtmlBody } from '../upstream/client/ui-sidebar-documentpreview/src/clie
 import { zh as htmlZh } from '../upstream/client/ui-sidebar-documentpreview/src/client/html/locales.ts';
 import { DshSurface, useDshPortal } from '../adapters/surface.jsx';
 const PdfBody = lazy(() => import('../upstream/client/ui-sidebar-documentpreview/src/client/pdf/pdf.tsx').then(module => ({ default: module.PdfBody })));
-const words = { ...imageZh, ...pdfZh, ...htmlZh, copy: '复制', copied: '已复制', 'code.copy': '复制', 'code.copied': '已复制', footnotes: '脚注', 'codeBlock.title': '代码', 'codeBlock.wrap': '自动换行', 'codeBlock.unwrap': '取消换行' };
+const words = { pageUnavailable: '第 {page} 页不在此版本的 {pages} 页内', ...imageZh, ...pdfZh, ...htmlZh, copy: '复制', copied: '已复制', 'code.copy': '复制', 'code.copied': '已复制', footnotes: '脚注', 'codeBlock.title': '代码', 'codeBlock.wrap': '自动换行', 'codeBlock.unwrap': '取消换行' };
 const translate = (dictionary, key, values = {}) => (dictionary[key] ?? words[key] ?? key).replace(/\{(\w+)\}/gu, (_, name) => String(values[name] ?? ''));
 const retainTab = () => {};
 const useResource = () => ({ status: 'live' });

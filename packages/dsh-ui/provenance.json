@@ -330,9 +330,8 @@
       ]
     },
     {
-      "reason": "Keep composer focus, model picker and trajectory controls in the Mind shell.",
+      "reason": "Keep composer focus and model picker in the Mind shell.",
       "paths": [
-        "upstream/client/ui-conversation/src/client/apply.ts",
         "upstream/client/ui-conversation/src/client/input/editor/ComposerContentEditable.tsx",
         "upstream/client/ui-conversation/src/client/input/editor/view-binding.ts",
         "upstream/client/ui-conversation/src/client/skeleton/InputBar.tsx"
@@ -357,7 +356,6 @@
         "upstream/client/ui-sidebar-documentpreview/src/client/image/ImageBody.tsx",
         "upstream/client/ui-sidebar-documentpreview/src/client/markdown/MarkdownBody.tsx",
         "upstream/client/ui-sidebar-documentpreview/src/client/pdf/assets.ts",
-        "upstream/client/ui-sidebar-documentpreview/src/client/pdf/locales.ts",
         "upstream/client/ui-sidebar-documentpreview/src/client/pdf/pdf.tsx"
       ]
     }
@@ -2118,7 +2116,7 @@
     },
     {
       "path": "upstream/client/ui-conversation/src/client/apply.ts",
-      "sha256": "47f1a2d8cb8f09524c2e90ffbfba6e488d8854b069445a8c35775127c4e256a8",
+      "sha256": "62b0459d2ebd51a2bb287d4fbe3c8f0b948e7f88b340c4c8f720c7d729af1b3d",
       "originalSha256": "62b0459d2ebd51a2bb287d4fbe3c8f0b948e7f88b340c4c8f720c7d729af1b3d"
     },
     {
@@ -4538,7 +4536,7 @@
     },
     {
       "path": "upstream/client/ui-sidebar-documentpreview/src/client/pdf/locales.ts",
-      "sha256": "8a6c59103f489a49563ebde685962e19d65eb0b58bdb5ea32d10f5eb0d0470d9",
+      "sha256": "a1e21b1bb6fd52151ecaa2737b402e566b50e3906afe7402ff1f170dc110d319",
       "originalSha256": "a1e21b1bb6fd52151ecaa2737b402e566b50e3906afe7402ff1f170dc110d319"
     },
     {

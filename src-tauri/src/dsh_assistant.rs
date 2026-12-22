@@ -2040,6 +2040,7 @@ fn validate_endpoint(endpoint: &str) -> Result<(), String> {
     if matches!(
         endpoint,
         "remoteAccess/follow" | "sessionStatus/follow" | "sessionStatus/mark" | "toolResults/watch" | "models/catalog" | "$events" | "$events/result" | "mind/session/delete" | "mind/source/prepare" | "mind/source/resolve" | "mind/office-selection/prepare"
+            | "mind/ui-modules/catalog" | "mind/ui-modules/load"
     ) {
         return Ok(());
     }
@@ -2279,6 +2280,22 @@ fn carrier_path(
         || frame["rpcId"].as_str().is_none_or(str::is_empty)
     {
         return Err(TRANSPORT_ERROR.into());
+    }
+    if matches!(endpoint.as_str(), "mind/ui-modules/catalog" | "mind/ui-modules/load") {
+        let request = frame.pointer("/payload/args/request")
+            .and_then(serde_json::Value::as_object).ok_or(TRANSPORT_ERROR)?;
+        let valid = if endpoint == "mind/ui-modules/catalog" {
+            request.is_empty()
+        } else {
+            request.len() == 2
+                && request.get("id").and_then(|v| v.as_str()).is_some_and(|id| (1..=214).contains(&id.len()))
+                && request.get("digest").and_then(|v| v.as_str()).is_some_and(|digest| {
+                    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+        };
+        if !valid {
+            return Err(TRANSPORT_ERROR.into());
+        }
     }
     Ok((
         endpoint,
@@ -2603,7 +2620,7 @@ pub(crate) async fn dsh_assistant_send(
                     let endpoint = value["endpoint"].as_str().ok_or(TRANSPORT_ERROR)?.to_owned();
                     state.authorize_catalog(revision, &endpoint)?;
                     inner.authorize_payload(&endpoint, &value["payload"]).await?;
-                    if matches!(endpoint.as_str(), "session/list" | "session/create" | "session/search" | "mind/session/delete" | "workspace/initializeDefault") {
+                    if matches!(endpoint.as_str(), "mind/ui-modules/catalog" | "mind/ui-modules/load" | "session/list" | "session/create" | "session/search" | "mind/session/delete" | "workspace/initializeDefault") {
                         return Err("此助手接口仅支持请求调用".into());
                     }
                     if matches!(endpoint.as_str(), "$events" | "workspace/follow" | "sessionStatus/follow") {
@@ -3855,6 +3872,28 @@ mod tests {
             b"do not return private",
             &["private".into()]
         ));
+    }
+
+    #[test]
+    fn plugin_ui_accepts_only_bounded_catalog_and_digest_requests() {
+        let request = |method: &str, args: serde_json::Value| {
+            let frame = serde_json::json!({"type":"client-request","method":method,"rpcId":"plugin",
+                "payload":{"args":{"request":args}}});
+            carrier_path(&format!("/api/{method}"), "POST", &serde_json::to_vec(&frame).unwrap())
+        };
+        let catalog = "mind/ui-modules/catalog";
+        let load = "mind/ui-modules/load";
+        assert!(request(catalog, serde_json::json!({})).is_ok());
+        assert!(request(load, serde_json::json!({"id":"@org/ui","digest":"a".repeat(64)})).is_ok());
+        for method in ["mind/ui-modules", "mind/ui-modules/load/extra", "mind/ui-modules/eval", "mind/ui-modules/read"] {
+            assert!(request(method, serde_json::json!({})).is_err());
+        }
+        assert!(request(catalog, serde_json::json!({"path":"file.js"})).is_err());
+        for args in [serde_json::json!({}), serde_json::json!({"id":"foo","digest":"bad"}),
+            serde_json::json!({"id":"foo","digest":"x".repeat(64)}),
+            serde_json::json!({"id":"foo","digest":"a".repeat(64),"url":"https://example.org"})] {
+            assert!(request(load, args).is_err());
+        }
     }
 
     #[test]
