@@ -75,6 +75,7 @@ mod project_root_rename_file_tests;
 pub(crate) mod source_registry;
 pub(crate) mod source_maintenance;
 pub(crate) mod file_versions;
+pub(crate) mod file_history_export;
 pub(crate) mod file_version_metadata;
 mod file_flow_migration;
 #[cfg(test)]
@@ -181,7 +182,7 @@ const VOICE_RECOVERY_SCHEMA_VERSION: i64 = 25;
 const AGENT_FOUNDATION_SCHEMA_VERSION: i64 = 26;
 const RECORD_DOCUMENT_SCHEMA_VERSION: i64 = 28;
 const AGENT_RUNTIME_SCHEMA_VERSION: i64 = 29;
-const CURRENT_SCHEMA_VERSION: i64 = 43;
+const CURRENT_SCHEMA_VERSION: i64 = 44;
 const PROJECT_KIND_NORMAL: &str = "normal";
 const AI_CAPABILITIES: [&str; 3] = ["default", "image_default", "assistant_default"];
 const RICH_TEXT_FONT_PRESETS: [&str; 4] = [
@@ -458,9 +459,12 @@ impl Database {
         if initial_schema_version == CURRENT_SCHEMA_VERSION {
             return Ok(());
         }
-        if initial_schema_version == 42 {
+        if matches!(initial_schema_version, 42 | 43) {
             let tx = self.conn.unchecked_transaction()?;
-            self.ensure_ai_provider_groups()?;
+            if initial_schema_version == 42 {
+                self.ensure_ai_provider_groups()?;
+            }
+            self.ensure_version_origin()?;
             tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
             tx.commit()?;
             return Ok(());
@@ -9725,7 +9729,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("workspace-schema-42-to-43-")
+                .starts_with(&format!("workspace-schema-42-to-{CURRENT_SCHEMA_VERSION}-"))
         })
         .unwrap();
         let original = Connection::open(backup.path()).unwrap();

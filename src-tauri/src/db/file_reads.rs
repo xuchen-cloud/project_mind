@@ -40,6 +40,7 @@ fn metadata(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileVersionMetadata> {
         display_name: row.get(6)?,
         is_important: row.get(7)?,
         metadata_revision: row.get(8)?,
+        origin: row.get(9)?,
     })
 }
 fn registered(hash: &Option<String>) -> AgentResult<()> {
@@ -155,7 +156,7 @@ impl Database {
         }
         let (current_version_number, current_content_hash) = self.file_read_current(id)?;
         registered(&current_content_hash)?;
-        let mut query=self.conn.prepare("SELECT v.id,v.version_number,v.name,v.created_at,h.content_hash,v.version_number=?3,v.display_name,v.is_important,v.metadata_revision FROM document_versions v LEFT JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE v.document_id=?1 AND (?2 IS NULL OR v.version_number<?2) ORDER BY v.version_number DESC LIMIT ?4").map_err(io)?;
+        let mut query=self.conn.prepare("SELECT v.id,v.version_number,v.name,v.created_at,h.content_hash,v.version_number=?3,v.display_name,v.is_important,v.metadata_revision,v.origin FROM document_versions v LEFT JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE v.document_id=?1 AND (?2 IS NULL OR v.version_number<?2) ORDER BY v.version_number DESC LIMIT ?4").map_err(io)?;
         let mut versions = query
             .query_map(
                 params![
@@ -213,7 +214,7 @@ impl Database {
         }
         let (current_version_number, current_content_hash) = self.file_read_current(id)?;
         registered(&current_content_hash)?;
-        let version=self.conn.query_row("SELECT v.id,v.version_number,v.name,v.created_at,h.content_hash,v.version_number=?3,v.display_name,v.is_important,v.metadata_revision FROM document_versions v LEFT JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE v.document_id=?1 AND v.id=?2",params![id,input.version_id,current_version_number],metadata).optional().map_err(io)?.ok_or_else(||AgentError::new(ErrorCode::NotFound,"File Version is no longer retained"))?;
+        let version=self.conn.query_row("SELECT v.id,v.version_number,v.name,v.created_at,h.content_hash,v.version_number=?3,v.display_name,v.is_important,v.metadata_revision,v.origin FROM document_versions v LEFT JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE v.document_id=?1 AND v.id=?2",params![id,input.version_id,current_version_number],metadata).optional().map_err(io)?.ok_or_else(||AgentError::new(ErrorCode::NotFound,"File Version is no longer retained"))?;
         registered(&version.content_hash)?;
         let result = FileVersionResult {
             object,
@@ -416,6 +417,7 @@ mod tests {
         assert_eq!(page.current_version_number, 2);
         assert_eq!(page.versions[0].version_number, 2);
         assert!(page.versions[0].is_current);
+        assert_eq!(page.versions[0].origin.as_deref(),Some("update"));
         assert_eq!(page.next_cursor, Some(2));
         assert_eq!(
             page.current_content_hash.as_deref(),
@@ -437,6 +439,7 @@ mod tests {
             .unwrap();
         assert_eq!(older.versions[0].version_number, 1);
         assert!(!older.versions[0].is_current);
+        assert_eq!(older.versions[0].origin.as_deref(),Some("import"));
         let metadata = f
             .store
             .with_current(|binding, db| {
@@ -454,6 +457,7 @@ mod tests {
             metadata.version.content_hash.as_deref(),
             Some(original.content_hash.as_str())
         );
+        assert_eq!(metadata.version.origin,older.versions[0].origin);
         let mut current = f.input.clone();
         current.version_number = 2;
         current.expected_content_hash = Some(update.new_content_hash);

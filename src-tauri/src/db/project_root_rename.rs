@@ -46,6 +46,7 @@ impl Database {
         if !self.table_exists("ai_model_providers")? {
             self.ensure_ai_provider_groups()?;
         }
+        self.ensure_version_origin()?;
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())

@@ -2,6 +2,12 @@
 use super::Database;
 
 impl Database {
+    // Added during schema publication, never by read-only runtime connections.
+    pub(super) fn ensure_version_origin(&self) -> anyhow::Result<()> {
+        self.ensure_column("document_versions", "origin",
+            "ALTER TABLE document_versions ADD COLUMN origin TEXT CHECK(origin IN ('import','external','drop','working','restore','update'))")
+    }
+
     pub(super) fn migrate_file_flow_package(&mut self) -> anyhow::Result<()> {
         // Each extension is idempotent; do not advance user_version until all
         // have succeeded. Runtime Host connections never run these DDL paths.
@@ -39,6 +45,44 @@ mod tests {
         rows
     }
 
+    #[test]
+    fn migration_43_retains_old_versions_without_guessing_origin() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("test.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let source = root.path().join("unknown.md");
+        fs::write(&source, b"retained").unwrap();
+        let file = db
+            .document_import(DocumentImportInput {
+                project_id: None,
+                source_path: source.to_string_lossy().into(),
+                is_starred: false,
+                tag_ids: None,
+            })
+            .unwrap();
+        db.conn
+            .execute_batch(
+                "ALTER TABLE document_versions DROP COLUMN origin; PRAGMA user_version=43;",
+            )
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        let origin: Option<String> = db
+            .conn
+            .query_row(
+                "SELECT origin FROM document_versions WHERE document_id=?1",
+                [file.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(origin, None);
+        assert_eq!(
+            db.schema_version().unwrap(),
+            super::super::CURRENT_SCHEMA_VERSION
+        );
+        assert_eq!(fs::read(file.managed_path).unwrap(), b"retained");
+    }
+
     fn strip_extensions(db: &mut Database) {
         db.conn
             .execute_batch(
@@ -58,6 +102,7 @@ mod tests {
             DROP TABLE IF EXISTS file_owner_move_journals;
             DROP TABLE IF EXISTS file_owner_aliases;
             DROP TABLE IF EXISTS file_drop_intents;
+            ALTER TABLE document_versions DROP COLUMN origin;
             ALTER TABLE document_versions DROP COLUMN display_name;
             ALTER TABLE document_versions DROP COLUMN is_important;
             ALTER TABLE document_versions DROP COLUMN metadata_revision;

@@ -38,6 +38,8 @@ pub(crate) struct FileVersionsGetInput {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileVersionMetadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     pub display_name: Option<String>,
     pub is_important: bool,
     pub metadata_revision: i64,

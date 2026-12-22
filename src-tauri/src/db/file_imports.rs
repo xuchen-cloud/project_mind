@@ -846,8 +846,8 @@ impl Database {
                             journal.mime_type, super::bool_to_int(journal.is_starred), stamp],
                     ).map_err(io_error)?;
         tx.execute(
-                        "INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at)
-                         VALUES (?1,1,?2,?3,?4,?5)",
+                        "INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin)
+                         VALUES (?1,1,?2,?3,?4,?5,'import')",
                         params![document_id, journal.name, journal.source_ref,
                             self.encode_path_ref(&target), stamp],
                     ).map_err(io_error)?;

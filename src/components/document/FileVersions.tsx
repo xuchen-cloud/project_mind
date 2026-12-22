@@ -1,9 +1,11 @@
+import { getErrorMessage } from "../../lib/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import type { AgentObjectRef, AgentWorkspaceBinding } from "../../lib/agent-types";
 import type { FileSourcePage, FileVersionMetadata, FileVersionPage } from "../../lib/file-types";
 import { formatDateTime } from "../../lib/formatters";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
+import { exportFileHistory } from "../../services/fileHistoryApi";
 import { desktopApi } from "../../services/desktopApi";
 import { AgentApiError } from "../../services/agentApi";
 import { Button, Dialog } from "../../ui/components";
@@ -20,7 +22,7 @@ function failureMessage(error: unknown) {
       case "WORKSPACE_CHANGED": return "工作区已切换，请关闭后重新打开版本历史。";
     }
   }
-  return error instanceof Error ? error.message : String(error);
+  return getErrorMessage(error);
 }
 
 function versionLabel(version: FileVersionMetadata) {
@@ -39,6 +41,9 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
   const [source, setSource] = useState<FileSourcePage | null>(null);
   const [comparison, setComparison] = useState<{ before: FileSourcePage; after: FileSourcePage } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportPicking, setExportPicking] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
+  const exportRequest = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +55,7 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
   const actionId = useRef(0);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
-  useEffect(() => { actionId.current++; active.current = false; setBusy(false); setNotice(null); }, [identity]);
+  useEffect(() => { actionId.current++; exportRequest.current++; active.current = false; setBusy(false); setNotice(null); setExportPicking(false); setExportFailed(false); }, [identity]);
   useEffect(() => {
     const token = ++generation.current;
     setLoading(true); setPage(null); setSelected(null); setSource(null); setComparison(null); setError(null);
@@ -84,7 +89,7 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
   const textFile = (version: FileVersionMetadata) => mimeType?.startsWith("text/") || /\.(txt|md|markdown|html?|csv|json|ya?ml|xml|log|js|ts|css)$/i.test(version.name);
   async function read(version: FileVersionMetadata, cursor: string | null = null) {
     const captured = identity;
-    setSelected(version); setSource(null); setComparison(null);
+    setSelected(version); setSource(null); setComparison(null); setExportFailed(false);
     if (!textFile(version)) { setError(null); return; }
     await action(async () => {
       const result = await fileDocumentApi.sourceRead(binding, { object, versionNumber: version.versionNumber, expectedContentHash: version.contentHash, cursor, budgetChars: 4000 });
@@ -101,7 +106,7 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       ]);
       if (!stillCurrent(captured)) return;
       if (!before.complete || !after.complete || before.totalChars > 24000 || after.totalChars > 24000) {
-        setComparison(null); setNotice("文本超过完整比较预算，尚未比较全文。请按固定版本分页查看原文。"); return;
+        setComparison(null); setNotice(`文本超过完整比较预算，尚未比较全文。选中归档 v${version.versionNumber} 已读取 ${before.startChar}–${before.endChar} / ${before.totalChars} 字符；最新归档 v${baseline.currentVersionNumber} 已读取 ${after.startChar}–${after.endChar} / ${after.totalChars} 字符。每侧最多读取 24000 字符，请按固定版本分页查看原文；不包含正在编辑的工作内容。`); return;
       }
       setComparison({ before, after });
     });
@@ -124,18 +129,49 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       setNotice(result.receipt.noChange ? `内容未变化，保留 v${result.receipt.versionNumber}。` : `已恢复为 v${result.receipt.versionNumber}。`);
     });
   }
+  function cancelExport() {
+    exportRequest.current++;
+    actionId.current++;
+    active.current = false;
+    setBusy(false); setExportPicking(false); setExportFailed(false); setError(null);
+  }
+  async function exportCopy() {
+    if (active.current || !selected?.contentHash) return;
+    const version = selected;
+    const captured = identity;
+    const request = ++exportRequest.current;
+    const current = () => stillCurrent(captured) && exportRequest.current === request;
+    const original = version.name.split(/[\\/]/).pop() || "file";
+    const dot = original.lastIndexOf(".");
+    const defaultPath = dot > 0 ? `${original.slice(0, dot)}-v${version.versionNumber}${original.slice(dot)}` : `${original}-v${version.versionNumber}`;
+    await action(async () => {
+      setExportFailed(false); setExportPicking(true);
+      try {
+        const destination = await desktopApi.saveFile({ title: `导出副本 · ${versionLabel(version)}`, defaultPath });
+        if (!current()) return;
+        setExportPicking(false);
+        if (!destination) return;
+        await exportFileHistory(binding, object, version, destination);
+        if (current()) setNotice(`已导出 ${versionLabel(version)} 的副本。`);
+      } catch (failure) {
+        if (current()) { setExportPicking(false); setExportFailed(true); setError(`导出失败：${failureMessage(failure)}。可重新选择位置后重试。`); }
+      }
+    });
+  }
   const close = () => {
     // Do not let a late confirmation issue a write after dismissal.
     mounted.current = false;
+    exportRequest.current++;
     generation.current++;
     onClose();
   };
   const latestArchive = page?.versions.find(version => version.versionNumber === comparison?.after.versionNumber);
   const differences = useMemo(() => comparison ? diffLines(comparison.before.text, comparison.after.text) : null, [comparison]);
-  return <Dialog open title={`版本历史 · ${title}`} description="查看固定归档版本原文；最新归档版本不代表正在编辑的工作内容。恢复会保存为新版本，历史版本仍保留。" onClose={close} widthClassName="max-w-5xl" bodyClassName="overflow-hidden" layerClassName="z-40 file-versions"
-    footer={<><Button type="button" variant="ghost" onClick={close}>关闭</Button>{onPreviewVersion ? <Button type="button" variant="ghost" disabled={busy || !selected || !selected.contentHash} onClick={() => void action(async () => { if (selected) await onPreviewVersion(selected); })}>查看此版本</Button> : null}<Button type="button" variant="primary" disabled={busy || !selected || selected.isCurrent || !selected.contentHash || !page?.currentContentHash} onClick={() => void restore()}>{busy ? "处理中…" : "恢复此版本"}</Button></>}>
+  return <Dialog open title={`版本历史 · ${title}`} description="导出副本请选择工作区外的新文件名。最新归档与正在编辑的工作内容可能不同。恢复会保存为新版本，历史版本仍保留。" onClose={close} widthClassName="max-w-5xl" bodyClassName="overflow-hidden" layerClassName="z-40 file-versions"
+    footer={<><Button type="button" variant="ghost" onClick={close}>关闭</Button><Button type="button" variant="ghost" disabled={busy || !selected?.contentHash} onClick={() => void exportCopy()}>{exportFailed ? "重试导出副本" : "导出副本"}</Button>{exportPicking || exportFailed ? <Button type="button" variant="ghost" onClick={cancelExport}>取消导出</Button> : null}{onPreviewVersion ? <Button type="button" variant="ghost" disabled={busy || !selected || !selected.contentHash} onClick={() => void action(async () => { if (selected) await onPreviewVersion(selected); })}>查看此版本</Button> : null}<Button type="button" variant="primary" disabled={busy || !selected || selected.isCurrent || !selected.contentHash || !page?.currentContentHash} onClick={() => void restore()}>{busy ? "处理中…" : "恢复此版本"}</Button></>}>
     {error ? <div className="mb-2 flex items-center gap-2"><p role="alert" className="break-words text-ui text-danger">{error}</p>
       <Button type="button" variant="ghost" size="sm" onClick={() => setError(null)}>关闭提示</Button></div> : null}
+    {exportPicking ? <p role="status" className="mb-2 text-ui text-text-muted">正在选择副本保存位置…</p> : null}
     {notice ? <p role="status" className="mb-2 text-ui text-text-muted">{notice}</p> : null}
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <Button type="button" size="sm" disabled={busy} onClick={() => { setRefresh(value => value + 1); }}>{!page && !loading ? "重试读取历史" : "重新读取历史"}</Button>
@@ -154,12 +190,15 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       <div className="file-versions__preview"><HomeSidebarList label="文件版本原文">
         {!selected ? <p className="text-ui text-text-soft">选择一个版本查看元数据与原文。</p> : <>
           <p className="break-words text-ui font-medium">{versionLabel(selected)}</p>
+          <p className="text-ui text-text-soft">版本来源：{selected.origin ? ({ import: "导入", external: "外部登记", working: "工作内容归档", restore: "历史恢复", drop: "拖入更新", update: "文件更新" }[selected.origin] ?? "来源未知") : "来源未知"}</p>
           {selected.contentHash ? <details className="text-ui text-text-soft"><summary>文件校验信息</summary><p className="break-all">{selected.contentHash}</p></details>
             : <p className="text-ui text-text-soft">此版本尚未登记校验信息。</p>}
           {!textFile(selected) ? <p className="text-ui text-text-muted">{mimeType || "二进制文件"} · 此处仅查看归档版本元数据，不提供该版本原件的外部打开。</p> : null}
           {source ? <>
             <p className="text-ui text-text-soft">{source.byteLength} 字节 · 原文 {source.startChar}–{source.endChar} / {source.totalChars} 字符</p>
+            {!source.complete ? <p className="text-ui text-text-muted">当前仅展示此归档的 {source.startChar}–{source.endChar} / {source.totalChars} 字符，尚未读取完整原文。</p> : null}
             <pre className="file-versions__text">{source.text}</pre>
+            <p className="text-ui text-text-soft">比较选中归档与最新归档版本，不包含正在编辑的工作内容。</p>
             <div className="flex flex-wrap gap-2">{source.nextCursor ? <Button type="button" size="sm" disabled={busy} onClick={() => void read(selected, source.nextCursor)}>下一页原文</Button> : null}
               {!selected.isCurrent ? <Button type="button" size="sm" disabled={busy || !selected.contentHash || !page?.currentContentHash} onClick={() => void compare()}>与最新归档版本比较</Button> : null}</div>
           </> : null}

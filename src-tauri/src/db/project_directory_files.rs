@@ -869,7 +869,14 @@ impl Database {
             // Known imported head: retain its ID/hash while freezing its bytes.
             tx.execute("UPDATE document_versions SET managed_path=?1 WHERE document_id=?2 AND version_number=?3",params![encoded_snapshot,id,new_version])?;
         } else if document.current_version_number != new_version {
-            tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at) VALUES (?1,?2,?3,?4,?5,?6)",params![id,new_version,name,encoded_path,encoded_snapshot,timestamp])?;
+            let origin = match receipt.map(|(_, input)| input) {
+                Some(restore::DirectoryReplaceInput::Drop { .. }) => "drop",
+                Some(restore::DirectoryReplaceInput::Restore(_)) => "restore",
+                Some(restore::DirectoryReplaceInput::Staged(_)) => "update",
+                None if gui.is_some() => "update",
+                None => "external",
+            };
+            tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,?7)",params![id,new_version,name,encoded_path,encoded_snapshot,timestamp,origin])?;
             let version_id = tx.last_insert_rowid();
             tx.execute("INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)",params![version_id,hash])?;
         }
