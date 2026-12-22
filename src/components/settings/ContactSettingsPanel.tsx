@@ -14,7 +14,6 @@ import {
   EmptyState,
   SectionHeader,
   StatusBadge,
-  SurfaceCard,
   TextField,
 } from "../../ui/components";
 
@@ -161,11 +160,11 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
 
   return (
     <div className="grid gap-4">
-      <SurfaceCard subtle className="px-4 py-3">
+      <header className="border-b border-border pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-2xl">
-            <p className="text-caption font-medium uppercase tracking-[0.16em] text-text-soft">
-              Contacts
+            <p className="text-title font-semibold text-text">
+              联系人
             </p>
             <p className="mt-1 text-body text-text-muted">
               维护工作区联系人。姓名、昵称支持全拼和首字母搜索，也可搜索工号、邮箱、部门、备注，或在笔记 / Todo 中输入 @ 提及。
@@ -178,12 +177,11 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
             </StatusBadge>
           </div>
         </div>
-      </SurfaceCard>
+      </header>
 
-      <SurfaceCard subtle className="grid gap-4 p-4">
+      <section className="grid gap-4">
         <SectionHeader
-          eyebrow="Directory"
-          title="联系人"
+          title="联系人目录"
           actions={
             <Button
               type="button"
@@ -259,7 +257,7 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
           </div>
           </HomeSidebarList>
         </div>
-      </SurfaceCard>
+      </section>
     </div>
   );
 }

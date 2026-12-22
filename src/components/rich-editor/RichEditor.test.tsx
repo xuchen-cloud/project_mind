@@ -1395,7 +1395,7 @@ describe("RichEditor images", () => {
     expect(within(imageMenu).queryByRole("menuitem", { name: "浏览图片" })).not.toBeInTheDocument();
     expect(within(imageMenu).queryByRole("menuitem", { name: "在系统中打开原图" })).not.toBeInTheDocument();
     expect(within(imageMenu).getByText("技能")).toBeInTheDocument();
-    const skillGroup = within(imageMenu).getByRole("group", { name: "图片 AI 技能列表" });
+    const skillGroup = within(imageMenu).getByRole("group", { name: "图片 快捷操作列表" });
     expect(skillGroup).toHaveStyle({ maxHeight: "102px" });
     expect(within(skillGroup).getAllByRole("menuitem")).toHaveLength(4);
     expect(within(imageMenu).getAllByRole("menuitem").map((item) => item.textContent?.trim())).toEqual([
@@ -1578,7 +1578,7 @@ describe("RichEditor images", () => {
     const image = container.querySelector("img.rich-editor__image") as HTMLImageElement;
     fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
     await user.click(
-      within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", {
+      within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", {
         name: "文字提取",
       }),
     );
@@ -1659,7 +1659,7 @@ describe("RichEditor images", () => {
     const image = container.querySelector("img.rich-editor__image") as HTMLImageElement;
     fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
     await user.click(
-      within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", {
+      within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", {
         name: "图片问答",
       }),
     );
@@ -1749,7 +1749,7 @@ describe("RichEditor images", () => {
     const image = await waitFor(() => container.querySelector("img.rich-editor__image") as HTMLImageElement);
     fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
     await user.click(
-      within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", {
+      within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", {
         name: "文字提取",
       }),
     );
@@ -1836,7 +1836,7 @@ describe("RichEditor images", () => {
 
     for (const image of images) {
       fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
-      await user.click(within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", { name: "文字提取" }));
+      await user.click(within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", { name: "文字提取" }));
     }
 
     await waitFor(() => expect(enqueueSpy).toHaveBeenCalledTimes(2));
@@ -2149,7 +2149,7 @@ describe("RichEditor images", () => {
     );
     const image = await waitFor(() => rendered.container.querySelector("img.rich-editor__image") as HTMLImageElement);
     fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
-    await user.click(within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", { name: "文字提取" }));
+    await user.click(within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", { name: "文字提取" }));
     await waitFor(() => expect(enqueueSpy).toHaveBeenCalledTimes(1));
     const request = enqueueSpy.mock.calls[0]?.[0];
     useAiJobStore.getState().upsertJob({
@@ -2266,7 +2266,7 @@ describe("RichEditor images", () => {
     const openAnswerSkill = async () => {
       const image = rendered.container.querySelector("img.rich-editor__image") as HTMLImageElement;
       fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
-      await user.click(within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", { name: "图片问答" }));
+      await user.click(within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", { name: "图片问答" }));
     };
 
     await openAnswerSkill();
@@ -2408,7 +2408,7 @@ describe("RichEditor images", () => {
     });
     viewportDisturbance.observe(widgetHost, { childList: true, subtree: true, characterData: true });
     fireEvent.contextMenu(image, { clientX: 30, clientY: 30 });
-    await user.click(within(await screen.findByRole("group", { name: "图片 AI 技能列表" })).getByRole("menuitem", { name: "图片问答" }));
+    await user.click(within(await screen.findByRole("group", { name: "图片 快捷操作列表" })).getByRole("menuitem", { name: "图片问答" }));
     await waitFor(() => expect(targetKey).toContain("editor-skill:"));
     await waitFor(() => expect(frame.scrollTop).toBe(320));
     await waitFor(() => expect(outerScroller.scrollTop).toBe(640));
@@ -4094,7 +4094,7 @@ describe("RichEditor context menus", () => {
     expect(within(menu).getByRole("group", { name: "常用块样式" })).toBeInTheDocument();
     expect(within(menu).getByText("技能")).toBeInTheDocument();
     const aiSkillGroup = within(menu).getByRole("group", {
-      name: "AI 技能列表",
+      name: "快捷操作列表",
     });
     expect(aiSkillGroup).toHaveStyle({ maxHeight: "102px" });
     expect(within(aiSkillGroup).getByRole("menuitem", { name: "暂无启用技能" })).toBeDisabled();

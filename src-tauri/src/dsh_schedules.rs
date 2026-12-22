@@ -112,7 +112,7 @@ async fn restore(app: &tauri::AppHandle) -> Result<(), String> {
             return Ok(());
         }
         verify_binding(app, &binding)?;
-        if runtimes.scopes.contains_key(&None) {
+        if runtimes.catalog_revision == state.catalog_revision.load(Ordering::SeqCst) && runtimes.scopes.contains_key(&None) {
             let scope = runtimes.scope_mut(None)?;
             scope.execution_ready && scope.check_ready(app).is_ok()
         } else {
@@ -134,7 +134,7 @@ async fn restore(app: &tauri::AppHandle) -> Result<(), String> {
     // Execution hosts keep their admitted scheduler. A read-only host has no
     // task runner, so enabled durable tasks explicitly upgrade it once idle.
     let pending = !crate::lock_mutex(&state.requests).is_empty();
-    let prevent_replacement = pending || !history::is_history(runtimes.host_identity.as_ref());
+    let prevent_replacement = pending || (runtimes.catalog_revision == state.catalog_revision.load(Ordering::SeqCst) && !history::is_history(runtimes.host_identity.as_ref()));
     let inner = runtimes
         .ensure_scope(app, None, prevent_replacement)
         .await?;

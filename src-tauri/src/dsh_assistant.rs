@@ -50,6 +50,7 @@ const INVALID_READY: &str = "助手启动返回了无效地址，请重试";
 #[derive(Default)]
 pub(crate) struct DshAssistantState {
     stopping: AtomicBool,
+    catalog_revision: std::sync::atomic::AtomicU64,
     boot: boot::BootControl,
     history_preparation: history::Preparation,
     // Serializes runtime identity changes and authenticated carrier mutations.
@@ -61,6 +62,7 @@ pub(crate) struct DshAssistantState {
 struct ScopedRuntimes {
     scopes: HashMap<Option<i64>, RuntimeState>,
     host_identity: Option<Identity>,
+    catalog_revision: u64,
     generation: u64,
 }
 
@@ -78,61 +80,120 @@ impl ScopedRuntimes {
         Ok(self.scopes.get_mut(&project_id).expect("existing scope"))
     }
 
-    async fn ensure_ready(&mut self, app: &tauri::AppHandle, project_id: Option<i64>, pending: bool) -> Result<&mut RuntimeState, String> {
-        let host = match Configuration::resolve(app, None) {
-            Ok(config) => config,
-            Err(error) => { self.stop().await?; return Err(error); }
-        };
-        // Reject a missing/foreign Project without disrupting other scopes.
-        let target = Configuration::resolve(app, project_id)?;
+    async fn ensure_ready(
+        &mut self,
+        app: &tauri::AppHandle,
+        project_id: Option<i64>,
+        pending: bool,
+    ) -> Result<&mut RuntimeState, String> {
+        let state = app.state::<DshAssistantState>();
+        let revision = state.catalog_revision.load(Ordering::SeqCst);
+        let host = Configuration::resolve(app)?;
+        let target = host_target(app, project_id, &host.identity)?;
         let alive = self.active_count()? > 0;
-        let directory_changed = self.scopes.values().filter_map(|scope|scope.process.as_ref()).any(|process|process.context_directory_changed(&target.identity));
+        let directory_changed = self
+            .scopes
+            .values()
+            .filter_map(|scope| scope.process.as_ref())
+            .any(|process| process.context_directory_changed(&target));
         if !alive || self.host_identity.as_ref() != Some(&host.identity) || directory_changed {
             if alive {
-                if pending { return Err(RUNNING_ERROR.into()); }
-                let owner = self.scopes.values_mut().find(|scope| scope.process.is_some()).expect("live host");
+                if pending {
+                    return Err(RUNNING_ERROR.into());
+                }
+                let owner = self
+                    .scopes
+                    .values_mut()
+                    .find(|scope| scope.process.is_some())
+                    .expect("live host");
                 owner.reject_running_replacement().await?;
             }
             self.stop().await?;
             let state = app.state::<DshAssistantState>();
-            if state.stopping.load(Ordering::SeqCst) { return Err("应用正在退出".into()); }
-            let mut process = state.boot.run(cli::launch(app, &host, &target.identity)).await?;
-            let current = Configuration::resolve(app, None);
-            if current.as_ref().map(|config| &config.identity).ok() != Some(&host.identity) {
+            if state.stopping.load(Ordering::SeqCst) {
+                return Err("应用正在退出".into());
+            }
+            let mut process = state.boot.run(cli::launch(app, &host, &target)).await?;
+            if state.catalog_revision.load(Ordering::SeqCst) != revision
+                || host_target(app, None, &host.identity).as_ref().ok() != Some(&host.identity)
+            {
                 process.stop().await?;
                 return Err("工作区或模型设置已变化，请重新打开助手".into());
             }
             self.generation += 1;
             self.host_identity = Some(host.identity.clone());
-            self.scopes.insert(None, RuntimeState { process: Some(process), identity: Some(host.identity), execution_ready: true, generation: self.generation, ..Default::default() });
+            self.scopes.insert(
+                None,
+                RuntimeState {
+                    process: Some(process),
+                    identity: Some(host.identity),
+                    execution_ready: true,
+                    generation: self.generation,
+                    ..Default::default()
+                },
+            );
         }
-        self.scopes.entry(project_id).or_insert_with(|| RuntimeState { generation: self.generation, ..Default::default() });
+        self.catalog_revision = revision;
+        self.scopes.entry(project_id).or_insert_with(|| RuntimeState {
+            generation: self.generation,
+            ..Default::default()
+        });
         let inner = self.scope_mut(project_id)?;
-        if !inner.execution_ready || inner.identity.as_ref() != Some(&target.identity) {
+        if !inner.execution_ready || inner.identity.as_ref() != Some(&target) {
             let process = inner.process.as_mut().ok_or(TRANSPORT_ERROR)?;
-            cli::register_context(app, process, &target.identity).await?;
-            let current = Configuration::resolve(app, project_id)?;
-            if current.identity != target.identity { return Err("助手范围已变化，请重新打开助手".into()); }
-            inner.identity = Some(target.identity);
+            cli::register_context(app, process, &target).await?;
+            if state.catalog_revision.load(Ordering::SeqCst) != revision
+                || host_target(app, project_id, &target)? != target
+            {
+                return Err("助手范围已变化，请重新打开助手".into());
+            }
+            inner.identity = Some(target);
             inner.execution_ready = true;
         }
         Ok(inner)
     }
 
-    async fn ensure_scope(&mut self, app: &tauri::AppHandle, project_id: Option<i64>, pending: bool) -> Result<&mut RuntimeState, String> {
+    async fn ensure_scope(
+        &mut self,
+        app: &tauri::AppHandle,
+        project_id: Option<i64>,
+        pending: bool,
+    ) -> Result<&mut RuntimeState, String> {
         // Reads and stopping an existing Session keep using its admitted host.
         // Only explicit start rechecks changed credentials while work is active.
-        let reusable = if !history::is_history(self.host_identity.as_ref()) && self.scopes.contains_key(&project_id) {
+        let reusable = if self.catalog_revision
+            == app
+                .state::<DshAssistantState>()
+                .catalog_revision
+                .load(Ordering::SeqCst)
+            && !history::is_history(self.host_identity.as_ref())
+            && self.scopes.contains_key(&project_id)
+        {
             let scope = self.scope_mut(project_id)?;
-            if !scope.execution_ready { false } else { scope.check_ready(app).and_then(|_| {
-                let state = app.state::<crate::AppState>();
-                let current = crate::lock_mutex(&state.current_workspace);
-                let runtime = current.as_ref().ok_or("请先打开工作区")?;
-                let mut db = crate::lock_mutex(&runtime.db);
-                scope.identity.as_ref().ok_or(TRANSPORT_ERROR)?.validate_context(&mut db, &runtime.paths.root_path)
-            }).is_ok() }
-        } else { false };
-        if reusable { return self.scope_mut(project_id); }
+            if !scope.execution_ready {
+                false
+            } else {
+                scope
+                    .check_ready(app)
+                    .and_then(|_| {
+                        let state = app.state::<crate::AppState>();
+                        let current = crate::lock_mutex(&state.current_workspace);
+                        let runtime = current.as_ref().ok_or("请先打开工作区")?;
+                        let mut db = crate::lock_mutex(&runtime.db);
+                        scope
+                            .identity
+                            .as_ref()
+                            .ok_or(TRANSPORT_ERROR)?
+                            .validate_context(&mut db, &runtime.paths.root_path)
+                    })
+                    .is_ok()
+            }
+        } else {
+            false
+        };
+        if reusable {
+            return self.scope_mut(project_id);
+        }
         self.ensure_ready(app, project_id, pending).await
     }
 
@@ -232,11 +293,19 @@ fn canonical_project_directory(
 
 struct Configuration {
     identity: Identity,
-    profile: crate::ai_provider::ResolvedAiProfile,
+    selected: Option<(i64, String)>,
     alternatives: Vec<(i64, crate::ai_provider::ResolvedAiProfile)>,
 }
 
 impl Identity {
+    fn startup_contexts(&self, target: &Identity) -> Vec<serde_json::Value> {
+        let mut contexts = vec![self.context_message()];
+        if target.project_id() != self.project_id() {
+            contexts.push(target.context_message());
+        }
+        contexts
+    }
+
     fn context_message(&self) -> serde_json::Value {
         match &self.context {
             AssistantContext::Workspace { directory } => serde_json::json!({"kind":"workspace","id":self.workspace_id,"name":self.root.file_name().and_then(|s|s.to_str()).unwrap_or("Workspace"),"directory":directory}),
@@ -291,76 +360,94 @@ impl Identity {
     }
 }
 
+fn host_target(app: &tauri::AppHandle, project_id: Option<i64>, host: &Identity) -> Result<Identity, String> {
+    let mut target = history::resolve(app, project_id)?;
+    if target.workspace_id != host.workspace_id
+        || target.workspace_generation != host.workspace_generation
+        || target.root != host.root
+    {
+        return Err("助手工作区已变化，请重新打开".into());
+    }
+    target.fingerprint.clone_from(&host.fingerprint);
+    Ok(target)
+}
+
 impl Configuration {
-    fn resolve(app: &tauri::AppHandle, project_id: Option<i64>) -> Result<Self, String> {
+    fn resolve(app: &tauri::AppHandle) -> Result<Self, String> {
+        let identity = history::resolve(app, None)?;
         let state = app.state::<crate::AppState>();
         let current = crate::lock_mutex(&state.current_workspace);
         let runtime = current.as_ref().ok_or("请先打开工作区，再使用助手")?;
-        if !runtime.ai_secrets_unlocked() {
-            return Err("工作区凭据不可用，请重新打开工作区".into());
+        if !identity.matches_workspace(&runtime.agent_binding, &runtime.paths.root_path) {
+            return Err("工作区已变化，请重新打开助手".into());
         }
-        let mut db = crate::lock_mutex(&runtime.db);
-        let context = if let Some(id) = project_id {
-            AssistantContext::Project(ProjectContext::resolve(&mut db, &runtime.paths.root_path, id)?)
-        } else {
-            let directory = runtime.paths.root_path.canonicalize().map_err(|_| "工作区目录不可用")?;
-            if !directory.is_dir() || directory.to_str().is_none() {
-                return Err("工作区目录不可用，请重新打开工作区".into());
-            }
-            AssistantContext::Workspace { directory }
-        };
+        let db = crate::lock_mutex(&runtime.db);
+        Self::from_database(identity, &db)
+    }
+
+    fn from_database(mut identity: Identity, db: &crate::db::Database) -> Result<Self, String> {
+        // A catalog error must never prevent editing a draft or reading history.
+        let alternatives = Self::configured_profiles(db).unwrap_or_else(|error| {
+            eprintln!("Assistant catalog: {error}");
+            Vec::new()
+        });
         let selected = db
-            .agent_resolve_profile(None)
-            .map_err(|error| match error.code {
-                crate::agent::errors::ErrorCode::SecretsLocked => {
-                    "无法读取模型密钥，请在 AI 设置中重新填写 API Key".to_string()
-                }
-                _ => "请在 AI 设置中配置可用模型，并将其设为通用默认模型".to_string(),
-            })?;
-        let alternatives = Self::configured_profiles(&mut db)?;
-        let main_fingerprint = configuration_fingerprint(&selected.fingerprint, &selected.profile)?;
+            .assistant_selection()
+            .unwrap_or_else(|_| {
+                eprintln!("Assistant default binding unavailable");
+                None
+            })
+            .filter(|(id, model)| {
+                alternatives
+                    .iter()
+                    .any(|(provider, p)| provider == id && p.model == *model)
+            });
+        let default_key = serde_json::to_string(&selected).map_err(|_| "无法读取助手默认模型")?;
+        identity.fingerprint = configuration_catalog_fingerprint(&default_key, &alternatives)?;
         Ok(Self {
-            identity: Identity {
-                workspace_id: runtime.agent_binding.workspace_id.clone(),
-                workspace_generation: runtime.agent_binding.generation.clone(),
-                root: runtime.paths.root_path.clone(),
-                fingerprint: configuration_catalog_fingerprint(&main_fingerprint, &alternatives)?,
-                context,
-            },
-            profile: selected.profile,
+            identity,
+            selected,
             alternatives,
         })
     }
 
-    fn configured_profiles(db: &mut crate::db::Database) -> Result<Vec<(i64, crate::ai_provider::ResolvedAiProfile)>, String> {
-        let mut profiles = Vec::new();
-        for stored in db.ai_settings_get().map_err(|_| "无法读取助手模型配置")?.profiles {
-            if !stored.enabled || !stored.supports_text || stored.provider_family != "openai_compatible"
-                || !stored.has_stored_key || stored.default_model.trim().is_empty() {
-                continue;
-            }
-            let resolved = match db.agent_resolve_profile(Some(stored.id)) {
-                Ok(resolved) => resolved,
-                // Passwordless migration retains old ciphertext. A locked,
-                // unselected model must not block the resolved General default.
-                Err(error) if error.code == crate::agent::errors::ErrorCode::SecretsLocked => continue,
-                Err(_) => return Err("无法读取助手模型配置，请检查工作区 AI 设置".into()),
-            };
-            profiles.push((stored.id, resolved.profile));
-        }
-        profiles.sort_by_key(|(id, _)| *id);
+    fn configured_profiles(
+        db: &crate::db::Database,
+    ) -> Result<Vec<(i64, crate::ai_provider::ResolvedAiProfile)>, String> {
+        let mut profiles = db.assistant_profiles().map_err(|_| "无法读取助手模型配置")?;
+        profiles.retain(|(_, p)| {
+            !p.profile_name.trim().is_empty()
+                && !p.api_key.trim().is_empty()
+                && !p.model.trim().is_empty()
+                && crate::provider_models::valid_endpoint(&p.base_url)
+        });
         Ok(profiles)
     }
 
     fn message(&self) -> serde_json::Value {
-        let providers: Vec<_> = self.alternatives.iter().map(|(id, profile)| {
-            let mut provider = configured_provider_message(profile);
-            provider["id"] = serde_json::json!(format!("mind-profile-{id}"));
-            provider
-        }).collect();
-        let mut message = serde_json::json!({"type": "configure", "provider": configured_provider_message(&self.profile), "providers": providers});
+        let mut providers = std::collections::BTreeMap::new();
+        for (id, profile) in &self.alternatives {
+            let provider = providers.entry(*id).or_insert_with(|| {
+                serde_json::json!({
+                    "id":format!("mind-profile-{id}"), "name":profile.profile_name,
+                    "baseUrl":profile.base_url, "apiKey":profile.api_key, "models":[]
+                })
+            });
+            let models = provider["models"].as_array_mut().expect("initialized model list");
+            if !models.iter().any(|m| m["modelId"] == profile.model) {
+                models
+                    .push(serde_json::json!({"modelId":profile.model,"supportsImage":profile.supports_image}));
+            }
+        }
+        let default = self
+            .selected
+            .as_ref()
+            .map(|(id, model)| serde_json::json!({"provider":format!("mind-profile-{id}"),"model":model}));
+        let mut message = serde_json::json!({"type":"configure","provider":null,"defaultModel":default,
+            "providers":providers.into_values().collect::<Vec<_>>()});
         if let AssistantContext::Project(project) = &self.identity.context {
-            message["project"] = serde_json::json!({"id": project.id, "name": project.name, "directory": project.directory});
+            message["project"] =
+                serde_json::json!({"id": project.id, "name": project.name, "directory": project.directory});
         } else {
             message["workspace"] = serde_json::json!({
                 "id": self.identity.workspace_id,
@@ -372,18 +459,14 @@ impl Configuration {
     }
 }
 
-fn configured_provider_message(profile: &crate::ai_provider::ResolvedAiProfile) -> serde_json::Value {
-    serde_json::json!({
-        "name": profile.profile_name, "baseUrl": profile.base_url,
-        "modelId": profile.model, "apiKey": profile.api_key,
-        "supportsImage": profile.supports_image,
-    })
-}
-
-fn configuration_catalog_fingerprint(main: &str, alternatives: &[(i64, crate::ai_provider::ResolvedAiProfile)]) -> Result<String, String> {
-    let fingerprints = alternatives.iter().map(|(id, profile)| {
-        configuration_fingerprint("", profile).map(|fingerprint| (*id, fingerprint))
-    }).collect::<Result<Vec<_>, _>>()?;
+fn configuration_catalog_fingerprint(
+    main: &str,
+    alternatives: &[(i64, crate::ai_provider::ResolvedAiProfile)],
+) -> Result<String, String> {
+    let fingerprints = alternatives
+        .iter()
+        .map(|(id, profile)| configuration_fingerprint("", profile).map(|fingerprint| (*id, fingerprint)))
+        .collect::<Result<Vec<_>, _>>()?;
     let bytes = serde_json::to_vec(&(main, fingerprints)).map_err(|_| "无法读取助手模型配置")?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
@@ -1296,8 +1379,11 @@ pub(crate) fn assistant_script_command(
 
 fn runtime_command(app: &tauri::AppHandle, config: &Configuration) -> Result<Command, String> {
     let mut command = workspace_runtime_command(app, &config.identity)?;
-    crate::ai_network::configure_node(&mut command, &config.profile.base_url, &config.profile.network)
-        .map_err(|_| "无法应用 AI 网络设置，请检查代理配置")?;
+    let preferred = config.selected.as_ref().and_then(|(id, _)| config.alternatives.iter().find(|(provider, _)| provider == id));
+    if let Some((_, profile)) = preferred.or_else(|| config.alternatives.first()) {
+        crate::ai_network::configure_node(&mut command, &profile.base_url, &profile.network)
+            .map_err(|_| "无法应用 AI 网络设置，请检查代理配置")?;
+    }
     Ok(command)
 }
 
@@ -1438,9 +1524,6 @@ impl RuntimeState {
         let state = app.state::<crate::AppState>();
         let current = crate::lock_mutex(&state.current_workspace);
         let runtime = current.as_ref().ok_or("请先打开工作区，再使用助手")?;
-        if !runtime.ai_secrets_unlocked() {
-            return Err("工作区凭据不可用，请重新打开工作区".into());
-        }
         if !self.identity.as_ref().is_some_and(|identity| {
             identity.matches_workspace(&runtime.agent_binding, &runtime.paths.root_path)
         }) {
@@ -1510,6 +1593,18 @@ impl Drop for ShutdownLease<'_> {
 }
 
 impl DshAssistantState {
+    pub(crate) fn catalog_changed(&self) {
+        self.catalog_revision.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn authorize_catalog(&self, revision: u64, endpoint: &str) -> Result<(), String> {
+        // Keep in-flight streams, cancellation and history alive across an edit.
+        if endpoint == "session/prompt" && revision != self.catalog_revision.load(Ordering::SeqCst) {
+            return Err("模型设置已变化，请刷新助手后再发送".into());
+        }
+        Ok(())
+    }
+
     // A history host may be preparing privately. Lifecycle-dependent commands
     // await its publication without pinning the global runtime state mutex.
     async fn lock_runtimes(&self) -> tokio::sync::MutexGuard<'_, ScopedRuntimes> {
@@ -2287,6 +2382,7 @@ pub(crate) async fn dsh_assistant_fetch(
         let (endpoint, payload, _) = carrier_path(&path, &method, &body)?;
         let (url, client, cookie, generation, mut runtime_closed, sensitive) = {
             let mut runtimes = state.lock_runtimes().await;
+            state.authorize_catalog(runtimes.catalog_revision, &endpoint)?;
             let inner = runtimes.scope_mut(project_id)?;
             inner.authorize_scope(caller.label(), project_id)?;
             inner.ensure_current_scope(&caller).await?;
@@ -2472,6 +2568,7 @@ pub(crate) async fn dsh_assistant_send(
     use tokio_tungstenite::tungstenite::Message;
     authorize_caller(&caller)?;
     let mut runtimes = state.lock_runtimes().await;
+    let revision = runtimes.catalog_revision;
     let inner = runtimes.scope_mut(project_id)?;
     inner.authorize_scope(caller.label(), project_id)?;
     inner.ensure_current_scope(&caller).await?;
@@ -2495,6 +2592,7 @@ pub(crate) async fn dsh_assistant_send(
             match value["type"].as_str() {
                 Some("open") => {
                     let endpoint = value["endpoint"].as_str().ok_or(TRANSPORT_ERROR)?.to_owned();
+                    state.authorize_catalog(revision, &endpoint)?;
                     inner.authorize_payload(&endpoint, &value["payload"]).await?;
                     if matches!(endpoint.as_str(), "session/list" | "session/create" | "session/search" | "mind/session/delete" | "workspace/initializeDefault") {
                         return Err("此助手接口仅支持请求调用".into());
@@ -3229,9 +3327,8 @@ mod tests {
         let alternatives = Configuration::configured_profiles(&mut db).unwrap();
         assert_eq!(alternatives.len(), 1);
         assert_eq!(alternatives[0].0, stored.id);
-        let message = configured_provider_message(&alternatives[0].1);
-        assert_eq!(message["modelId"], "alternative-model");
-        assert_eq!(message["apiKey"], "alternative-secret");
+        assert_eq!(alternatives[0].1.model, "alternative-model");
+        assert_eq!(alternatives[0].1.api_key, "alternative-secret");
         let before = configuration_catalog_fingerprint("main", &alternatives).unwrap();
         input.id = Some(stored.id); input.name = "Alternative".into(); input.supports_text = true;
         input.api_key = Some("replacement-secret".into());
@@ -3281,18 +3378,23 @@ mod tests {
                 enabled: true,
             })
             .unwrap();
+        use crate::models::{AiProviderExpectedModel, AiProviderModelInput, AiProviderSaveInput};
+        let snapshot = db.ai_provider_save(AiProviderSaveInput {
+            provider_id: Some(stored.provider_id), name: stored.name.clone(), provider_family: stored.provider_family.clone(),
+            base_url: stored.base_url.clone(), api_key: None,
+            expected_models: Some(vec![AiProviderExpectedModel { id: stored.id, updated_at: stored.updated_at.clone() }]),
+            models: [(Some(stored.id), "profile-model"), (None, "general-model")].into_iter().map(|(id, model)| AiProviderModelInput {
+                id, default_model: model.into(), supports_text: true, supports_image: true, supports_file: false, enabled: true,
+            }).collect(),
+        }).unwrap();
+        let general = snapshot.profiles.iter().find(|p| p.default_model == "general-model").unwrap();
         db.ai_binding_upsert(AiCapabilityBindingUpsertInput {
-            capability: "default".into(),
-            use_default: false,
-            profile_id: Some(stored.id),
-            model: Some("general-model".into()),
-        })
-        .unwrap();
+            capability: "default".into(), use_default: false, profile_id: Some(general.id), model: None,
+        }).unwrap();
         let selected = db.agent_resolve_profile(None).unwrap();
         let fingerprint =
             configuration_fingerprint(&selected.fingerprint, &selected.profile).unwrap();
-        let mut config = Configuration {
-            identity: Identity {
+        let mut config = Configuration::from_database(Identity {
                 workspace_id: "workspace-a".into(),
                 workspace_generation: "open-a".into(),
                 root: temp.path().to_path_buf(),
@@ -3302,10 +3404,8 @@ mod tests {
                     name: "Fixture Project".into(),
                     directory: temp.path().join("Fixture Project"),
                 }),
-            },
-            profile: selected.profile,
-            alternatives: Configuration::configured_profiles(&mut db).unwrap(),
-        };
+            }, &db).unwrap();
+        let mut profile = selected.profile;
         let message = config.message();
         assert_eq!(message["project"]["id"], 1);
         assert_eq!(message["project"]["name"], "Fixture Project");
@@ -3314,25 +3414,27 @@ mod tests {
             temp.path().join("Fixture Project").to_str().unwrap()
         );
         assert_eq!(message["type"], "configure");
-        assert_eq!(message["provider"]["name"], "Main AI");
-        assert_eq!(message["provider"]["modelId"], "general-model");
-        assert_eq!(message["provider"]["apiKey"], "fixture-api-key");
-        assert_eq!(message["provider"]["supportsImage"], true);
-        assert_eq!(message["providers"][0]["id"], format!("mind-profile-{}", stored.id));
-        assert_eq!(message["providers"][0]["modelId"], "profile-model");
+        assert!(message["provider"].is_null());
+        assert_eq!(message["defaultModel"]["model"], "general-model");
+        assert_eq!(message["providers"].as_array().unwrap().len(), 1);
+        assert_eq!(message["providers"][0]["models"][1]["modelId"], "general-model");
+        assert_eq!(message["providers"][0]["name"], "Main AI");
+        assert_eq!(message["providers"][0]["models"][0]["supportsImage"], true);
+        assert_eq!(message["providers"][0]["id"], format!("mind-profile-{}", stored.provider_id));
+        assert_eq!(message["providers"][0]["models"][0]["modelId"], "profile-model");
         assert_eq!(message["providers"][0]["apiKey"], "fixture-api-key");
         assert_eq!(
-            configuration_fingerprint(&selected.fingerprint, &config.profile).unwrap(),
+            configuration_fingerprint(&selected.fingerprint, &profile).unwrap(),
             fingerprint
         );
-        config.profile.network.mode = AiProxyMode::Custom;
-        config.profile.network.proxy_url = Some("http://user:proxy-password@127.0.0.1:1234".into());
-        let changed = configuration_fingerprint(&selected.fingerprint, &config.profile).unwrap();
+        profile.network.mode = AiProxyMode::Custom;
+        profile.network.proxy_url = Some("http://user:proxy-password@127.0.0.1:1234".into());
+        let changed = configuration_fingerprint(&selected.fingerprint, &profile).unwrap();
         assert_ne!(changed, fingerprint);
         assert!(!changed.contains("proxy-password"));
-        config.profile.network.proxy_url = Some("http://user:new-password@127.0.0.1:1234".into());
+        profile.network.proxy_url = Some("http://user:new-password@127.0.0.1:1234".into());
         assert_ne!(
-            configuration_fingerprint(&selected.fingerprint, &config.profile).unwrap(),
+            configuration_fingerprint(&selected.fingerprint, &profile).unwrap(),
             changed
         );
         let mut binding = crate::agent::models::WorkspaceBinding {

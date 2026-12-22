@@ -27,9 +27,7 @@ export function DshSettingsPanel({ open }: { open: boolean }) {
   }), [client]);
   const snapshot = useCallback(() => {
     const settings = client.getQueryData<AiSettingsSnapshot>(queryKeys.aiSettings);
-    const general = settings?.bindings.find(value => value.capability === "default");
-    return JSON.stringify([general, settings?.profiles.find(value => value.id === general?.profileId),
-      settings?.aiSecretsUnlocked, settings?.securityMode, settings?.network]);
+    return JSON.stringify(settings);
   }, [client]);
   const fingerprint = useSyncExternalStore(subscribe, snapshot);
   const [mode, setMode] = useState<"plugins" | "settings">("plugins");
@@ -51,20 +49,23 @@ export function DshSettingsPanel({ open }: { open: boolean }) {
     let cancelled = false;
     setLoadedKey(null); setError(null);
     void dshAssistantApi.start(key, projectId).then(() => { if (!cancelled) setLoadedKey(key); }, reason => {
-      if (!cancelled) setError(getErrorMessage(reason, "DSH 助手启动失败"));
+      if (!cancelled) setError(getErrorMessage(reason, "对话助手启动失败"));
     });
     return () => { cancelled = true; };
   }, [open, projectId, key, running]);
 
-  return <section className="dsh-settings" aria-label="DSH 助手设置">
-    <div className="dsh-settings__tabs" role="group" aria-label="DSH 设置页面">
+  return <section className="dsh-settings" aria-label="对话与插件">
+    <div><h2 className="text-title font-medium">对话与插件</h2>
+      <p className="mt-1 text-body text-text-muted">调整聊天偏好，管理对话中可用的插件。默认对话模型在「AI 模型配置」中选择。</p>
+    </div>
+    <div className="dsh-settings__tabs" role="group" aria-label="对话设置页面">
       <Button size="sm" variant={mode === "plugins" ? "secondary" : "ghost"} aria-pressed={mode === "plugins"} onClick={() => setMode("plugins")}>插件</Button>
-      <Button size="sm" variant={mode === "settings" ? "secondary" : "ghost"} aria-pressed={mode === "settings"} onClick={() => setMode("settings")}>设置</Button>
+      <Button size="sm" variant={mode === "settings" ? "secondary" : "ghost"} aria-pressed={mode === "settings"} onClick={() => setMode("settings")}>聊天偏好</Button>
     </div>
     {running ? <p role="status">{DSH_BUSY_MESSAGE}</p> : error ? <div role="alert"><p>{error}</p>
       <Button size="sm" onClick={() => setAttempt(value => value + 1)}>重试</Button>
       <Button size="sm" variant="ghost" onClick={() => openSettings("ai-models")}>模型设置</Button>
-    </div> : !ready ? <p role="status">正在启动 DSH 助手…</p> : null}
+    </div> : !ready ? <p role="status">正在启动 对话助手…</p> : null}
     <div className="dsh-settings__host">
       {ready ? <DshSettingsHost key={key} projectId={projectId} mode={mode} onError={hostError} /> : null}
     </div>

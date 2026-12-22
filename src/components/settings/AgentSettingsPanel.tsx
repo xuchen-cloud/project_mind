@@ -24,7 +24,7 @@ export function AgentSettingsPanel({ open }: { open: boolean }) {
   const settingsQuery = useQuery({ queryKey: key, queryFn: () => agentApi.settingsGet(binding!, WORKSPACE_AGENT_SCOPE), enabled: open && !!binding, retry: false });
   const ai = useQuery({ queryKey: queryKeys.aiSettings, queryFn: projectMindApi.aiSettingsGet, enabled: open });
   const settings = settingsQuery.data ?? null;
-  const model = assistantModel(ai.data);
+  const model = assistantModel(ai.data, null, "default");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export function AgentSettingsPanel({ open }: { open: boolean }) {
   }
   const loadError = status.error || settingsQuery.error || ai.error;
   return <div className="space-y-5">
-    <SectionHeader title="助手" description="配置工作区知识维护与命令行助手；项目聊天的访问权限在会话内设置。" />
+    <SectionHeader title="工作区自动化" description="设置工作区知识的自动维护频率和命令行助手的执行权限。聊天权限在对话中单独设置。" />
     {status.isPending || settingsQuery.isLoading ? <p role="status" className="text-body text-text-muted">正在读取助手设置…</p> : null}
     {!status.isPending && !binding && !status.error ? <p role="status">请先打开工作区。</p> : null}
     {loadError || error ? <div role="alert" className="space-y-2 text-body text-danger">
@@ -67,8 +67,8 @@ export function AgentSettingsPanel({ open }: { open: boolean }) {
       <p className="text-caption text-text-muted">仅讨论不会修改内容；确认后执行需要你批准；自动执行允许助手直接修改内容。正在运行的任务沿用启动时的模式。</p>
     </section>
     <section className="space-y-3 border-b border-border pb-5" aria-label="助手模型">
-      <h3 className="text-ui font-medium text-text">助手模型</h3>
-      <p className="text-body text-text">通用模型：{model.label}</p>
+      <h3 className="text-ui font-medium text-text">自动化使用的模型</h3>
+      <p className="text-body text-text">通用默认模型　{model.label}</p>
       <Button size="sm" variant="secondary" onClick={() => openSettings("ai-models")}>模型设置</Button>
       {ai.isPending ? <p role="status" className="text-caption text-text-muted">正在读取模型配置…</p>
         : model.reason ? <p role="status" className="text-caption text-text-muted">{model.reason}</p> : null}

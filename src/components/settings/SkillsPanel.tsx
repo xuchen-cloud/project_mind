@@ -48,7 +48,7 @@ function SkillsScope({ root, initialProjectId, workspaceRevision }: { root: stri
   const items = projects.data ?? [];
 
   return <div className="space-y-5">
-    <SectionHeader title="Skills" description="查看当前范围发现的技能，打开技能文件或所在目录。"
+    <SectionHeader title="助手技能包" description="管理供助手对话使用的技能包。选择工作区或项目，查看该范围内可用的技能包。"
       actions={<Button size="sm" variant="secondary" disabled={busy} onClick={() => setAttempt(value => value + 1)}>刷新</Button>} />
     {root !== null ? <div className="space-y-2">
       <label className="flex flex-wrap items-center gap-3 text-body text-text-muted">
@@ -66,7 +66,7 @@ function SkillsScope({ root, initialProjectId, workspaceRevision }: { root: stri
         <p>{getErrorMessage(projects.error, "加载项目列表失败")}</p>
         <Button size="sm" variant="ghost" onClick={() => void projects.refetch()}>重试加载项目</Button>
       </div> : null}
-    </div> : <p className="text-body text-text-muted">当前使用独立工作区的 Skills。</p>}
+    </div> : <p className="text-body text-text-muted">当前使用独立工作区的技能包。</p>}
     <SkillsCatalog key={JSON.stringify(projectId)} root={root} projectId={projectId} workspaceRevision={workspaceRevision} refreshToken={attempt} busy={busy} setBusy={setBusy} />
   </div>;
 }
@@ -96,7 +96,11 @@ function SkillsCatalog({ root, projectId, workspaceRevision, refreshToken, busy,
     refetchOnReconnect: false,
   });
   const catalog = catalogQuery.data;
-  const error = catalogQuery.error ? getErrorMessage(catalogQuery.error, "发现 Skills 失败") : null;
+  const [diagnosticCopied, setDiagnosticCopied] = useState(false);
+  const lastSuccess = catalogQuery.dataUpdatedAt ? new Date(catalogQuery.dataUpdatedAt).toLocaleString() : null;
+  const error = catalogQuery.error ? getErrorMessage(catalogQuery.error, "发现技能包失败") : null;
+  const diagnostic = safeSkillsDiagnostic(error);
+  const displayError = error?.split("\nMIND_SKILLS_DIAGNOSTIC:")[0];
   function setCatalog(value: SkillCatalog) { queryClient.setQueryData(catalogKey, value); }
 
   useLayoutEffect(() => () => { generation.current++; }, []);
@@ -127,7 +131,7 @@ function SkillsCatalog({ root, projectId, workspaceRevision, refreshToken, busy,
   }
 
   async function manage(skill: DiscoveredSkill, action: SkillAction) {
-    if (skill.entryPath === null || busy) return;
+    if (skill.entryPath === null || busy || catalogQuery.isError) return;
     const current = generation.current;
     setBusy(true);
     setManageError(null);
@@ -140,53 +144,53 @@ function SkillsCatalog({ root, projectId, workspaceRevision, refreshToken, busy,
         setDeleting(null);
       }
     } catch (reason) {
-      if (generation.current === current) setManageError(getErrorMessage(reason, "管理 Skill 失败"));
+      if (generation.current === current) setManageError(getErrorMessage(reason, "管理技能包失败"));
     } finally {
       if (generation.current === current) setBusy(false);
     }
   }
 
   async function importSkill() {
-    if (busy) return;
+    if (busy || catalogQuery.isError) return;
     const current = generation.current;
     setBusy(true);
     setManageError(null);
     try {
       await queryClient.cancelQueries({ queryKey: catalogKey });
       if (generation.current !== current) return;
-      const archive = await desktopApi.pickFile({ title: "导入 Skill", filters: [{ name: "Skill 压缩包", extensions: ["zip", "skill"] }] });
+      const archive = await desktopApi.pickFile({ title: "导入技能包", filters: [{ name: "技能包压缩包", extensions: ["zip", "skill"] }] });
       if (archive && generation.current === current) {
         const result = await skillsApi.import(projectId, archive);
         if (generation.current === current) setCatalog(result);
       }
     } catch (reason) {
-      if (generation.current === current) setManageError(getErrorMessage(reason, "导入 Skill 失败"));
+      if (generation.current === current) setManageError(getErrorMessage(reason, "导入技能包失败"));
     } finally {
       if (generation.current === current) setBusy(false);
     }
   }
 
   if (error && !catalog) return <div role="alert" className="space-y-2 text-body text-text-muted">
-    <p>{error}</p>
+    <p>{displayError}{catalog && lastSuccess ? `（上次成功刷新：${lastSuccess}；列表只读）` : ""}</p>
     <Button size="sm" variant="secondary" onClick={() => setAttempt(value => value + 1)}>重试</Button>
   </div>;
-  if (!catalog) return <p role="status" className="text-body text-text-muted">正在发现 Skills…</p>;
+  if (!catalog) return <p role="status" className="text-body text-text-muted">正在发现技能包…</p>;
 
   const skills = [...catalog.skills].sort((a, b) => Number(b.source === "bundled") - Number(a.source === "bundled"));
 
   return <div className="space-y-4">
-    {catalogQuery.isFetching ? <p role="status" className="text-body text-text-muted">正在刷新 Skills…</p> : null}
-    {error ? <div role="alert" className="space-y-2 text-body text-text-muted"><p>{error}</p><Button size="sm" disabled={busy || catalogQuery.isFetching} onClick={() => setAttempt(value => value + 1)}>重试</Button></div> : null}
+    {catalogQuery.isFetching ? <p role="status" className="text-body text-text-muted">正在刷新技能包…</p> : null}
+    {error ? <div role="alert" className="space-y-2 text-body text-text-muted"><p>{displayError}{catalog && lastSuccess ? `（上次成功刷新：${lastSuccess}；列表只读）` : ""}</p><Button size="sm" disabled={busy || catalogQuery.isFetching} onClick={() => setAttempt(value => value + 1)}>重试</Button>{diagnostic ? <Button size="sm" onClick={() => { void navigator.clipboard.writeText(diagnostic).then(() => setDiagnosticCopied(true), () => setDiagnosticCopied(false)); }}>{diagnosticCopied ? "已复制诊断" : "复制诊断"}</Button> : null}</div> : null}
     <div className="flex items-start justify-between gap-3">
-      <p className="text-caption text-text-muted">导入包含 SKILL.md 的 ZIP，安装到当前范围的 Skills 目录。同名 Skill 不会被覆盖。</p>
-      <Button size="sm" variant="secondary" disabled={busy || !catalog.complete} onClick={() => void importSkill()}>导入 Skill</Button>
+      <p className="text-caption text-text-muted">导入包含 SKILL.md 的 ZIP，安装到当前范围的技能包目录。同名技能包不会被覆盖。</p>
+      <Button size="sm" variant="secondary" disabled={busy || !catalog.complete || catalogQuery.isError} onClick={() => void importSkill()}>导入技能包</Button>
     </div>
     <p role="status" className="text-body text-text-muted">
-      {catalog.complete ? `已发现 ${catalog.skills.length} 个 Skills` : "发现尚未完成，当前列表可能不完整。可刷新重试。"}
+      {catalog.complete ? `已发现 ${catalog.skills.length} 个技能包` : "发现尚未完成，当前列表可能不完整。可刷新重试。"}
     </p>
     {openError ? <p role="alert" className="text-body text-danger">{openError}</p> : null}
     {manageError && !deleting ? <p role="alert" className="text-body text-danger">{manageError}</p> : null}
-    {catalog.skills.length === 0 ? <p className="text-body text-text-muted">未发现 Skills。</p> : <div className="skills-scroll"><HomeSidebarList label="Skills 列表"><ul className="divide-y divide-border">
+    {catalog.skills.length === 0 ? <p className="text-body text-text-muted">未发现技能包。</p> : <div className="skills-scroll"><HomeSidebarList label="技能包列表"><ul className="divide-y divide-border">
       {skills.map((skill, index) => <li key={`${skill.source}:${skill.path}:${skill.name}:${index}`} className="space-y-2 py-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -203,21 +207,21 @@ function SkillsCatalog({ root, projectId, workspaceRevision, refreshToken, busy,
         <div className="flex flex-wrap items-center gap-1">
           {skill.directory !== null ? <Button size="sm" variant="ghost" aria-label={`打开 ${skill.name} 目录`} onClick={() => { if (skill.directory !== null) void openPath(skill.directory, true); }}>打开目录</Button> : null}
           {skill.path !== null ? <Button size="sm" variant="ghost" aria-label={`打开 ${skill.name}`} onClick={() => { if (skill.path !== null) void openPath(skill.path, false); }}>打开文件</Button> : null}
-          {skill.entryPath !== null ? <Button size="sm" variant="ghost" disabled={busy || !catalog.complete} aria-label={`${skill.disabled ? "启用" : "禁用"} ${skill.name}`} onClick={() => void manage(skill, skill.disabled ? "enable" : "disable")}>{skill.disabled ? "启用" : "禁用"}</Button> : null}
-          {skill.canDelete ? <Button size="sm" variant="danger" disabled={busy || !catalog.complete} aria-label={`删除 ${skill.name}`} onClick={() => { setManageError(null); setDeleting(skill); }}>删除</Button> : null}
+          {skill.entryPath !== null ? <Button size="sm" variant="ghost" disabled={busy || !catalog.complete || catalogQuery.isError} aria-label={`${skill.disabled ? "启用" : "禁用"} ${skill.name}`} onClick={() => void manage(skill, skill.disabled ? "enable" : "disable")}>{skill.disabled ? "启用" : "禁用"}</Button> : null}
+          {skill.canDelete ? <Button size="sm" variant="danger" disabled={busy || !catalog.complete || catalogQuery.isError} aria-label={`删除 ${skill.name}`} onClick={() => { setManageError(null); setDeleting(skill); }}>删除</Button> : null}
         </div>
       </li>)}
     </ul></HomeSidebarList></div>}
     {catalog.directories.length > 0 ? <div className="space-y-2">
       <h3 className="text-body font-medium text-text">技能目录</h3>
-      <p className="text-caption text-text-muted">扫描以下目录，每个目录可包含多个 Skill。</p>
+      <p className="text-caption text-text-muted">扫描以下目录，每个目录可包含多个技能包。</p>
       <div className="skills-scroll skills-scroll--directories"><HomeSidebarList label="技能目录"><ul className="space-y-2">{catalog.directories.map(path => <li key={path} className="flex items-start justify-between gap-3">
         <span className="min-w-0 break-all text-body text-text-muted">{path}</span>
         <Button size="sm" variant="ghost" className="shrink-0" aria-label={`打开目录 ${path}`} onClick={() => void openPath(path, true)}>打开目录</Button>
       </li>)}</ul></HomeSidebarList></div>
     </div> : null}
-    <Dialog open={deleting !== null} title={`删除 ${deleting?.name ?? "Skill"}？`}
-      description="将删除此 Skill 及其附带的脚本和资源，无法在应用中撤销。符号链接只移除链接。"
+    <Dialog open={deleting !== null} title={`删除 ${deleting?.name ?? "技能包"}？`}
+      description="将删除此技能包及其附带的脚本和资源，无法在应用中撤销。符号链接只移除链接。"
       layerClassName="z-50" onClose={() => { if (!busy) { setDeleting(null); setManageError(null); } }}
       footer={<>
         <Button size="sm" disabled={busy} onClick={() => { setDeleting(null); setManageError(null); }}>取消</Button>
@@ -238,4 +242,16 @@ function skillSourceLabel(source: string): string {
     case "runtime": return "运行时";
     default: return source;
   }
+}
+
+export function safeSkillsDiagnostic(error: string | null): string | null {
+  const encoded = error?.split("\nMIND_SKILLS_DIAGNOSTIC:")[1];
+  if (!encoded) return null;
+  try {
+    const value = JSON.parse(encoded);
+    if (!["RESOURCE_MISSING", "SCRIPT_SYNTAX", "ACCESS_DENIED", "EMPTY_RESPONSE", "RUNTIME_ERROR"].includes(value.category) || value.stage !== "await-response" ||
+      !/^\d+\.\d+\.\d+$/.test(value.appVersion) || !["windows", "macos", "linux"].includes(value.os) || !/^(signal|-?\d+)$/.test(value.processStatus) ||
+      !Number.isSafeInteger(value.elapsedMs) || value.elapsedMs < 0 || !/^[a-f0-9]{16}$/.test(value.requestId)) return null;
+    return JSON.stringify({ category:value.category, stage:value.stage, appVersion:value.appVersion, os:value.os, processStatus:value.processStatus, elapsedMs:value.elapsedMs, requestId:value.requestId }, null, 2);
+  } catch { return null; }
 }

@@ -296,7 +296,7 @@ describe("ActionContextMenu", () => {
           {
             type: "scroll-actions",
             key: "skills",
-            ariaLabel: "AI 技能列表",
+            ariaLabel: "快捷操作列表",
             maxVisibleItems: 3,
             actions: Array.from({ length: 6 }, (_, index) => ({
               key: `skill-${index}`,
@@ -308,7 +308,7 @@ describe("ActionContextMenu", () => {
       />,
     );
 
-    const group = screen.getByRole("group", { name: "AI 技能列表" });
+    const group = screen.getByRole("group", { name: "快捷操作列表" });
     expect(group).toHaveStyle({ maxHeight: "102px" });
     expect(screen.getByRole("menuitem", { name: "技能 6" })).toBeInTheDocument();
 
@@ -330,7 +330,7 @@ describe("ActionContextMenu", () => {
           {
             type: "scroll-actions",
             key: "skills",
-            ariaLabel: "AI 技能列表",
+            ariaLabel: "快捷操作列表",
             maxVisibleItems: 3,
             actions: Array.from({ length: 6 }, (_, index) => ({
               key: `skill-${index}`,
@@ -342,7 +342,7 @@ describe("ActionContextMenu", () => {
       />,
     );
 
-    fireEvent.scroll(screen.getByRole("group", { name: "AI 技能列表" }));
+    fireEvent.scroll(screen.getByRole("group", { name: "快捷操作列表" }));
 
     expect(onClose).not.toHaveBeenCalled();
   });

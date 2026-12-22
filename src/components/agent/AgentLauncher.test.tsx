@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocked = vi.hoisted(() => ({ panel: vi.fn(), panelLoaded: vi.fn(), projectsList: vi.fn(async () => [{ id: 1, name: "资料项目" }]), projectPageGet: vi.fn() }));
 vi.mock("./DshAssistantPanel", () => { mocked.panelLoaded(); return { DshAssistantPanel: (props: { open: boolean; expanded: boolean; onClose: () => void; onToggleExpanded: () => void }) => {
   mocked.panel(props);
-  return <section hidden={!props.open}>DSH 助手面板<input aria-label="草稿" /><button onClick={props.onClose}>关闭</button><button onClick={props.onToggleExpanded}>{props.expanded ? "收起" : "展开"}</button></section>;
+  return <section hidden={!props.open}>对话助手面板<input aria-label="草稿" /><button onClick={props.onClose}>关闭</button><button onClick={props.onToggleExpanded}>{props.expanded ? "收起" : "展开"}</button></section>;
 } }; });
 vi.mock("../../services/projectMindApi", () => ({ projectMindApi: { projectsList: mocked.projectsList, projectPageGet: mocked.projectPageGet } }));
 import { AgentLauncher } from "./AgentLauncher";
@@ -60,7 +60,7 @@ describe("assistant workspace entry", () => {
     view.rerender(shell("/another-workspace", true));
     expect(useAgentPanelStore.getState().binding).toBeNull();
     expect(useAgentPanelStore.getState().discussionTarget).toBeNull();
-    expect(screen.queryByText("DSH 助手面板")).not.toBeInTheDocument();
+    expect(screen.queryByText("对话助手面板")).not.toBeInTheDocument();
     expect(field.isConnected).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "助手" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "草稿" })).not.toBe(field));

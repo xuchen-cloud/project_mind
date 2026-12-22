@@ -370,6 +370,13 @@
         "upstream/client/ui-input-trigger/src/client/MenuView.tsx",
         "upstream/client/ui-input-trigger/src/client/MenuView.module.css"
       ]
+    },
+    {
+      "reason": "Keep drafts editable while a model availability block prevents keyboard and button sending; preserve session and machine locks.",
+      "paths": [
+        "upstream/client/ui-conversation/src/client/skeleton/InputBar.tsx",
+        "upstream/client/ui-conversation/src/client/input/editor/view-binding.ts"
+      ]
     }
   ],
   "derivedAssets": [
@@ -2028,7 +2035,7 @@
     },
     {
       "path": "upstream/client/ui-conversation/src/client/input/editor/view-binding.ts",
-      "sha256": "0d6a4513bfe10c82b01852c089150cd92b1677882506f6608aeb8a33de0c89bd",
+      "sha256": "0ee42c46dba29017c7c52aee625ba33d7490e860544d72998ec03f41684e10bd",
       "originalSha256": "aadba7dc4bc548f1d679a1e63e9de367cb3fd691ea5540c45ea13c25e83df65f"
     },
     {
@@ -2163,7 +2170,7 @@
     },
     {
       "path": "upstream/client/ui-conversation/src/client/skeleton/InputBar.tsx",
-      "sha256": "2716aa3582251a5cfbc77268f95c39ebfcf44a4d3c43cd65d0726ddb7a9c7649",
+      "sha256": "f534457227c9e6c5572b25102fa3775ae7c592616e9b9c64de2779608ad253d5",
       "originalSha256": "2716aa3582251a5cfbc77268f95c39ebfcf44a4d3c43cd65d0726ddb7a9c7649"
     },
     {

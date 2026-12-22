@@ -242,7 +242,7 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
             <select className="h-9 rounded-[var(--radius-6)] border border-border bg-bg px-3" value={settings.speechProfile.credentialProfileId ?? ""}
               onChange={(event) => setSettings((current) => ({ ...current, speechProfile: { ...current.speechProfile as Extract<SpeechProfile, { kind: "paraformer" }>, credentialProfileId: event.target.value ? Number(event.target.value) : null } }))}>
               <option value="">请选择已保存 API Key 的 AI Profile</option>
-              {credentialProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · 尾号 {profile.apiKeyLast4}</option>)}
+              {credentialProfiles.map((profile) => <option key={profile.id} value={profile.id} disabled={profile.keyReadable === false}>{profile.name} / {profile.defaultModel} · 尾号 {profile.apiKeyLast4}</option>)}
             </select>
           </label>
           <div className="sm:col-span-2"><Button type="button" size="sm" variant="secondary" disabled={testingProfile || !settings.speechProfile.credentialProfileId}
@@ -302,7 +302,7 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
           onChange={(event) => setSettings((current) => ({ ...current, textProfileId: event.target.value ? Number(event.target.value) : null }))}>
           <option value="">不自动生成纪要</option>
           {credentialProfiles.filter((profile) => profile.supportsText).map((profile) =>
-            <option key={profile.id} value={profile.id}>{profile.name} · {profile.defaultModel}</option>)}
+            <option key={profile.id} value={profile.id} disabled={profile.keyReadable === false}>{profile.name} · {profile.defaultModel}{profile.keyReadable === false ? " · 密钥需更新" : ""}</option>)}
         </select>
         <span className="text-caption text-text-muted">选择有文本能力的 AI Profile。每录制约 15 分钟更新一次，结束时生成最终纪要，并覆盖当前标题。</span>
       </label>

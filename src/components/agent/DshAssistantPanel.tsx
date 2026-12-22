@@ -106,7 +106,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       else selectCurrent({ id, title: previous?.title || "新会话" });
       setSyncedKey(syncKey);
       if (workspaceRoot) useAgentPanelStore.getState().setRunBusy(workspaceRoot, projectId, saved.some(session => session.running));
-    })().catch(reason => { if (!cancelled) setError(getErrorMessage(reason, "DSH 助手启动失败")); });
+    })().catch(reason => { if (!cancelled) setError(getErrorMessage(reason, "对话助手启动失败")); });
     return () => { cancelled = true; };
   }, [open, runBusy, syncKey, projectId]);
 
@@ -241,8 +241,8 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       <Button size="sm" variant="ghost" disabled={sessionBusy} onClick={() => setDeleting(null)}>取消</Button></div> : null}
   </>;
 
-  return <section className="dsh-assistant" hidden={!open} aria-label="DSH 助手面板">
-    <header className="dsh-assistant__header"><h2>DSH 助手</h2><div className="dsh-assistant__actions">
+  return <section className="dsh-assistant" hidden={!open} aria-label="对话助手面板">
+    <header className="dsh-assistant__header"><h2>对话助手</h2><div className="dsh-assistant__actions">
       <div ref={sessionMenu} className="dsh-assistant__session-menu">
         <Button size="sm" variant="ghost" aria-label={sessionLabel} aria-haspopup={onOpenSession ? undefined : "dialog"} aria-expanded={onOpenSession ? undefined : sessionsOpen}
           disabled={disabled || sessionsLoading} leadingIcon={onOpenSession ? <RefreshCw size={14} /> : <ChevronDown size={14} />}
@@ -263,7 +263,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       ? <div className="dsh-assistant__context"><p>{discussionTarget.label}：请在对话中引用项目内文件。</p><Button size="sm" variant="ghost" onClick={clearDiscussionTarget}>清除选择</Button></div> : null}
     <div className="dsh-assistant__host">
       {error ? <div className="dsh-assistant__status" role="alert"><p>{error}</p><Button size="sm" disabled={runBusy}
-        onClick={() => { setError(null); setAttempt(value => value + 1); }}>重试</Button></div> : !ready ? <p className="dsh-assistant__status" role="status">正在启动 DSH 助手…</p> : null}
+        onClick={() => { setError(null); setAttempt(value => value + 1); }}>重试</Button></div> : !ready ? <p className="dsh-assistant__status" role="status">正在启动 对话助手…</p> : null}
       {ready && !error && onOpenSession ? <div className="dsh-assistant__directory">
         <h3>{sessionLabel}</h3>{sessionList}
       </div> : null}

@@ -5,27 +5,29 @@ import {
   Pencil,
   RefreshCw,
   Settings2,
-  Sparkles,
   StretchHorizontal,
   BookOpen,
   Mic,
   Bot,
   MessagesSquare,
 } from "lucide-react";
-import { Suspense, lazy, useEffect, type ComponentType } from "react";
+import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import type { SettingsSection } from "../../state/ui-store";
 import { useUiStore } from "../../state/ui-store";
 import { Dialog } from "../../ui/components";
+import { HomeSidebarList } from "../home/HomeSidebarList";
+import "../home/home.css";
+import "./settings-layout.css";
 import { cn } from "../../ui/lib/cn";
 import { PageWidthSettingsPanel } from "./PageWidthSettingsPanel";
 
-const ScheduledTasksPanel = lazy(() => import("./ScheduledTasksPanel").then(module => ({ default: module.ScheduledTasksPanel })));
-
-const SkillsPanel = lazy(() =>
-  import("./SkillsPanel").then((module) => ({ default: module.SkillsPanel })),
+const ScheduledTasksPanel = lazy(() =>
+  import("./ScheduledTasksPanel").then((module) => ({ default: module.ScheduledTasksPanel })),
 );
+
+const SkillsPanel = lazy(() => import("./SkillsPanel").then((module) => ({ default: module.SkillsPanel })));
 const AiSettingsPanel = lazy(() =>
   import("./AiSettingsPanel").then((module) => ({ default: module.AiSettingsPanel })),
 );
@@ -58,77 +60,114 @@ interface SettingsDialogProps {
   onClose: () => void;
 }
 
-const SETTINGS_SECTIONS: Array<{
-  value: SettingsSection;
+const SETTINGS_GROUPS: {
   label: string;
-  icon: ComponentType<{ size?: number; className?: string }>;
-}> = [
+  sections: {
+    value: SettingsSection;
+    label: string;
+    icon: ComponentType<{ size?: number; className?: string }>;
+    terms: string;
+  }[];
+}[] = [
   {
-    value: "page-width",
-    label: "页面宽度",
-    icon: StretchHorizontal,
+    label: "工作区",
+    sections: [
+      {
+        value: "editor-appearance",
+        label: "编辑器外观",
+        icon: StretchHorizontal,
+        terms: "页面宽度 富文本样式 字体 笔记 排版 正文 行距 标题 段落 模板 预设 布局 阅读 宽屏",
+      },
+      { value: "contacts", label: "联系人", icon: Contact, terms: "通讯录 成员 目录" },
+      { value: "voice", label: "语音记录", icon: Mic, terms: "录音 转写 翻译 纪要 麦克风" },
+    ],
   },
   {
-    value: "updates",
-    label: "应用更新",
-    icon: RefreshCw,
+    label: "AI 工具",
+    sections: [
+      {
+        value: "ai-models",
+        label: "AI 模型配置",
+        icon: Settings2,
+        terms: "服务商 提供商 密钥 provider api key 连接 代理 网络 并发 默认用途 绑定 图片 对话",
+      },
+      { value: "ai-rewrite", label: "编辑器快捷操作", icon: Pencil, terms: "AI 技能 改写 润色 图片 右键" },
+      { value: "skills", label: "助手技能包", icon: BookOpen, terms: "Skills 技能包 导入 安装" },
+    ],
   },
   {
-    value: "contacts",
-    label: "联系人",
-    icon: Contact,
+    label: "助手与任务",
+    sections: [
+      { value: "agent", label: "工作区自动化", icon: Bot, terms: "工作区助手 命令行 维护 知识 执行模式" },
+      {
+        value: "dsh-assistant",
+        label: "对话与插件",
+        icon: MessagesSquare,
+        terms: "DSH 助手 DH助手 会话 聊天",
+      },
+      { value: "scheduled-tasks", label: "定时任务", icon: Clock, terms: "计划 自动化 调度" },
+    ],
   },
   {
-    value: "voice",
-    label: "语音记录",
-    icon: Mic,
-  },
-  {
-    value: "ai-models",
-    label: "AI 模型配置",
-    icon: Settings2,
-  },
-  { value: "skills", label: "Skills", icon: BookOpen },
-  { value: "agent", label: "助手", icon: Bot },
-  { value: "dsh-assistant", label: "DSH 助手", icon: MessagesSquare },
-  { value: "scheduled-tasks", label: "定时任务", icon: Clock },
-  {
-    value: "ai-rewrite",
-    label: "AI 技能",
-    icon: Pencil,
-  },
-  {
-    value: "external-connections",
-    label: "外部连接",
-    icon: Cable,
-  },
-  {
-    value: "rich-text",
-    label: "富文本样式",
-    icon: Sparkles,
+    label: "应用",
+    sections: [
+      { value: "external-connections", label: "外部连接", icon: Cable, terms: "集成 授权" },
+      { value: "updates", label: "应用更新", icon: RefreshCw, terms: "版本 升级" },
+    ],
   },
 ];
+const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap((group) => group.sections);
 
-export function SettingsDialog({
-  open,
-  activeSection,
-  onSectionChange,
-  onClose,
-}: SettingsDialogProps) {
-  const availableSections = SETTINGS_SECTIONS;
+export function SettingsDialog({ open, activeSection, onSectionChange, onClose }: SettingsDialogProps) {
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    if (!open) setSearch("");
+  }, [open]);
+  const keywords = search.trim().toLowerCase().split(/\s+/);
+  const groups = SETTINGS_GROUPS.map((group) => ({
+    ...group,
+    sections: group.sections.filter((section) =>
+      keywords.every((word) =>
+        [group.label, section.label, section.value, section.terms].join(" ").toLowerCase().includes(word),
+      ),
+    ),
+  })).filter((group) => group.sections.length);
 
   const activePanel = (() => {
     switch (activeSection) {
       case "scheduled-tasks":
-        return <Suspense fallback={<SettingsPanelFallback />}><ScheduledTasksPanel open={open} onRunStarted={onClose} /></Suspense>;
+        return (
+          <Suspense fallback={<SettingsPanelFallback />}>
+            <ScheduledTasksPanel open={open} onRunStarted={onClose} />
+          </Suspense>
+        );
       case "skills":
-        return <Suspense fallback={<SettingsPanelFallback />}><SkillsPanel open={open} /></Suspense>;
+        return (
+          <Suspense fallback={<SettingsPanelFallback />}>
+            <SkillsPanel open={open} />
+          </Suspense>
+        );
       case "dsh-assistant":
-        return <Suspense fallback={<SettingsPanelFallback />}><DshSettingsPanel open={open} /></Suspense>;
+        return (
+          <Suspense fallback={<SettingsPanelFallback />}>
+            <DshSettingsPanel open={open} />
+          </Suspense>
+        );
       case "agent":
-        return <Suspense fallback={<SettingsPanelFallback />}><AgentSettingsPanel open={open} /></Suspense>;
-      case "page-width":
-        return <PageWidthSettingsPanel />;
+        return (
+          <Suspense fallback={<SettingsPanelFallback />}>
+            <AgentSettingsPanel open={open} />
+          </Suspense>
+        );
+      case "editor-appearance":
+        return (
+          <div className="grid min-w-0 gap-5">
+            <PageWidthSettingsPanel />
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <RichTextStylePanel open={open} />
+            </Suspense>
+          </div>
+        );
       case "updates":
         return (
           <Suspense fallback={<SettingsPanelFallback />}>
@@ -150,31 +189,19 @@ export function SettingsDialog({
       case "ai-models":
         return (
           <Suspense fallback={<SettingsPanelFallback />}>
-            <AiSettingsPanel
-              open={open}
-              section="models"
-            />
+            <AiSettingsPanel open={open} section="models" />
           </Suspense>
         );
       case "ai-rewrite":
         return (
           <Suspense fallback={<SettingsPanelFallback />}>
-            <AiSettingsPanel
-              open={open}
-              section="rewrite"
-            />
+            <AiSettingsPanel open={open} section="rewrite" />
           </Suspense>
         );
       case "external-connections":
         return (
           <Suspense fallback={<SettingsPanelFallback />}>
             <ExternalConnectionsPanel open={open} />
-          </Suspense>
-        );
-      case "rich-text":
-        return (
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <RichTextStylePanel open={open} />
           </Suspense>
         );
     }
@@ -185,51 +212,83 @@ export function SettingsDialog({
       open={open}
       onClose={onClose}
       title="设置"
-      description={
-        activeSection === "updates"
-            ? "检查并安装 ProjectMind 桌面版本更新。"
-            : "当前更改只作用于本地 workspace。"
-      }
       widthClassName="max-w-6xl"
-      bodyClassName="px-0 py-0"
+      bodyClassName="settings-layout__body"
     >
-      <div className="grid min-h-[34rem] gap-0 lg:grid-cols-[12rem_minmax(0,1fr)]">
-        <aside className="border-b border-border bg-bg-subtle/70 p-2.5 lg:border-b-0 lg:border-r">
-          <nav className="grid gap-1.5" aria-label="设置分区">
-            {availableSections.map((section) => {
-              const Icon = section.icon;
-              const active = section.value === activeSection;
+      <div className="settings-layout">
+        <aside className="settings-layout__sidebar">
+          <input
+            type="search"
+            aria-label="搜索设置"
+            placeholder="搜索设置…"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="settings-layout__search"
+          />
+          <HomeSidebarList label="设置分区列表" searchKey={search}>
+            <nav
+              className="settings-layout__nav"
+              aria-label="设置分区"
+              onKeyDown={(event) => {
+                if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+                const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+                const next =
+                  event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? buttons.length - 1
+                      : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+                event.preventDefault();
+                buttons[next]?.focus();
+              }}
+            >
+              {groups.map((group) => (
+                <div key={group.label} className="settings-layout__group">
+                  <h3>{group.label}</h3>
+                  {group.sections.map((section) => {
+                    const Icon = section.icon;
+                    const active = section.value === activeSection;
 
-              return (
-                <button
-                  key={section.value}
-                  type="button"
-                  className={cn(
-                    "rounded-[var(--radius-8)] border px-3 py-2.5 text-left transition-[border-color,background-color,color] duration-[var(--duration-standard)] ease-[var(--ease-soft)]",
-                    active
-                      ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg))] text-text"
-                      : "border-transparent bg-transparent text-text-muted hover:border-border hover:bg-bg hover:text-text",
-                  )}
-                  onClick={() => onSectionChange(section.value)}
-                >
-                  <div className="flex items-center gap-2">
-                    <Icon size={14} className={active ? "text-accent" : "text-text-soft"} />
-                    <span className="text-body font-medium">{section.label}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </nav>
+                    return (
+                      <button
+                        key={section.value}
+                        type="button"
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "rounded-[var(--radius-8)] border px-3 py-2.5 text-left transition-[border-color,background-color,color] duration-[var(--duration-standard)] ease-[var(--ease-soft)]",
+                          active
+                            ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg))] text-text"
+                            : "border-transparent bg-transparent text-text-muted hover:border-border hover:bg-bg hover:text-text",
+                        )}
+                        onClick={() => onSectionChange(section.value)}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Icon size={14} className={active ? "text-accent" : "text-text-soft"} />
+                          <span className="text-body font-medium">{section.label}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              {groups.length === 0 && (
+                <p className="settings-layout__empty" role="status">
+                  没有匹配的设置
+                </p>
+              )}
+            </nav>
+          </HomeSidebarList>
         </aside>
 
-        <div className="min-w-0 p-3.5 sm:p-4">
-          <section
-            aria-label={availableSections.find(
-              (item) => item.value === activeSection,
-            )?.label}
-          >
-            {activePanel}
-          </section>
+        <div className="settings-layout__viewport">
+          <HomeSidebarList key={activeSection} label="设置内容">
+            <div className="settings-layout__content">
+              <section aria-label={SETTINGS_SECTIONS.find((item) => item.value === activeSection)?.label}>
+                {activePanel}
+              </section>
+            </div>
+          </HomeSidebarList>
         </div>
       </div>
     </Dialog>
@@ -265,14 +324,14 @@ function normalizeSettingsSection(section: string | undefined): SettingsSection 
   if (section === "updates") {
     return "updates";
   }
-  if (section === "page-width") {
-    return "page-width";
-  }
-  if (section === "rich-text") {
-    return "rich-text";
-  }
-  if (section === "project-tags" || section === "file-tags") {
-    return "page-width";
+  if (
+    section === "page-width" ||
+    section === "rich-text" ||
+    section === "editor-appearance" ||
+    section === "project-tags" ||
+    section === "file-tags"
+  ) {
+    return "editor-appearance";
   }
   if (section === "contacts") {
     return "contacts";
@@ -289,5 +348,5 @@ function normalizeSettingsSection(section: string | undefined): SettingsSection 
   if (section === "external-connections") {
     return "external-connections";
   }
-  return "page-width";
+  return "editor-appearance";
 }

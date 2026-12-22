@@ -6,7 +6,7 @@ import {
 } from "zustand/middleware";
 
 export type SettingsSection =
-  | "page-width"
+  | "editor-appearance"
   | "updates"
   | "contacts"
   | "voice"
@@ -16,8 +16,7 @@ export type SettingsSection =
   | "scheduled-tasks"
   | "skills"
   | "ai-rewrite"
-  | "external-connections"
-  | "rich-text";
+  | "external-connections";
 export type PageWidthMode = "adaptive" | "narrow" | "wide" | "full";
 export type WorkspaceSidebarTab = "projects" | "records";
 export type ProjectSidebarTab = "records" | "files";
@@ -123,7 +122,7 @@ export function createUiStoreState(): UiStoreState {
   return {
     createProjectOpen: false,
     settingsOpen: false,
-    settingsSection: "page-width",
+    settingsSection: "editor-appearance",
     settingsProjectId: null,
     projectComposer: null,
     workspaceSidebarTab: "projects",
@@ -191,7 +190,7 @@ export const createUiStore = () =>
         setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
         setSettingsSection: (settingsSection) => set({ settingsSection }),
         setSettingsProjectId: () => set({ settingsProjectId: null }),
-        openSettings: (settingsSection = "page-width") =>
+        openSettings: (settingsSection = "editor-appearance") =>
           set({ settingsOpen: true, settingsSection, settingsProjectId: null }),
         closeSettings: () => set({ settingsOpen: false, settingsProjectId: null }),
         setProjectComposer: (projectComposer) => set({ projectComposer }),

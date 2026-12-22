@@ -24,19 +24,56 @@ vi.mock("./DshSettingsPanel", () => ({ DshSettingsPanel: ({ open }: { open: bool
 
 vi.mock("./SkillsPanel", () => ({ SkillsPanel: () => <p data-testid="skills-panel">统一 Skills 列表</p> }));
 
+vi.mock("./RichTextStylePanel", () => ({ RichTextStylePanel: () => <h3>笔记排版</h3> }));
 describe("SettingsDialog", () => {
+  it("combines local width and note typography under one appearance entry", async () => {
+    render(<SettingsDialog open activeSection="editor-appearance" onSectionChange={() => {}} onClose={() => {}} />);
+    expect(await screen.findByText("笔记排版")).toBeVisible();
+    expect(screen.queryByRole("button", {name:"富文本样式"})).toBeNull();
+    const initial = useUiStore.getState().pageWidthMode;
+    await userEvent.click(screen.getByRole("button",{name:"宽"}));
+    expect(useUiStore.getState().pageWidthMode).toBe("wide");
+    expect(screen.getByRole("button",{name:"宽"})).toHaveAttribute("aria-pressed","true");
+    await userEvent.click(screen.getByRole("button",{name:initial==="adaptive"?"自适应":initial==="full"?"全宽":initial==="narrow"?"窄":"宽"}));
+  });
+  it("supports keyboard navigation and explains an empty search", async () => {
+    const user = userEvent.setup();
+    render(<SettingsDialog open activeSection="editor-appearance" onSectionChange={() => {}} onClose={() => {}} />);
+    screen.getByRole("button", { name: "编辑器外观" }).focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("button", { name: "联系人" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("button", { name: "应用更新" })).toHaveFocus();
+    await user.type(screen.getByRole("searchbox", { name: "搜索设置" }), "不存在的设置");
+    expect(screen.getByText("没有匹配的设置")).toHaveAttribute("role", "status");
+    expect(screen.getByTestId("page-width-settings-panel")).toBeInTheDocument();
+  });
+  it("filters settings by keywords and keeps the selected section explicit", async () => {
+    render(<SettingsDialog open activeSection="editor-appearance" onSectionChange={() => {}} onClose={() => {}} />);
+    expect(screen.getByRole("button", { name: "编辑器外观" })).toHaveAttribute("aria-current", "page");
+    await userEvent.type(screen.getByRole("searchbox", { name: "搜索设置" }), "模型");
+    expect(screen.getByRole("button", { name: "AI 模型配置" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "联系人" })).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByRole("searchbox", { name: "搜索设置" }));
+    expect(screen.getByRole("button", { name: "联系人" })).toBeInTheDocument();
+  });
+  it.each([["DSH 助手", "对话与插件"], ["Skills", "助手技能包"], ["AI 技能", "编辑器快捷操作"], ["代理", "AI 模型配置"], ["工作区助手", "工作区自动化"]])("finds %s under %s", async (term, label) => {
+    render(<SettingsDialog open activeSection="editor-appearance" onSectionChange={() => {}} onClose={() => {}} />);
+    await userEvent.type(screen.getByRole("searchbox"), term);
+    expect(screen.getByRole("button", {name:label})).toBeVisible();
+  });
   it("opens the independent Skills section without unlocking AI secrets", async () => {
     function Harness() {
-      const [section, setSection] = useState<SettingsSection>("page-width");
+      const [section, setSection] = useState<SettingsSection>("editor-appearance");
       return <SettingsDialog open activeSection={section} onSectionChange={setSection} onClose={() => {}} />;
     }
     render(<Harness />);
     expect(screen.queryByTestId("skills-panel")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Skills", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "助手技能包", exact: true }));
     expect(await screen.findByTestId("skills-panel")).toBeInTheDocument();
   });
   it("routes /settings/skills to the Skills settings section", async () => {
-    useUiStore.setState({ settingsOpen: false, settingsSection: "page-width" });
+    useUiStore.setState({ settingsOpen: false, settingsSection: "editor-appearance" });
     render(<MemoryRouter initialEntries={["/settings/skills"]}><Routes>
       <Route path="/settings/:section" element={<SettingsRouteBridge />} />
       <Route path="/projects" element={<p>Workspace route</p>} />
@@ -46,18 +83,18 @@ describe("SettingsDialog", () => {
   });
   it("offers a separate DSH settings section", async () => {
     function Harness() {
-      const [section, setSection] = useState<SettingsSection>("page-width");
+      const [section, setSection] = useState<SettingsSection>("editor-appearance");
       return <SettingsDialog open activeSection={section} onSectionChange={setSection} onClose={() => {}} />;
     }
     render(<Harness />);
-    await userEvent.click(screen.getByRole("button", { name: "DSH 助手", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "对话与插件", exact: true }));
     expect(await screen.findByTestId("dsh-settings-panel")).toHaveTextContent("项目 DSH 设置");
   });
   it("lets the user open the application update section", async () => {
     const user = userEvent.setup();
 
     function SettingsHarness() {
-      const [section, setSection] = useState<SettingsSection>("page-width");
+      const [section, setSection] = useState<SettingsSection>("editor-appearance");
       return (
         <SettingsDialog
           open

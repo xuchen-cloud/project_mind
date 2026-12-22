@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "../../lib/queryKeys";
-import { SkillsPanel } from "./SkillsPanel";
+import { SkillsPanel, safeSkillsDiagnostic } from "./SkillsPanel";
 
 const mocks = vi.hoisted(() => ({ cancel: vi.fn(), import: vi.fn(), pick: vi.fn(), list: vi.fn(), manage: vi.fn(), workspace: vi.fn(), projects: vi.fn(), file: vi.fn(), folder: vi.fn() }));
 vi.mock("../../services/skillsApi", () => ({ skillsApi: { list: mocks.list, cancel: mocks.cancel, manage: mocks.manage, import: mocks.import } }));
@@ -44,7 +44,7 @@ describe("SkillsPanel", () => {
     mocks.pick.mockResolvedValue("/downloads/research.zip");
     mocks.import.mockResolvedValue({ ...catalog, skills: [...catalog.skills, { ...catalog.skills[1], name: "Imported", description: "Imported instructions" }] });
     mount("/projects/7");
-    await userEvent.click(await screen.findByRole("button", { name: "导入 Skill" }));
+    await userEvent.click(await screen.findByRole("button", { name: "导入技能包" }));
     expect(mocks.import).toHaveBeenCalledWith(7, "/downloads/research.zip");
     expect(await screen.findByText("Imported instructions")).toBeInTheDocument();
   });
@@ -52,9 +52,9 @@ describe("SkillsPanel", () => {
     mocks.pick.mockResolvedValueOnce(null).mockResolvedValueOnce("/bad.zip");
     mocks.import.mockRejectedValue(new Error("SKILL.md 无效"));
     mount();
-    await userEvent.click(await screen.findByRole("button", { name: "导入 Skill" }));
+    await userEvent.click(await screen.findByRole("button", { name: "导入技能包" }));
     expect(mocks.import).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "导入 Skill" }));
+    await userEvent.click(screen.getByRole("button", { name: "导入技能包" }));
     expect(await screen.findByText("SKILL.md 无效")).toBeInTheDocument();
     expect(screen.getByText("CLI")).toBeInTheDocument();
   });
@@ -86,7 +86,7 @@ describe("SkillsPanel", () => {
     expect(mocks.manage).toHaveBeenLastCalledWith(null, "/skills/Notes", "delete");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("permission denied");
     await userEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
-    expect(await screen.findByText("未发现 Skills。")).toBeInTheDocument();
+    expect(await screen.findByText("未发现技能包。")).toBeInTheDocument();
   });
   it("shows management errors without changing state and blocks duplicate operations while pending", async () => {
     const pending = deferred<typeof catalog>();
@@ -110,14 +110,14 @@ describe("SkillsPanel", () => {
     expect(await screen.findByText("Project skill")).toBeInTheDocument();
     await act(async () => pending.resolve({ ...catalog, skills: [] }));
     expect(screen.getByText("Project skill")).toBeInTheDocument();
-    expect(screen.queryByText("未发现 Skills。")).not.toBeInTheDocument();
+    expect(screen.queryByText("未发现技能包。")).not.toBeInTheDocument();
   });
   it("pins bundled skills in their original order and labels them beside their names", async () => {
     const skill = (name: string, source: string) => ({ ...catalog.skills[0], name, source, description: "", path: `/${name}/SKILL.md` });
     const skills = [skill("User A", "user-agents"), skill("CLI", "bundled"), skill("Project", "project-dsh"), skill("Built-in B", "bundled"), skill("User B", "user-agents")];
     mocks.list.mockResolvedValue({ ...catalog, skills });
     mount();
-    const list = await screen.findByRole("region", { name: "Skills 列表" });
+    const list = await screen.findByRole("region", { name: "技能包列表" });
     expect(within(list).getAllByRole("heading").map(heading => heading.textContent)).toEqual(["CLI", "Built-in B", "User A", "Project", "User B"]);
     for (const name of ["CLI", "Built-in B"]) {
       const heading = within(list).getByRole("heading", { name });
@@ -153,7 +153,7 @@ describe("SkillsPanel", () => {
     const pending = deferred<typeof catalog>();
     mocks.list.mockReturnValueOnce(pending.promise);
     mount();
-    expect(await screen.findByText("正在发现 Skills…")).toBeInTheDocument();
+    expect(await screen.findByText("正在发现技能包…")).toBeInTheDocument();
     await act(async () => pending.reject(new Error("discovery failed")));
     expect(await screen.findByRole("alert")).toHaveTextContent("discovery failed");
     mocks.list.mockResolvedValue({ ...catalog, complete: false });
@@ -263,7 +263,7 @@ it("keeps the same-scope catalog and file actions visible during refresh and aft
   mocks.list.mockReturnValueOnce(pending.promise);
   await userEvent.click(screen.getByRole("button", { name: "刷新" }));
   expect(screen.getByText("CLI")).toBeVisible();
-  expect(screen.getByText("正在刷新 Skills…")).toBeVisible();
+  expect(screen.getByText("正在刷新技能包…")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "打开 CLI" }));
   expect(mocks.file).toHaveBeenCalledWith("/builtin/CLI/SKILL.md");
   await act(async () => pending.reject(new Error("refresh failed")));
@@ -285,7 +285,7 @@ it("hides old scope data immediately while the new catalog is pending", async ()
   mocks.list.mockReturnValueOnce(pending.promise);
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
   expect(screen.queryByText("CLI")).toBeNull();
-  expect(screen.getByText("正在发现 Skills…")).toBeVisible();
+  expect(screen.getByText("正在发现技能包…")).toBeVisible();
   expect(screen.getByRole("combobox", { name: "发现范围" })).toBeEnabled();
   await act(async () => pending.resolve({ ...catalog, skills: [{ ...catalog.skills[0], name: "Project skill" }] }));
   expect(await screen.findByText("Project skill")).toBeVisible();
@@ -312,7 +312,7 @@ it("replaces an initial pending discovery on explicit refresh and ignores its la
   const pending = deferred<typeof catalog>();
   mocks.list.mockReturnValueOnce(pending.promise);
   mount();
-  await screen.findByText("正在发现 Skills…");
+  await screen.findByText("正在发现技能包…");
   const requestId = mocks.list.mock.calls[0][1].requestId;
   await userEvent.click(screen.getByRole("button", { name: "刷新" }));
   expect(await screen.findByText("CLI")).toBeVisible();
@@ -320,4 +320,11 @@ it("replaces an initial pending discovery on explicit refresh and ignores its la
   expect(mocks.list).toHaveBeenLastCalledWith(null, expect.objectContaining({ refresh: true }));
   await act(async () => pending.resolve({ ...catalog, skills: [] }));
   expect(screen.getByText("CLI")).toBeVisible();
+});
+
+it("copies only allowlisted sanitized diagnostic fields", () => {
+ const value={category:"RESOURCE_MISSING",stage:"await-response",appVersion:"1.0.0",os:"windows",processStatus:"17",elapsedMs:12,requestId:"0123456789abcdef",secret:"private token"};
+ expect(safeSkillsDiagnostic(`failure\nMIND_SKILLS_DIAGNOSTIC:${JSON.stringify(value)}`)).not.toContain("private token");
+ expect(safeSkillsDiagnostic(`failure\nMIND_SKILLS_DIAGNOSTIC:${JSON.stringify({...value,category:"secret token"})}`)).toBeNull();
+ expect(safeSkillsDiagnostic("arbitrary secret path")).toBeNull();
 });

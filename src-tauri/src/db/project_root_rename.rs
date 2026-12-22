@@ -41,6 +41,11 @@ impl Database {
     pub(super) fn migrate_project_root_schema(&self) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(include_str!("project_root_rename.sql"))?;
+        // A repair of an older, unrelated package can leave the provider
+        // schema intact. Never rescan account credentials in that case.
+        if !self.table_exists("ai_model_providers")? {
+            self.ensure_ai_provider_groups()?;
+        }
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())

@@ -6,6 +6,7 @@ mod agent_references;
 mod agent_connection_operations;
 mod agent_profiles;
 mod ai_network;
+mod ai_providers;
 mod agent_sessions;
 mod agent_session_maintenance;
 mod agent_session_summary;
@@ -177,9 +178,9 @@ const VOICE_RECOVERY_SCHEMA_VERSION: i64 = 25;
 const AGENT_FOUNDATION_SCHEMA_VERSION: i64 = 26;
 const RECORD_DOCUMENT_SCHEMA_VERSION: i64 = 28;
 const AGENT_RUNTIME_SCHEMA_VERSION: i64 = 29;
-const CURRENT_SCHEMA_VERSION: i64 = 42;
+const CURRENT_SCHEMA_VERSION: i64 = 43;
 const PROJECT_KIND_NORMAL: &str = "normal";
-const AI_CAPABILITIES: [&str; 2] = ["default", "image_default"];
+const AI_CAPABILITIES: [&str; 3] = ["default", "image_default", "assistant_default"];
 const RICH_TEXT_FONT_PRESETS: [&str; 4] = [
     "workspace_sans",
     "work_sans",
@@ -452,6 +453,13 @@ impl Database {
         // A published schema already contains its tables, indexes and outbox
         // triggers. Reopening it must not rerun DDL or scan historical data.
         if initial_schema_version == CURRENT_SCHEMA_VERSION {
+            return Ok(());
+        }
+        if initial_schema_version == 42 {
+            let tx = self.conn.unchecked_transaction()?;
+            self.ensure_ai_provider_groups()?;
+            tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+            tx.commit()?;
             return Ok(());
         }
         if initial_schema_version == 41 {
@@ -2367,29 +2375,6 @@ impl Database {
         })
     }
 
-    fn has_usable_default_role(&self, role: AiDefaultRole) -> Result<bool> {
-        let effective_binding = self.effective_default_binding(role)?;
-
-        let Some(profile_id) = effective_binding.profile_id else {
-            return Ok(false);
-        };
-        let profile = self.ai_profile_storage(profile_id)?;
-        if !profile.enabled
-            || !profile.supports_text
-            || (role.requires_image() && !profile.supports_image)
-        {
-            return Ok(false);
-        }
-
-        let model = effective_binding
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or(profile.default_model.trim());
-        Ok(!model.is_empty())
-    }
-
     pub fn projects_list(&mut self, input: ProjectsListInput) -> Result<Vec<ProjectListItem>> {
         let include_archived = input.include_archived.unwrap_or(false);
         let sql = format!(
@@ -3647,39 +3632,22 @@ impl Database {
     }
 
     pub fn ai_settings_get(&mut self) -> Result<AiSettingsSnapshot> {
-        let profiles = self.fetch_ai_profiles().unwrap_or_else(|_| {
-            let _ = self.clear_ai_profiles_and_bindings();
-            Vec::new()
-        });
-        // Skill migration can introduce or repair capability bindings, so it must
-        // complete before the snapshot reads those bindings.
-        let editor_skills = self.ai_editor_skills_get().unwrap_or_else(|_| {
-            let _ = self.clear_app_setting(APP_SETTING_KEY_AI_EDITOR_SKILLS);
-            Vec::new()
-        });
-        let bindings = self.fetch_ai_bindings().unwrap_or_else(|_| {
-            let _ = self.clear_ai_bindings();
-            AI_CAPABILITIES
-                .iter()
-                .map(|capability| AiCapabilityBindingRecord {
-                    capability: (*capability).to_string(),
-                    use_default: *capability != "default",
-                    profile_id: None,
-                    model: None,
-                    updated_at: String::new(),
-                })
-                .collect::<Vec<_>>()
-        });
-        let execution = self.ai_execution_settings_get().unwrap_or_else(|_| {
-            let _ = self.clear_app_setting(APP_SETTING_KEY_AI_EXECUTION_SETTINGS);
-            default_ai_execution_settings()
-        });
-        let has_usable_default = self
-            .has_usable_default_role(AiDefaultRole::General)
-            .unwrap_or(false);
-        let has_usable_image_default = self
-            .has_usable_default_role(AiDefaultRole::Image)
-            .unwrap_or(false);
+        let profiles = self.fetch_ai_profiles()?;
+        let editor_skills = self.ai_editor_skills_get()?;
+        let bindings = self.fetch_ai_bindings()?;
+        let execution = self.ai_execution_settings_get()?;
+        let usable = |role: AiDefaultRole| -> Result<bool> {
+            let binding = self.effective_default_binding(role)?;
+            Ok(profiles.iter().any(|p| {
+                Some(p.id) == binding.profile_id
+                    && p.enabled
+                    && p.supports_text
+                    && p.key_readable
+                    && (!role.requires_image() || p.supports_image)
+            }))
+        };
+        let has_usable_default = usable(AiDefaultRole::General)?;
+        let has_usable_image_default = usable(AiDefaultRole::Image)?;
 
         Ok(AiSettingsSnapshot {
             has_usable_default,
@@ -3774,7 +3742,7 @@ impl Database {
 
     fn migrate_image_default_binding(&self) -> Result<()> {
         let existing = self.ai_binding_record("image_default")?;
-        if existing.profile_id.is_some() {
+        if existing.profile_id.is_some() || !existing.updated_at.is_empty() {
             return Ok(());
         }
 
@@ -4036,24 +4004,6 @@ impl Database {
         Ok(())
     }
 
-    fn clear_app_setting(&self, key: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
-        Ok(())
-    }
-
-    fn clear_ai_bindings(&self) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM ai_capability_bindings", [])?;
-        Ok(())
-    }
-
-    fn clear_ai_profiles_and_bindings(&self) -> Result<()> {
-        self.clear_ai_bindings()?;
-        self.conn.execute("DELETE FROM ai_provider_profiles", [])?;
-        Ok(())
-    }
-
     pub fn ai_execution_settings_get(&mut self) -> Result<AiExecutionSettings> {
         let stored = self
             .conn
@@ -4141,177 +4091,17 @@ impl Database {
         self.rich_text_style_get()
     }
 
-    pub fn ai_profile_upsert(
-        &mut self,
-        input: AiProviderProfileUpsertInput,
-    ) -> Result<AiProviderProfileRecord> {
-        validate_ai_profile_fields(
-            &input.name,
-            &input.provider_family,
-            &input.base_url,
-            &input.default_model,
-        )?;
-
-        let now = now_iso();
-        let encrypted = match input.api_key.as_deref().map(str::trim) {
-            Some("") | None => None,
-            Some(api_key) => Some(secret_crypto::encrypt_secret(
-                api_key,
-                self.require_secret_password()?,
-            )?),
-        };
-
-        if let Some(profile_id) = input.id {
-            let current = self.ai_profile_storage(profile_id)?;
-            for binding in self
-                .fetch_ai_bindings()?
-                .iter()
-                .filter(|binding| binding.profile_id == Some(profile_id))
-            {
-                let invalid = !input.enabled
-                    || !input.supports_text
-                    || (binding.capability == "image_default" && !input.supports_image);
-                if invalid {
-                    return Err(anyhow!(
-                        "profile is still used by '{}' default role; change the default first",
-                        binding.capability
-                    ));
-                }
-            }
-            let encrypted = if let Some(encrypted) = encrypted {
-                encrypted
-            } else {
-                secret_crypto::EncryptedSecret {
-                    ciphertext_b64: current.api_key_ciphertext.clone(),
-                    nonce_b64: current.api_key_nonce.clone(),
-                    salt_b64: current.api_key_salt.clone(),
-                    last4: current.api_key_last4.clone(),
-                }
-            };
-
-            self.conn.execute(
-                r#"
-                UPDATE ai_provider_profiles
-                SET name = ?1,
-                    provider_family = ?2,
-                    base_url = ?3,
-                    api_key_ciphertext = ?4,
-                    api_key_nonce = ?5,
-                    api_key_salt = ?6,
-                    api_key_last4 = ?7,
-                    default_model = ?8,
-                    supports_text = ?9,
-                    supports_image = ?10,
-                    supports_file = ?11,
-                    enabled = ?12,
-                    updated_at = ?13
-                WHERE id = ?14
-                "#,
-                params![
-                    input.name.trim(),
-                    input.provider_family.trim(),
-                    normalize_base_url(&input.base_url),
-                    encrypted.ciphertext_b64,
-                    encrypted.nonce_b64,
-                    encrypted.salt_b64,
-                    encrypted.last4,
-                    input.default_model.trim(),
-                    bool_to_int(input.supports_text),
-                    bool_to_int(input.supports_image),
-                    bool_to_int(input.supports_file),
-                    bool_to_int(input.enabled),
-                    now.clone(),
-                    profile_id
-                ],
-            )?;
-
-            if !input.enabled || !input.supports_text || !input.supports_image {
-                let mut skills = self.ai_editor_skills_get()?;
-                let mut changed = false;
-                for skill in &mut skills {
-                    if skill.profile_id == Some(profile_id)
-                        && (!input.enabled
-                            || !input.supports_text
-                            || (skill.show_in_image_menu && !input.supports_image))
-                    {
-                        skill.profile_id = None;
-                        skill.updated_at = now.clone();
-                        changed = true;
-                    }
-                }
-                if changed {
-                    self.persist_ai_editor_skills(&skills)?;
-                }
-            }
-
-            return self.ai_profile_record(profile_id);
+    pub fn ai_profile_delete(&mut self, input: AiProviderProfileDeleteInput) -> Result<AiSettingsSnapshot> {
+        self.conn.execute_batch("SAVEPOINT delete_ai_model")?;
+        let result = (|| {
+            self.remove_model(input.profile_id)?;
+            self.ai_settings_get()
+        })();
+        if result.is_err() {
+            self.conn.execute_batch("ROLLBACK TO delete_ai_model")?;
         }
-
-        let encrypted =
-            encrypted.ok_or_else(|| anyhow!("a new AI profile must include an API key"))?;
-        self.conn.execute(
-            r#"
-            INSERT INTO ai_provider_profiles (
-              name, provider_family, base_url, api_key_ciphertext, api_key_nonce, api_key_salt,
-              api_key_last4, default_model, supports_text, supports_image, supports_file, enabled,
-              created_at, updated_at
-            )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-            "#,
-            params![
-                input.name.trim(),
-                input.provider_family.trim(),
-                normalize_base_url(&input.base_url),
-                encrypted.ciphertext_b64,
-                encrypted.nonce_b64,
-                encrypted.salt_b64,
-                encrypted.last4,
-                input.default_model.trim(),
-                bool_to_int(input.supports_text),
-                bool_to_int(input.supports_image),
-                bool_to_int(input.supports_file),
-                bool_to_int(input.enabled),
-                now,
-                now
-            ],
-        )?;
-
-        self.ai_profile_record(self.conn.last_insert_rowid())
-    }
-
-    pub fn ai_profile_delete(
-        &mut self,
-        input: AiProviderProfileDeleteInput,
-    ) -> Result<AiSettingsSnapshot> {
-        let bindings = self.fetch_ai_bindings()?;
-        if let Some(binding) = bindings
-            .iter()
-            .find(|binding| binding.profile_id == Some(input.profile_id))
-        {
-            return Err(anyhow!(
-                "profile is still used by '{}' binding; update the binding first",
-                binding.capability
-            ));
-        }
-
-        let mut skills = self.ai_editor_skills_get()?;
-        let mut changed = false;
-        for skill in &mut skills {
-            if skill.profile_id == Some(input.profile_id) {
-                skill.profile_id = None;
-                skill.updated_at = now_iso();
-                changed = true;
-            }
-        }
-        if changed {
-            self.persist_ai_editor_skills(&skills)?;
-        }
-
-        self.conn.execute(
-            "DELETE FROM ai_provider_profiles WHERE id = ?1",
-            params![input.profile_id],
-        )?;
-        self.ai_settings_get()
+        self.conn.execute_batch("RELEASE delete_ai_model")?;
+        result
     }
 
     pub fn ai_profile_test(&mut self, input: AiProfileTestInput) -> Result<AiProfileTestResult> {
@@ -4323,21 +4113,12 @@ impl Database {
             &input.default_model,
         )?;
 
-        let api_key = if let Some(api_key) = input.api_key.as_ref().map(|value| value.trim()) {
-            if api_key.is_empty() {
-                None
-            } else {
-                Some(api_key.to_string())
-            }
-        } else {
-            None
-        }
-        .or_else(|| {
-            input
-                .id
-                .and_then(|profile_id| self.decrypt_api_key_for_profile(profile_id).ok())
-        })
-        .ok_or_else(|| anyhow!("testing an AI profile requires an API key"))?;
+        let api_key = self.provider_request_key(
+            input.id,
+            &input.provider_family,
+            &input.base_url,
+            input.api_key.as_deref(),
+        )?;
 
         let profile = ResolvedAiProfile {
             network: self.resolve_ai_network()?,
@@ -4367,6 +4148,16 @@ impl Database {
 
         if let Some(profile_id) = input.profile_id {
             let profile = self.ai_profile_storage(profile_id)?;
+            if nullable_trimmed(input.model.as_deref()).is_some_and(|model| model != profile.default_model) {
+                return Err(anyhow!("binding model must match the selected configured model"));
+            }
+            if !profile.enabled || !profile.supports_text {
+                return Err(anyhow!("AI binding requires an enabled text model"));
+            }
+            if input.capability.trim() == "assistant_default" && profile.provider_family != "openai_compatible"
+            {
+                anyhow::bail!("助手对话需要兼容 OpenAI 的文本模型");
+            }
             if input.capability.trim() == "image_default"
                 && (!profile.enabled || !profile.supports_text || !profile.supports_image)
             {
@@ -4391,7 +4182,7 @@ impl Database {
                 input.capability.trim(),
                 bool_to_int(input.use_default),
                 input.profile_id,
-                nullable_trimmed(input.model.as_deref()),
+                Option::<String>::None,
                 now
             ],
         )?;
@@ -5605,11 +5396,11 @@ impl Database {
             .query_row(
                 r#"
                 SELECT
-                  id, name, provider_family, base_url, api_key_ciphertext, api_key_nonce,
-                  api_key_salt, api_key_last4, default_model, supports_text, supports_image,
-                  supports_file, enabled, created_at, updated_at
-                FROM ai_provider_profiles
-                WHERE id = ?1
+                  p.id, c.name, c.provider_family, c.base_url, c.api_key_ciphertext, c.api_key_nonce,
+                  c.api_key_salt, c.api_key_last4, p.default_model, p.supports_text, p.supports_image,
+                  p.supports_file, p.enabled, p.created_at, p.updated_at
+                FROM ai_provider_profiles p JOIN ai_model_providers m ON m.model_id=p.id JOIN ai_providers c ON c.id=m.provider_id
+                WHERE p.id = ?1
                 "#,
                 [profile_id],
                 |row| {
@@ -5636,14 +5427,27 @@ impl Database {
     }
 
     fn ai_profile_record(&self, profile_id: i64) -> Result<AiProviderProfileRecord> {
+        self.ai_profile_record_with_readability(
+            profile_id,
+            self.decrypt_api_key_for_profile(profile_id).is_ok(),
+        )
+    }
+
+    fn ai_profile_record_with_readability(
+        &self,
+        profile_id: i64,
+        key_readable: bool,
+    ) -> Result<AiProviderProfileRecord> {
         let profile = self.ai_profile_storage(profile_id)?;
         Ok(AiProviderProfileRecord {
+            provider_id: self.provider_id_for_model(profile.id)?,
+            key_readable,
             id: profile.id,
             name: profile.name,
             provider_family: profile.provider_family,
             base_url: profile.base_url,
             api_key_last4: profile.api_key_last4,
-            has_stored_key: true,
+            has_stored_key: !profile.api_key_ciphertext.is_empty(),
             default_model: profile.default_model,
             supports_text: profile.supports_text,
             supports_image: profile.supports_image,
@@ -5655,14 +5459,21 @@ impl Database {
     }
 
     fn fetch_ai_profiles(&self) -> Result<Vec<AiProviderProfileRecord>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id FROM ai_provider_profiles ORDER BY enabled DESC, updated_at DESC",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM ai_provider_profiles ORDER BY enabled DESC, updated_at DESC")?;
         let ids = stmt
             .query_map([], |row| row.get::<_, i64>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut readable = std::collections::HashMap::new();
         ids.into_iter()
-            .map(|profile_id| self.ai_profile_record(profile_id))
+            .map(|id| {
+                let provider = self.provider_id_for_model(id)?;
+                let ok = *readable
+                    .entry(provider)
+                    .or_insert_with(|| self.decrypt_api_key_for_profile(id).is_ok());
+                self.ai_profile_record_with_readability(id, ok)
+            })
             .collect()
     }
 
@@ -5690,7 +5501,7 @@ impl Database {
 
         Ok(binding.unwrap_or_else(|| AiCapabilityBindingRecord {
             capability: capability.to_string(),
-            use_default: false,
+            use_default: capability == "assistant_default",
             profile_id: None,
             model: None,
             updated_at: String::new(),
@@ -5764,6 +5575,11 @@ impl Database {
         skill_id: Option<&str>,
         is_image: bool,
     ) -> Result<(ResolvedAiProfile, bool)> {
+        if let Some(id)=skill_id {
+            if self.ai_editor_skills_get()?.iter().any(|skill|skill.id==id&&!skill.enabled) {
+                return Err(anyhow!("AI editor skill is disabled"));
+            }
+        }
         let override_profile_id = if let Some(skill_id) = skill_id {
             self.ai_editor_skills_get()?
                 .into_iter()
@@ -9887,6 +9703,233 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
     }
 
     #[test]
+    fn ai_provider_v42_migration_preserves_sparse_ids_and_overrides() {
+        let (harness, mut db) = setup_database();
+        configure_editor_rewrite_profile(&mut db);
+        db.conn.execute_batch("UPDATE ai_provider_profiles SET name=(SELECT name FROM ai_providers LIMIT 1),provider_family=(SELECT provider_family FROM ai_providers LIMIT 1),base_url=(SELECT base_url FROM ai_providers LIMIT 1),api_key_ciphertext=(SELECT api_key_ciphertext FROM ai_providers LIMIT 1),api_key_nonce=(SELECT api_key_nonce FROM ai_providers LIMIT 1),api_key_salt=(SELECT api_key_salt FROM ai_providers LIMIT 1); DELETE FROM ai_capability_bindings; DELETE FROM ai_model_providers; DELETE FROM ai_providers; UPDATE ai_provider_profiles SET id=17; DROP TABLE ai_model_providers; DROP TABLE ai_providers; INSERT INTO ai_capability_bindings VALUES('default',0,17,'legacy-other','old'); PRAGMA user_version=42;").unwrap();
+        drop(db);
+        let path = harness.root.join("app.sqlite3");
+        let mut db = Database::open(&path, &harness.workspace_root, Some("test-secret".into())).unwrap();
+        let backup = fs::read_dir(
+            harness
+                .workspace_root
+                .join(WORKSPACE_HIDDEN_DIR_NAME)
+                .join("backups"),
+        )
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("workspace-schema-42-to-43-")
+        })
+        .unwrap();
+        let original = Connection::open(backup.path()).unwrap();
+        assert_eq!(
+            original
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            42
+        );
+        assert_eq!(
+            original
+                .query_row(
+                    "SELECT count(*) FROM ai_provider_profiles WHERE id=17 AND api_key_ciphertext<>''",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+        assert_eq!(db.provider_id_for_model(17).unwrap(), 17);
+        assert_eq!(db.ai_profile_storage(17).unwrap().default_model, "mock-model");
+        let binding = db.ai_binding_record("default").unwrap();
+        assert_ne!(binding.profile_id, Some(17));
+        let child = binding.profile_id.unwrap();
+        assert_eq!(
+            db.ai_profile_storage(child).unwrap().default_model,
+            "legacy-other"
+        );
+        assert_eq!(db.provider_id_for_model(child).unwrap(), 17);
+        assert!(db.ai_settings_get().unwrap().has_usable_default);
+        drop(db);
+        let mut db = Database::open(&path, &harness.workspace_root, Some("wrong-password".into())).unwrap();
+        let snapshot = db.ai_settings_get().unwrap();
+        assert_eq!(snapshot.profiles.len(), 2);
+        assert!(!snapshot.has_usable_default);
+        assert!(snapshot.profiles.iter().all(|p| !p.key_readable));
+        db.conn.execute_batch("DROP TABLE ai_model_providers").unwrap();
+        assert!(db.ai_settings_get().is_err());
+        assert_eq!(
+            db.conn
+                .query_row("SELECT count(*) FROM ai_provider_profiles", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn ai_provider_group_preserves_model_ids_and_single_key() {
+        let (_harness, mut database) = setup_database();
+        let old = configure_editor_rewrite_profile(&mut database);
+        let snapshot = database
+            .ai_provider_save(crate::models::AiProviderSaveInput {
+                provider_id: Some(old.provider_id),
+                name: old.name.clone(),
+                provider_family: old.provider_family.clone(),
+                base_url: old.base_url.clone(),
+                api_key: None,
+                expected_models: Some(vec![crate::models::AiProviderExpectedModel {
+                    id: old.id,
+                    updated_at: old.updated_at.clone(),
+                }]),
+                models: vec![
+                    crate::models::AiProviderModelInput {
+                        id: Some(old.id),
+                        default_model: old.default_model.clone(),
+                        supports_text: true,
+                        supports_image: false,
+                        supports_file: false,
+                        enabled: true,
+                    },
+                    crate::models::AiProviderModelInput {
+                        id: None,
+                        default_model: "another".into(),
+                        supports_text: true,
+                        supports_image: false,
+                        supports_file: false,
+                        enabled: true,
+                    },
+                ],
+            })
+            .unwrap();
+        assert_eq!(snapshot.profiles.len(), 2);
+        assert!(snapshot
+            .profiles
+            .iter()
+            .all(|p| p.provider_id == old.provider_id && p.key_readable));
+        assert_eq!(
+            database
+                .conn
+                .query_row("SELECT count(*) FROM ai_providers", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert!(
+            database
+                .conn
+                .query_row(
+                    "SELECT count(*) FROM ai_provider_profiles WHERE api_key_ciphertext<>''",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap()
+                == 0
+        );
+        assert_eq!(
+            database.ai_binding_record("default").unwrap().profile_id,
+            Some(old.id)
+        );
+    }
+
+    #[test]
+    fn ai_provider_save_rejects_stale_or_foreign_edits_and_deletes_only_one_default() {
+        use crate::models::{AiProviderExpectedModel, AiProviderModelInput, AiProviderSaveInput};
+        let (_harness, mut db) = setup_database();
+        let old = configure_editor_rewrite_profile(&mut db);
+        let mut input = AiProviderSaveInput {
+            provider_id: Some(old.provider_id),
+            name: old.name.clone(),
+            provider_family: old.provider_family.clone(),
+            base_url: old.base_url.clone(),
+            api_key: None,
+            expected_models: Some(vec![AiProviderExpectedModel {
+                id: old.id,
+                updated_at: old.updated_at.clone(),
+            }]),
+            models: [(Some(old.id), old.default_model.as_str()), (None, "second")]
+                .into_iter()
+                .map(|(id, model)| AiProviderModelInput {
+                    id,
+                    default_model: model.into(),
+                    supports_text: true,
+                    supports_image: true,
+                    supports_file: false,
+                    enabled: true,
+                })
+                .collect(),
+        };
+        assert!(db
+            .provider_request_key(
+                Some(old.id),
+                &old.provider_family,
+                "https://changed.invalid",
+                None
+            )
+            .is_err());
+        let snapshot = db.ai_provider_save(input.clone()).unwrap();
+        assert!(db.ai_provider_save(input.clone()).is_err());
+        let other = snapshot.profiles.iter().find(|p| p.id != old.id).unwrap();
+        input.expected_models = Some(
+            snapshot
+                .profiles
+                .iter()
+                .map(|m| AiProviderExpectedModel {
+                    id: m.id,
+                    updated_at: m.updated_at.clone(),
+                })
+                .collect(),
+        );
+        input.models.remove(0);
+        input.models[0].id = Some(other.id + 1);
+        assert!(db.ai_provider_save(input.clone()).is_err());
+        input.models[0].id = Some(other.id);
+        db.ai_binding_upsert(AiCapabilityBindingUpsertInput {
+            capability: "image_default".into(),
+            use_default: false,
+            profile_id: Some(other.id),
+            model: None,
+        })
+        .unwrap();
+        let after = db.ai_provider_save(input).unwrap();
+        assert!(!after.has_usable_default && after.has_usable_image_default);
+        assert_eq!(after.profiles.len(), 1);
+        assert_eq!(after.profiles[0].id, other.id);
+        assert!(after.profiles[0].key_readable);
+        assert!(db.assistant_selection().unwrap().is_none());
+    }
+
+    #[test]
+    fn ai_model_delete_unbinds_used_default() {
+        let (_harness, mut database) = setup_database();
+        let profile = configure_editor_rewrite_profile(&mut database);
+        database
+            .ai_profile_delete(AiProviderProfileDeleteInput {
+                profile_id: profile.id,
+            })
+            .unwrap();
+        assert_eq!(database.ai_binding_record("default").unwrap().profile_id, None);
+        assert!(!database.ai_settings_get().unwrap().has_usable_default);
+    }
+
+    #[test]
+    fn ai_default_binding_can_be_explicitly_cleared() {
+        let (_harness, mut database) = setup_database();
+        configure_editor_rewrite_profile(&mut database);
+        database
+            .ai_binding_upsert(AiCapabilityBindingUpsertInput {
+                capability: "default".into(),
+                use_default: false,
+                profile_id: None,
+                model: None,
+            })
+            .unwrap();
+        assert!(!database.ai_settings_get().unwrap().has_usable_default);
+    }
+
+    #[test]
     fn windows_safe_component_normalizes_reserved_names() {
         assert_eq!(normalize_windows_safe_component("CON"), "CON_");
         assert_eq!(normalize_windows_safe_component("NUL.txt"), "NUL_.txt");
@@ -13215,7 +13258,7 @@ fn validate_ai_profile_fields(
     }
 
     let normalized_url = normalize_base_url(base_url);
-    if !(normalized_url.starts_with("https://") || normalized_url.starts_with("http://")) {
+    if !crate::provider_models::valid_endpoint(&normalized_url) {
         return Err(anyhow!("AI base URL must start with http:// or https://"));
     }
 
@@ -13232,16 +13275,8 @@ fn validate_ai_binding(input: &AiCapabilityBindingUpsertInput) -> Result<()> {
         return Err(anyhow!("unsupported AI capability"));
     }
 
-    if capability == "default" || capability == "image_default" {
-        if input.use_default {
-            return Err(anyhow!(
-                "an AI default role cannot inherit from another role"
-            ));
-        }
-        if input.profile_id.is_none() {
-            return Err(anyhow!("an AI default role must choose a profile"));
-        }
-        return Ok(());
+    if (capability == "default" || capability == "image_default") && input.use_default {
+        anyhow::bail!("an AI default role cannot inherit from another role");
     }
 
     if input.use_default {
@@ -13250,8 +13285,9 @@ fn validate_ai_binding(input: &AiCapabilityBindingUpsertInput) -> Result<()> {
                 "a binding that uses the default profile cannot also override profile or model"
             ));
         }
-    } else if input.profile_id.is_none() {
-        return Err(anyhow!("a custom AI binding must choose a profile"));
+    }
+    if input.profile_id.is_none() && nullable_trimmed(input.model.as_deref()).is_some() {
+        return Err(anyhow!("a model override requires a profile"));
     }
 
     Ok(())

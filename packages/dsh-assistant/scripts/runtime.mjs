@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { boot, initProfile, loadProfileDirectory, createRuntimeResolution, PluginPackages, readProfilePatches, loadOverlayPatches, loadLayeredEnv, installFailLoud } from '@deepseek-ai/dsh-app-boot';
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline';
@@ -9,7 +10,7 @@ import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy';
 import { installProcessOwnership } from './process-ownership.mjs';
 import { installScheduledTasks } from './scheduled-tasks.mjs';
 import { assistantEnvironment } from './isolation.mjs';
-import { readSharedModel, sharedModelPatches, installSharedCredential } from './shared-model.mjs';
+import { readSharedModel, sharedModelPatches, installSharedCredential, installSharedModelAdmission, assertSharedModelAvailable } from './shared-model.mjs';
 import { readContext, bindContext } from './project-workspace.mjs';
 import { installContextStreams } from './context-streams.mjs';
 import { installStableSessionFork } from './session-fork.mjs';
@@ -49,9 +50,20 @@ if (embedded) {
   }
 }
 Object.assign(process.env, assistantEnvironment());
+const warnings = [];
+let emptySkills;
 if (!historyOnly) {
-  await prepareBundledSkills();
-  Object.assign(process.env, bundledSkillEnvironment());
+  try {
+    await prepareBundledSkills();
+    Object.assign(process.env, bundledSkillEnvironment());
+  } catch (error) {
+    if (!embedded) throw error;
+    // Never use a partially prepared directory or re-enable disabled skills.
+    emptySkills = await mkdtemp(path.join(tmpdir(), 'mind-empty-skills-'));
+    process.env.DSH_BUNDLED_SKILL_DIR = emptySkills;
+    warnings.push({ id:'builtin-skills', name:'内置技能包', message:'加载失败，请在设置中打开助手技能包并刷新' });
+    process.stderr.write('Bundled skill preparation failed; managed skills unavailable.\n');
+  }
 }
 const home = process.env.DSH_HOME;
 if (embedded) await prepareCurrentRuntime({ home, contexts: configuration.contexts ?? [context] });
@@ -84,7 +96,7 @@ let mindCli;
 let closing;
 let stopping = false;
 const dispose = () => closing ??= (async () => {
-  try { await ctx?.fiber.dispose(); } finally { sourceBridge?.close(); await releaseProxy(); }
+  try { await ctx?.fiber.dispose(); } finally { sourceBridge?.close(); await releaseProxy(); if (emptySkills) await rm(emptySkills, {recursive:true,force:true}); }
 })();
 const stop = code => {
   if (stopping) return;
@@ -105,6 +117,8 @@ try {
     await host.plugin(PluginPackages, { resolution });
     if (embedded && !historyOnly) {
       installSharedCredential(host, sharedModel);
+      installSharedModelAdmission(host, sharedModel, warnings);
+      host.provide('mindModelAvailability', agent => assertSharedModelAvailable(host, agent, sharedModel));
       mindCli = installMindCli(host, {
         forSession: (...args) => ctx.mindContexts.forSession(...args),
         forAgent: agent => ctx.mindContexts.forAgent(agent),

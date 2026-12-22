@@ -1,0 +1,54 @@
+.editor-appearance__choices {
+  display: grid;
+  grid-template-columns: minmax(9rem, .7fr) minmax(0, 1.3fr);
+  gap: 12px;
+  align-items: start;
+}
+.editor-appearance__preset {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-8);
+  background: var(--color-bg);
+  color: var(--color-text);
+  transition: background-color var(--duration-standard) var(--ease-soft), border-color var(--duration-standard) var(--ease-soft);
+}
+.editor-appearance__preset:hover { background: var(--color-bg-subtle); }
+.editor-appearance__preset[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-bg));
+}
+.editor-appearance__preset:focus-visible,
+.editor-appearance__advanced-toggle:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.editor-appearance__preview {
+  min-width: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-8);
+  background: var(--color-bg-subtle);
+  overflow-wrap: anywhere;
+}
+.editor-appearance__advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  text-align: left;
+  font-size: 14px;
+  color: var(--color-text);
+}
+.editor-appearance__chevron { margin-left: auto; transition: transform var(--duration-standard) var(--ease-soft); }
+.editor-appearance__advanced-toggle[aria-expanded="true"] .editor-appearance__chevron { transform: rotate(180deg); }
+.editor-appearance__advanced { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--duration-deliberate) var(--ease-soft), visibility var(--duration-deliberate); visibility: hidden; }
+.editor-appearance__advanced[data-open="true"] { grid-template-rows: 1fr; visibility: visible; }
+.editor-appearance__advanced-inner { min-height: 0; overflow: hidden; }
+@media (max-width: 560px) {
+  .editor-appearance__choices { grid-template-columns: 1fr; }
+  .editor-appearance__choices > [role="group"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .editor-appearance__preset, .editor-appearance__chevron, .editor-appearance__advanced { transition: none; }
+}

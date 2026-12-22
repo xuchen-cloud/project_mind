@@ -5885,7 +5885,7 @@ function buildAiContextMenuActions({
     {
       type: "scroll-actions",
       key: "ai-skills-scroll",
-      ariaLabel: "AI 技能列表",
+      ariaLabel: "快捷操作列表",
       maxVisibleItems: 3,
       actions:
         visibleSkills.length > 0
@@ -6562,7 +6562,7 @@ function buildImageContextMenuActions({
     {
       type: "scroll-actions",
       key: "image-ai-skills-scroll",
-      ariaLabel: "图片 AI 技能列表",
+      ariaLabel: "图片 快捷操作列表",
       maxVisibleItems: 3,
       actions:
         editorSkills.length > 0

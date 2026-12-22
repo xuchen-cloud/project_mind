@@ -9,6 +9,7 @@ import { registerComposerKeymap } from './keymap.ts'
 
 interface DraftViewGate {
   locked: boolean
+  submitBlocked?: boolean
   machineBusy: boolean
   canSteerQueue: boolean
   running: boolean
@@ -117,9 +118,10 @@ export function installDraftKeymap(
       return keyboard.space()
     },
     dismissPopup: () => { keyboard.dismissPopup() },
-    canSubmit: () => !gate.current.locked && !gate.current.machineBusy,
+    canSubmit: () => !gate.current.locked && !gate.current.submitBlocked && !gate.current.machineBusy,
     submit: (accelerated) => {
       const g = gate.current
+      if (g.locked || g.submitBlocked || g.machineBusy) return
       // Empty-draft accelerated Enter acts on the queue instead of the
       // (empty) draft: the machine rejects empty drafts, so the gesture
       // steers every still-pending queued message into the running turn.

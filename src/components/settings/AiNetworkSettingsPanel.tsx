@@ -73,7 +73,7 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
 
   return (
     <SurfaceCard subtle className={settingsCardClassName}>
-      <SectionHeader eyebrow="Network" title="AI 连接" />
+      <SectionHeader title="AI 连接" />
       <p className="mt-2 text-body text-text-muted">
         应用于工作区内的 AI 请求，包括对话和后台任务。保存后新请求使用此设置，正在进行的请求不受影响。
       </p>

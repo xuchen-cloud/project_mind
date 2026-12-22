@@ -201,12 +201,12 @@ describe("real workspace session launcher", () => {
     await waitFor(() => expect(mocks.openContent).toHaveBeenCalledWith(expect.objectContaining({
       workspaceRoot: "/workspace", projectId: 1, object: { kind: "session", id: "saved", title: "历史会话" },
     })));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "DSH 助手面板" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "对话助手面板" })).toBeNull());
     expect(screen.getByRole("main", { name: "项目内容" })).toBeVisible();
     act(() => useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: 1 }));
     expect(screen.getByRole("region", { name: "项目会话" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "关闭助手" }));
-    expect(screen.queryByRole("region", { name: "DSH 助手面板" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "对话助手面板" })).toBeNull();
     expect(screen.getByRole("main", { name: "项目内容" })).toBeVisible();
     expect(mocks.mounts).toBe(0);
   });
@@ -305,7 +305,7 @@ it.each([null, 1])("closes and reopens the current route across scopes from %s w
   fireEvent.click(screen.getByRole("button", { name: "关闭助手" }));
   const next = initialProjectId === null ? 1 : null;
   view.rerender(shell(next));
-  expect(screen.queryByRole("region", { name: "DSH 助手面板" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "对话助手面板" })).toBeNull();
   expect(useAgentPanelStore.getState().binding?.scope).toEqual(scope(initialProjectId));
   fireEvent.click(screen.getByRole("button", { name: "助手" }));
   await waitFor(() => expect(Object.keys(useAgentPanelStore.getState().runsByProject)).toHaveLength(2));

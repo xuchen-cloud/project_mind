@@ -1402,7 +1402,7 @@ export function WorkspaceLayout({
       onSwitchWorkspace={() => {
         void handleSwitchWorkspace();
       }}
-      onOpenSettings={() => openSettings("page-width")}
+      onOpenSettings={() => openSettings("editor-appearance")}
       onSearchSelect={handleSearchSelect}
       onDetachProject={(projectId) => {
         void detachProjectToNewWindow(projectId);
@@ -1528,7 +1528,7 @@ export function WorkspaceLayout({
       </>
     ) : null;
   return (
-    <HomeWorkspaceActionsContext.Provider value={{ workspaceName: currentWorkspace.displayName || "Workspace", switchWorkspace: () => { void handleSwitchWorkspace(); }, openSettings: () => openSettings("page-width"), openArchivedProjects: () => setArchiveDialogOpen(true) }}>
+    <HomeWorkspaceActionsContext.Provider value={{ workspaceName: currentWorkspace.displayName || "Workspace", switchWorkspace: () => { void handleSwitchWorkspace(); }, openSettings: () => openSettings("editor-appearance"), openArchivedProjects: () => setArchiveDialogOpen(true) }}>
     <RecordSaveCoordinatorProvider
       coordinator={recordSaveCoordinator}
       flushBarrier={flushRecordSaves}
