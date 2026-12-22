@@ -22,6 +22,7 @@ import { subscribeContentOwnerMoveEvents } from "../../lib/content-owner-move-ev
 const WorkspaceRecordPage = lazy(() => import("../workspace/WorkspaceRecordFocusPage").then(module => ({ default: module.WorkspaceRecordFocusPage })));
 const RecordPage = lazy(() => import("./ProjectNoteFocusPage").then(module => ({ default: module.ProjectNoteFocusPage })));
 const FilePage = lazy(() => import("../document/ProjectFileContent").then(module => ({ default: module.ProjectFileContent })));
+const HistoryPage = lazy(() => import("../agent/ConversationHistoryPage").then(module => ({ default: module.ConversationHistoryPage })));
 const SessionPage = lazy(() => import("../agent/ProjectSessionContent").then(module => ({ default: module.ProjectSessionContent })));
 const FileIdentityActions = lazy(() => import("../document/ProjectFileIdentityActions").then(module => ({ default: module.ProjectFileIdentityActions })));
 const FileSessionReference = lazy(() => import("../document/ProjectFileSessionReference").then(module => ({ default: module.ProjectFileSessionReference })));
@@ -68,6 +69,7 @@ function Page({ tab, visible, focused, registerCloseGuard, requestClose, workspa
             [version]: { ...current.view.fileViews?.[version], ...(view.scrollTop !== undefined ? { scrollTop: view.scrollTop } : {}), ...(view.zoom !== undefined ? { zoom: view.zoom } : {}) } } : undefined;
           store.updateView(scope, tab.id, { ...view, ...(fileViews ? { fileViews } : {}) });
         }} /></div>
+        : tab.object.kind === "session-history" ? <HistoryPage workspaceRoot={workspaceRoot} projectId={projectId} visible={visible} focused={focused} />
         : <SessionPage workspaceRoot={workspaceRoot} projectId={projectId} sessionId={String(tab.object.id)} visible={visible} focused={focused} />}
   </Suspense>;
 }

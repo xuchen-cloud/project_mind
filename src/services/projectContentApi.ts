@@ -40,7 +40,10 @@ export async function openProjectContent(input: ProjectContentOpenInput): Promis
   const targetScope = input.projectId === null ? { kind: "workspace" as const } : { kind: "project" as const, projectId: input.projectId };
   const ownsScope = (scope: { kind: string; projectId?: number }) => scope.kind === targetScope.kind && (scope.kind !== "project" || scope.projectId === input.projectId);
   const object: ContentObject = { kind: input.object.kind, id: input.object.id, title: input.object.title };
-  if (object.kind === "session") {
+  if (object.kind === "session-history") {
+    if (object.id !== "history") throw new Error("无效历史会话身份");
+    object.title = "历史会话";
+  } else if (object.kind === "session") {
     if (typeof object.id !== "string" || !object.id) throw new Error("无效会话身份");
     const session = (await dshAssistantApi.sessions(input.projectId)).find(item => item.id === object.id);
     if (!session) throw new Error("会话不存在或不属于当前范围");
@@ -93,6 +96,10 @@ export async function manageProjectSession(input: {
   if (tab) {
     if (input.action.kind === "archive" || input.action.kind === "delete") store.close(scope, tab.id);
     else if (renamed) store.updateTitle(scope, tab.id, renamed.title);
+  }
+  if (input.action.kind === "archive" || input.action.kind === "delete") {
+    const { workspaceRoot, projectId, sessionId } = input;
+    window.dispatchEvent(new CustomEvent("mind:session-removed", { detail: { workspaceRoot, projectId, sessionId } }));
   }
   return result;
 }

@@ -1,48 +1,29 @@
-/* Keep the tab strip usable above the sheet, including in the narrow layout. */
-.mind-modern .workspace-content-shell { position: relative; container: conversation / inline-size; }
+/* The conversation and todo rails use the same floating and pinned surfaces. */
+.mind-modern .workspace-content-shell { position: relative; }
 .mind-modern .workspace-content-shell--agent .workspace-content-main {
   flex: 1 1 0%;
   visibility: visible;
 }
-.mind-modern .workspace-content-shell > .agent-workspace-panel {
-  position: absolute;
-  inset: var(--control-search) 0 0 auto;
-  z-index: 40;
-  width: min(var(--layout-conversation-width), 100%);
-  background: var(--color-bg);
-  border-left: 1px solid var(--color-border);
-  transform-origin: right center;
-}
-.mind-modern .workspace-content-shell--expanded > .agent-workspace-panel,
-.mind-modern .workspace-content-shell:has(.conversation-history) > .agent-workspace-panel {
-  width: 100%;
-  border-left: 0;
-}
-.mind-modern .workspace-content-shell:is(.workspace-content-shell--expanded, :has(.conversation-history)) .project-content__grid > :not(.project-content__tab-row) {
-  visibility: hidden;
-}
-@container conversation (min-width: 761px) {
-  .mind-modern .workspace-content-shell--agent:not(.workspace-content-shell--expanded):not(:has(.conversation-history)) .project-content {
-    overflow: visible;
-    margin-inline-end: var(--layout-conversation-width);
-  }
-  .mind-modern .workspace-content-shell--agent:not(.workspace-content-shell--expanded):not(:has(.conversation-history)) .project-content__tab-row {
-    margin-inline-end: calc(-1 * var(--layout-conversation-width));
-  }
-}
-@container conversation (max-width: 760px) {
-  .conversation-header [aria-expanded] { display: none; }
-  .mind-modern .workspace-content-shell--agent > .agent-workspace-panel { width: 100%; border-left: 0; }
+@media (max-width: 760px) {
+  .conversation-header .conversation-header__pin { display: none; }
   .mind-modern .workspace-content-shell--agent .project-content__grid > :not(.project-content__tab-row) { visibility: hidden; }
+  .mind-modern .workspace-content-shell .workspace-right-sidebar[data-panel="conversation"][data-mode] {
+    position: absolute;
+    inset: var(--control-search) 0 0;
+    width: auto;
+  }
+  .mind-modern .workspace-content-shell .workspace-right-sidebar[data-panel="conversation"] > .workspace-right-sidebar__surface {
+    position: absolute;
+    inset: 0;
+  }
 }
 .mind-modern .workspace-content-shell--agent .project-content:not([data-split]) > .project-content__grid:has(.workspace-project-hub):not(:has(.project-content__tab)) {
   grid-template-rows: var(--control-search) minmax(0, 1fr);
 }
-.mind-modern .dsh-assistant__host[hidden] { display: none; }
 .conversation-header {
   display: flex;
   align-items: center;
-  gap: var(--space-8);
+  gap: var(--space-2);
   padding: var(--space-12) var(--space-18) var(--space-4);
 }
 .conversation-header h2 {
@@ -57,8 +38,11 @@
   color: var(--color-text-primary);
 }
 .conversation-header button { color: var(--color-text-secondary); }
+.conversation-header .conversation-header__new,
+.conversation-header .conversation-header__pin[aria-pressed="true"] { color: var(--color-accent); }
 .conversation-header svg { stroke-width: 1.75; }
 .conversation-history {
+  height: 100%;
   --home-sidebar: var(--color-bg);
   flex: 1;
   min-height: 0;
@@ -67,10 +51,12 @@
   max-width: var(--layout-hub-width);
   margin-inline: auto;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: var(--space-12);
   padding: var(--space-12) var(--space-18);
 }
+.conversation-history[hidden] { display: none; }
+.conversation-history > .conversation-header { grid-column: 1 / -1; padding-inline: 0; }
 .conversation-history .project-navigation__section { display: contents; }
 .conversation-history .home-side__heading { margin: 0; padding: 0; }
 .conversation-history .home-side__list-frame { grid-column: 1 / -1; }
@@ -86,3 +72,26 @@
 }
 .conversation-history .home-side__item:hover { background: var(--color-bg-hover); }
 .conversation-history .home-side__item.is-active { color: var(--color-accent); background: var(--color-bg-muted); }
+
+/* Keep DSH's editor and tool slots intact. Only the modern shell supplies its palette. */
+.mind-modern :is(.workspace-right-sidebar, .project-session-content) .dsh-ui-host[data-mode="chat"] {
+  --dsw-alias-bg-base: var(--color-bg);
+  --dsw-alias-label-primary: var(--color-text-primary);
+  --dsw-alias-label-secondary: var(--color-text-secondary);
+  --dsw-alias-label-tertiary: var(--color-text-tertiary);
+  --dsw-alias-label-caption: var(--color-text-tertiary);
+  --dsw-alias-state-business-primary: var(--color-accent);
+  --dsw-alias-border-l2: var(--color-border);
+  --dsw-specific-input-major: var(--color-bg-muted);
+}
+@media (min-width: 761px) {
+  .mind-modern .workspace-right-sidebar[data-panel="conversation"] .dsh-ui-host[data-mode="chat"] {
+    --dsw-alias-bg-base: var(--home-sidebar);
+    --dsw-specific-input-major: var(--color-bg);
+  }
+}
+.mind-modern .dsh-ui-host[data-mode="chat"] [data-composer-card] { --dsw-radius-panel: var(--radius-composer); }
+.mind-modern .workspace-right-sidebar [data-conversation-content][data-content-phase="hero"] [data-conversation-scroll] {
+  justify-content: flex-start;
+}
+.mind-modern .workspace-right-sidebar [data-content-phase="hero"] [data-composer-seat] { margin-block-start: auto; }

@@ -27,25 +27,32 @@ export function RightSidebar({
   children,
   showToggle = false,
   projectName,
+  conversation,
 }: {
   children: ReactNode;
   showToggle?: boolean;
   projectName?: string;
+  conversation?: { open: boolean; onClose: () => void };
 }) {
   const {
     todoRailCollapsed,
     todoRailMode,
     todoRailWidthPx,
+    conversationWidthPx,
+    setConversationWidthPx,
     setTodoRailCollapsed,
     setTodoRailWidthPx,
   } = useUiStore();
   const modern = useModernLayout();
-  const open = !todoRailCollapsed;
+  const open = conversation?.open ?? !todoRailCollapsed;
+  const mode = todoRailMode;
+  const width = conversation ? conversationWidthPx : todoRailWidthPx;
+  const closeConversation = conversation?.onClose;
   const [visited, setVisited] = useState(open);
   const surface = useRef<HTMLDivElement>(null);
   const internalEvents = useRef(new WeakSet<Event>());
   const previousBounds = useRef<DOMRect | null>(null);
-  const previousMode = useRef(todoRailMode);
+  const previousMode = useRef(mode);
   const modeAnimation = useRef<Animation | null>(null);
   const restoreToggleFocus = useRef(false);
 
@@ -54,7 +61,7 @@ export function RightSidebar({
       restoreToggleFocus.current = false;
       document
         .querySelector<HTMLButtonElement>(
-          modern ? "[data-todo-sidebar-toggle]" : "[data-right-sidebar-toggle]",
+          conversation ? "[data-conversation-toggle]" : modern ? "[data-todo-sidebar-toggle]" : "[data-right-sidebar-toggle]",
         )
         ?.focus();
     }
@@ -66,13 +73,13 @@ export function RightSidebar({
   useLayoutEffect(() => {
     const node = surface.current;
     if (!node) return;
-    if (previousMode.current !== todoRailMode) modeAnimation.current?.cancel();
+    if (previousMode.current !== mode) modeAnimation.current?.cancel();
     const bounds = node.getBoundingClientRect();
     const before = previousBounds.current;
     if (
       open &&
       before &&
-      previousMode.current !== todoRailMode &&
+      previousMode.current !== mode &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
     ) {
       modeAnimation.current =
@@ -90,24 +97,28 @@ export function RightSidebar({
         ) ?? null;
     }
     previousBounds.current = bounds;
-    previousMode.current = todoRailMode;
-  }, [open, todoRailMode, todoRailWidthPx]);
+    previousMode.current = mode;
+  }, [open, mode, width]);
 
   useEffect(() => () => modeAnimation.current?.cancel(), []);
 
   useEffect(() => {
-    if (!open || todoRailMode === "pinned") return;
+    if (!open || mode !== "floating") return;
+    const close = () => {
+      if (closeConversation) closeConversation();
+      else setTodoRailCollapsed(true);
+    };
     const belongsToSidebar = (event: Event) =>
       internalEvents.current.has(event) ||
       (event.target instanceof Element &&
         Boolean(event.target.closest("[data-right-sidebar-toggle]")));
     const dismiss = (event: Event) => {
-      if (!belongsToSidebar(event)) setTodoRailCollapsed(true);
+      if (!belongsToSidebar(event)) close();
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       restoreToggleFocus.current = true;
-      setTodoRailCollapsed(true);
+      close();
     };
     // React capture marks events from both descendants and their Portals before
     // native bubbling reaches document. A picker is still part of this sidebar.
@@ -119,7 +130,7 @@ export function RightSidebar({
       document.removeEventListener("focusin", dismiss);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, todoRailMode, setTodoRailCollapsed]);
+  }, [open, mode, closeConversation, setTodoRailCollapsed]);
 
   return (
     <>
@@ -135,14 +146,15 @@ export function RightSidebar({
         </IconButton>
       ) : null}
       <section
-        aria-label="右侧栏"
+        aria-label={conversation ? "会话侧栏" : "右侧栏"}
         aria-hidden={!open}
         inert={!open}
         className="workspace-right-sidebar"
-        data-mode={todoRailMode}
+        data-panel={conversation ? "conversation" : "todo"}
+        data-mode={mode}
         data-open={open}
         style={
-          { "--right-sidebar-width": `${todoRailWidthPx}px` } as CSSProperties
+          { "--right-sidebar-width": `${width}px` } as CSSProperties
         }
         onClickCapture={() => {
           previousBounds.current =
@@ -157,15 +169,15 @@ export function RightSidebar({
       >
         <div ref={surface} className="workspace-right-sidebar__surface">
           <ResizeHandle
-            label="调整 Todo Rail 宽度"
+            label={conversation ? "调整会话宽度" : "调整 Todo Rail 宽度"}
             edge="left"
-            value={todoRailWidthPx}
+            value={width}
             min={TODO_RAIL_WIDTH_MIN_PX}
             max={TODO_RAIL_WIDTH_MAX_PX}
-            onChange={setTodoRailWidthPx}
+            onChange={conversation ? setConversationWidthPx : setTodoRailWidthPx}
             className="workspace-right-sidebar__resize"
           />
-          <RightSidebarHostedContext.Provider value={{
+          {conversation ? children : <RightSidebarHostedContext.Provider value={{
             projectName,
             closeAction: modern ? (
               <IconButton aria-label="关闭待办" title="关闭待办" size="sm" onClick={() => {
@@ -177,7 +189,7 @@ export function RightSidebar({
             ) : null,
           }}>
             {visited || open ? children : null}
-          </RightSidebarHostedContext.Provider>
+          </RightSidebarHostedContext.Provider>}
         </div>
       </section>
     </>

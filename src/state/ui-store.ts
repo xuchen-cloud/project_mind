@@ -38,6 +38,7 @@ export const PROJECT_SIDEBAR_WIDTH_MIN_PX = 260;
 export const PROJECT_SIDEBAR_WIDTH_DEFAULT_PX = PROJECT_SIDEBAR_WIDTH_MIN_PX;
 export const PROJECT_SIDEBAR_WIDTH_MAX_PX = 480;
 export const PROJECT_SIDEBAR_COLLAPSED_WIDTH_PX = 34;
+export const CONVERSATION_WIDTH_DEFAULT_PX = 346;
 export const TODO_RAIL_WIDTH_MIN_PX = 280;
 export const TODO_RAIL_WIDTH_DEFAULT_PX = TODO_RAIL_WIDTH_MIN_PX;
 export const TODO_RAIL_WIDTH_MAX_PX = 560;
@@ -77,6 +78,7 @@ interface UiStoreState {
   projectRecentPaths: Record<number, string>;
   noteEditorWidthPx: number;
   pageWidthMode: PageWidthMode;
+  conversationWidthPx: number;
   todoRailWidthPx: number;
   projectSidebarWidthPx: number;
 }
@@ -101,6 +103,7 @@ interface UiStore extends UiStoreState {
   setTodoRailSortMode: (mode: TodoRailSortMode) => void;
   setProjectTodoViewMode: (mode: ProjectTodoViewMode) => void;
   setPageWidthMode: (width: PageWidthMode) => void;
+  setConversationWidthPx: (width: number) => void;
   setTodoRailWidthPx: (width: number) => void;
   setProjectSidebarWidthPx: (width: number) => void;
   setNoteEditorWidthPx: (width: number) => void;
@@ -139,6 +142,7 @@ export function createUiStoreState(): UiStoreState {
     projectRecentPaths: {},
     noteEditorWidthPx: NOTE_EDITOR_WIDTH_DEFAULT_PX,
     pageWidthMode: "adaptive",
+    conversationWidthPx: CONVERSATION_WIDTH_DEFAULT_PX,
     todoRailWidthPx: TODO_RAIL_WIDTH_DEFAULT_PX,
     projectSidebarWidthPx: PROJECT_SIDEBAR_WIDTH_DEFAULT_PX,
   };
@@ -173,6 +177,7 @@ export const uiStorePersistStorage = createJSONStorage<{
   noteEditorWidthPx: number;
   pageWidthMode?: PageWidthMode;
   overviewPageWidth?: "auto" | "wide" | "full";
+  conversationWidthPx?: number;
   todoRailWidthPx: number;
   projectSidebarWidthPx: number;
   projectSidebarCollapsed?: boolean;
@@ -224,6 +229,8 @@ export const createUiStore = () =>
         setTodoRailSortMode: (todoRailSortMode) => set({ todoRailSortMode }),
         setProjectTodoViewMode: (projectTodoViewMode) => set({ projectTodoViewMode }),
         setPageWidthMode: (pageWidthMode) => set({ pageWidthMode }),
+        setConversationWidthPx: (width) =>
+          set({ conversationWidthPx: Math.max(TODO_RAIL_WIDTH_MIN_PX, Math.min(TODO_RAIL_WIDTH_MAX_PX, Math.round(width))) }),
         setTodoRailWidthPx: (todoRailWidthPx) =>
           set({
             todoRailWidthPx: Math.max(
@@ -311,6 +318,7 @@ export const createUiStore = () =>
           return {
             noteEditorWidthPx: state?.noteEditorWidthPx ?? NOTE_EDITOR_WIDTH_DEFAULT_PX,
             pageWidthMode,
+            conversationWidthPx: CONVERSATION_WIDTH_DEFAULT_PX,
             todoRailWidthPx: state?.todoRailWidthPx ?? TODO_RAIL_WIDTH_DEFAULT_PX,
             projectSidebarWidthPx:
               state?.projectSidebarWidthPx ?? PROJECT_SIDEBAR_WIDTH_DEFAULT_PX,
@@ -323,6 +331,7 @@ export const createUiStore = () =>
         partialize: (state) => ({
           noteEditorWidthPx: state.noteEditorWidthPx,
           pageWidthMode: state.pageWidthMode,
+          conversationWidthPx: state.conversationWidthPx,
           todoRailWidthPx: state.todoRailWidthPx,
           projectSidebarWidthPx: state.projectSidebarWidthPx,
           projectSidebarCollapsed: state.projectSidebarCollapsed,

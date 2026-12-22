@@ -37,7 +37,7 @@ beforeEach(() => {
   vi.clearAllMocks(); guard.mockResolvedValue(undefined);
   useAgentPanelStore.getState().clearWorkspace();
   useProjectContentStore.setState({ layouts: {} }); width = 1000; observers.length = 0;
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function () { return this.classList.contains("project-content") ? width : 300; });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function () { return this.classList.contains("project-content") ? width : this.classList.contains("project-content__tab-scroll") && this.closest(".project-content__tab-row")?.querySelector(".project-content__more") ? Math.max(110, width - 400) : 300; });
   vi.stubGlobal("ResizeObserver", class {
     entry: { callback: () => void; targets: Element[] };
     constructor(callback: () => void) { this.entry = { callback, targets: [] }; observers.push(this.entry); }
@@ -685,10 +685,11 @@ it("keeps other tabs closable while one save is waiting and deduplicates that ta
   await act(async () => finish());
 });
 
-it("keeps both tab groups in one modern toolbar while only one narrow pane is visible", () => {
+it("keeps a single global tab strip when the split changes to narrow mode", () => {
   open(1, "甲"); open(2, "乙"); useProjectContentStore.getState().split(scope);
-  width = 600;
+  width = 650;
   render(<LayoutChromeContext.Provider value={{start: <span>切换项目</span>, end: <span>侧面板</span>}}><Harness /></LayoutChromeContext.Provider>);
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
   const row = screen.getByText("侧面板").closest(".project-content__tab-row");
   expect(row).toContainElement(screen.getByRole("tab", {name: "甲"}));
   expect(row?.querySelector<HTMLElement>(".compact-tab")?.style.width).toBe("");
@@ -707,7 +708,9 @@ it("shows the current tab and opens the other three from the narrow toolbar", as
   render(<LayoutChromeContext.Provider value={{start: null, end: null}}><Harness /></LayoutChromeContext.Provider>);
   expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(screen.getByRole("tab", {name: "丁"})).toBeVisible();
-  fireEvent.click(screen.getByRole("button", {name: "查看左栏其余 3 个标签"}));
+  expect(screen.queryByText("+3")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "查看所有标签"}));
+  expect(await screen.findAllByRole("menuitem")).toHaveLength(4);
   fireEvent.click(await screen.findByRole("menuitem", {name: "乙"}));
   expect(screen.getByRole("tab", {name: "乙"})).toBeVisible();
   expect(screen.getByLabelText("草稿乙")).toBeVisible();
@@ -728,4 +731,67 @@ it("returns from modern conversation to the chosen content tab or overview", () 
     fireEvent.click(target);
     expect(useAgentPanelStore.getState().open).toBe(false);
   }
+});
+
+it("keeps the pinned conversation beside content on wide screens and dismisses it on narrow screens", () => {
+  open(1, "甲"); open(2, "乙");
+  render(<div className="workspace-content-shell"><aside className="workspace-right-sidebar" data-panel="conversation" data-mode="pinned" data-open="true" />
+    <LayoutChromeContext.Provider value={{start: null, end: null}}><Harness /></LayoutChromeContext.Provider></div>);
+  vi.stubGlobal("innerWidth", 1200);
+  act(() => useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: scope.projectId }));
+  fireEvent.click(screen.getByRole("tab", { name: "甲" }));
+  expect(useAgentPanelStore.getState().open).toBe(true);
+  vi.stubGlobal("innerWidth", 760);
+  fireEvent.click(screen.getByRole("tab", { name: "乙" }));
+  expect(useAgentPanelStore.getState().open).toBe(false);
+});
+
+it("keeps global tab order, restores a tab in its own pane and supports explicit pane changes", async () => {
+  const first = open(1, "甲"); open(2, "乙"); open(3, "丙");
+  useProjectContentStore.getState().split(scope);
+  render(<LayoutChromeContext.Provider value={{start: null, end: null}}><Harness /></LayoutChromeContext.Provider>);
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
+  expect(screen.getAllByRole("tab").map(item => item.textContent)).toEqual(["甲", "乙", "丙"]);
+  expect(screen.getAllByRole("tab", { selected: true })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("tab", {name: "甲"}));
+  expect(getContentLayout(useProjectContentStore.getState(), scope).panes[0].selectedTabId).toBe(first);
+  expect(screen.getByLabelText("草稿丙")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "交换两栏位置"}));
+  expect(getContentLayout(useProjectContentStore.getState(), scope).panes[1].selectedTabId).toBe(first);
+  fireEvent.click(screen.getByRole("button", {name: "切换本栏内容：甲"}));
+  fireEvent.click(await screen.findByRole("menuitem", {name: "丙"}));
+  expect(screen.getByLabelText("草稿丙")).toBeVisible();
+  expect(getContentLayout(useProjectContentStore.getState(), scope).panes[1].selectedTabId).toBe(getContentLayout(useProjectContentStore.getState(), scope).tabs[2].id);
+  fireEvent.click(screen.getAllByRole("button", {name: "单独查看"})[1]);
+  expect(screen.getByLabelText("草稿乙")).not.toBeVisible();
+  expect(screen.getByLabelText("草稿丙")).toBeVisible();
+  expect(screen.getAllByRole("tab").map(item => item.textContent)).toEqual(["甲", "乙", "丙"]);
+  expect(mounts).toHaveBeenCalledTimes(3);
+});
+
+it("moves only the dragged tab to the body under the pointer and remembers it even when hidden", () => {
+  const a = open(1, "甲"); const b = open(2, "乙"); const c = open(3, "丙");
+  useProjectContentStore.getState().split(scope);
+  const { container } = render(<LayoutChromeContext.Provider value={{start: null, end: null}}><Harness /></LayoutChromeContext.Provider>);
+  const target = container.querySelector<HTMLElement>('[data-pane-target="right"]')!;
+  vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(500, 52, 500, 600));
+  const drag = () => {
+    pointer("pointerDown", screen.getByRole("tab", { name: "甲" }), { clientX: 30, clientY: 15 });
+    pointer("pointerMove", window, { clientX: 715, clientY: 412 });
+    expect(target).toHaveAttribute("data-landing", "true");
+  };
+  drag();
+  fireEvent.keyDown(window, {key: "Escape"});
+  expect(target).not.toHaveAttribute("data-landing");
+  expect(getContentLayout(useProjectContentStore.getState(), scope).panes[0].tabIds).toContain(a);
+  drag();
+  pointer("pointerUp", window, { clientX: 715, clientY: 412 });
+  const current = () => getContentLayout(useProjectContentStore.getState(), scope);
+  expect(current().panes[0].tabIds).toEqual([b]);
+  expect(current().panes[1].selectedTabId).toBe(a);
+  act(() => { useProjectContentStore.getState().select(scope, "right", c); useProjectContentStore.getState().select(scope, "left", b); });
+  fireEvent.keyDown(screen.getByRole("tab", {name: "乙"}), {key:"ArrowLeft"});
+  expect(current().focusedPaneId).toBe("right");
+  expect(current().panes[1].selectedTabId).toBe(a);
+  expect(current().tabs.map(item => item.id)).toEqual([a,b,c]);
 });

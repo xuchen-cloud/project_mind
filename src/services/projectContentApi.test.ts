@@ -140,3 +140,18 @@ it('verifies Workspace Files and Sessions through their native scope', async () 
   expect(mocks.remove).toHaveBeenCalledWith('session-a', null);
   expect(getContentLayout(useProjectContentStore.getState(), session.scope).tabs.map(tab => tab.object.kind)).toEqual(['file']);
 });
+
+ it.each([null, 7])("opens scoped history without a native session lookup (%s)", async projectId => {
+  const history = { ...input, projectId, object: { kind: "session-history" as const, id: "history", title: "caller" } };
+  const first = await openProjectContent(history);
+  const second = await openProjectContent(history);
+  expect(first.tabId).toBe(second.tabId);
+  expect(first.scope.projectId).toBe(projectId);
+  expect(first.object.title).toBe("历史会话");
+  expect(mocks.sessions).not.toHaveBeenCalled();
+  expect(mocks.record).not.toHaveBeenCalled();
+  expect(mocks.file).not.toHaveBeenCalled();
+ });
+ it("rejects invalid history identity", async () => {
+  await expect(openProjectContent({ ...input, object: { kind: "session-history", id: "bad", title: "" } })).rejects.toThrow("历史会话身份");
+ });

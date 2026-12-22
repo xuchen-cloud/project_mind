@@ -12,9 +12,14 @@ export interface ProjectContentState {
   select: (scope: ContentScope, paneId: PaneId, tabId: string) => void;
   selectHome: (scope: ContentScope) => void;
   focus: (scope: ContentScope, paneId: PaneId) => void;
+  splitRemembered: (scope: ContentScope) => void;
   split: (scope: ContentScope) => void;
   move: (scope: ContentScope, tabId: string, paneId: PaneId, index?: number) => void;
   reorder: (scope: ContentScope, paneId: PaneId, tabId: string, index: number) => void;
+  reorderTabs: (scope: ContentScope, tabId: string, index: number) => void;
+  swapPanes: (scope: ContentScope) => void;
+  showInPane: (scope: ContentScope, paneId: PaneId, tabId: string) => void;
+  showSingle: (scope: ContentScope, paneId: PaneId) => void;
   merge: (scope: ContentScope) => void;
   close: (scope: ContentScope, tabId: string) => void;
   setRatio: (scope: ContentScope, ratio: number) => void;
@@ -36,6 +41,19 @@ function mergePanes(layout: ProjectContentLayout) {
     : focused.selectedTabId ?? layout.panes[0].selectedTabId;
   layout.panes = [{ id: "left", tabIds, selectedTabId }];
   layout.focusedPaneId = "left";
+}
+
+function swapPaneContents(layout: ProjectContentLayout) {
+  const [left, right] = layout.panes;
+  if (left.selectedTabId === null) {
+    const tabId = right.selectedTabId;
+    if (tabId !== null) {
+      removeFromPane(right, tabId);
+      left.tabIds.push(tabId);
+      left.tabIds = layout.tabs.filter(tab => left.tabIds.includes(tab.id)).map(tab => tab.id);
+      left.selectedTabId = tabId;
+    }
+  } else layout.panes = [{ ...right, id: "left" }, { ...left, id: "right" }];
 }
 
 function insertIndex(index: number | undefined, length: number) {
@@ -97,6 +115,26 @@ export const useProjectContentStore = create<ProjectContentState>()(persist((set
     focus: (scope, paneId) => edit(scope, layout => {
       if (layout.panes.some(pane => pane.id === paneId)) layout.focusedPaneId = paneId;
     }),
+    splitRemembered: scope => edit(scope, layout => {
+      if (layout.panes.length === 2) return;
+      const current = layout.panes[0].selectedTabId;
+      const saved = layout.rememberedSplit;
+      delete layout.rememberedSplit;
+      const rightIds = layout.tabs.filter(tab => saved?.rightTabIds.includes(tab.id)).map(tab => tab.id);
+      if (!saved || rightIds.length === 0) {
+        const left = layout.panes[0];
+        if (current !== null) removeFromPane(left, current);
+        layout.panes.push({ id: "right", tabIds: current === null ? [] : [current], selectedTabId: current });
+        layout.focusedPaneId = "right";
+        return;
+      }
+      const leftIds = layout.tabs.filter(tab => !rightIds.includes(tab.id)).map(tab => tab.id);
+      const inRight = current !== null && rightIds.includes(current);
+      const leftSelected = inRight ? saved.leftSelectedTabId : current;
+      const rightSelected = inRight ? current : saved.rightSelectedTabId && rightIds.includes(saved.rightSelectedTabId) ? saved.rightSelectedTabId : rightIds[0];
+      layout.panes = [{ id: "left", tabIds: leftIds, selectedTabId: leftSelected }, { id: "right", tabIds: rightIds, selectedTabId: rightSelected }];
+      layout.focusedPaneId = inRight ? "right" : "left";
+    }),
     split: scope => edit(scope, layout => {
       if (layout.panes.length === 2) return;
       const left = layout.panes[0];
@@ -120,12 +158,62 @@ export const useProjectContentStore = create<ProjectContentState>()(persist((set
       pane.tabIds.splice(pane.tabIds.indexOf(tabId), 1);
       pane.tabIds.splice(insertIndex(index, pane.tabIds.length), 0, tabId);
     }),
+    reorderTabs: (scope, tabId, index) => edit(scope, layout => {
+      const from = layout.tabs.findIndex(tab => tab.id === tabId);
+      if (from < 0) return;
+      const [tab] = layout.tabs.splice(from, 1);
+      layout.tabs.splice(insertIndex(index, layout.tabs.length), 0, tab);
+      for (const pane of layout.panes) pane.tabIds = layout.tabs.filter(item => pane.tabIds.includes(item.id)).map(item => item.id);
+    }),
+    swapPanes: scope => edit(scope, layout => {
+      if (layout.panes.length !== 2) return;
+      swapPaneContents(layout);
+      layout.focusedPaneId = layout.focusedPaneId === "left" ? "right" : "left";
+    }),
+    showInPane: (scope, paneId, tabId) => edit(scope, layout => {
+      const target = layout.panes.find(pane => pane.id === paneId);
+      const source = layout.panes.find(pane => pane.tabIds.includes(tabId));
+      if (!target || !source) return;
+      if (source !== target) {
+        // A local picker can exchange the two visible pages. Background tabs stay put.
+        const exchange = source.selectedTabId === tabId ? target.selectedTabId : null;
+        removeFromPane(source, tabId);
+        if (exchange) {
+          removeFromPane(target, exchange);
+          source.tabIds.push(exchange);
+          source.selectedTabId = exchange;
+        }
+        target.tabIds.push(tabId);
+        for (const pane of layout.panes) pane.tabIds = layout.tabs.filter(tab => pane.tabIds.includes(tab.id)).map(tab => tab.id);
+      }
+      target.selectedTabId = tabId;
+      layout.focusedPaneId = paneId;
+    }),
+    showSingle: (scope, paneId) => edit(scope, layout => {
+      const pane = layout.panes.find(item => item.id === paneId);
+      if (!pane) return;
+      if (layout.panes.length === 2) layout.rememberedSplit = {
+        rightTabIds: [...layout.panes[1].tabIds],
+        leftSelectedTabId: layout.panes[0].selectedTabId,
+        rightSelectedTabId: layout.panes[1].selectedTabId,
+      };
+      const selectedTabId = pane.id === "right" && pane.selectedTabId === null
+        ? layout.panes[0].selectedTabId : pane.selectedTabId;
+      layout.panes = [{ id: "left", tabIds: layout.tabs.map(tab => tab.id), selectedTabId }];
+      layout.focusedPaneId = "left";
+    }),
     merge: scope => edit(scope, mergePanes),
     close: (scope, tabId) => edit(scope, layout => {
       const pane = layout.panes.find(candidate => candidate.tabIds.includes(tabId));
       if (!pane) return;
       removeFromPane(pane, tabId);
       layout.tabs = layout.tabs.filter(tab => tab.id !== tabId);
+      if (layout.rememberedSplit) {
+        const saved = layout.rememberedSplit;
+        layout.rememberedSplit = { rightTabIds: saved.rightTabIds.filter(id => id !== tabId),
+          leftSelectedTabId: saved.leftSelectedTabId === tabId ? null : saved.leftSelectedTabId,
+          rightSelectedTabId: saved.rightSelectedTabId === tabId ? null : saved.rightSelectedTabId };
+      }
       if (layout.panes.length === 2 && pane.id === "right" && pane.tabIds.length === 0) mergePanes(layout);
     }),
     setRatio: (scope, ratio) => edit(scope, layout => {

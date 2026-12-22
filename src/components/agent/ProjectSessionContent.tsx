@@ -13,6 +13,7 @@ import { dshProjectRunKey, useAgentPanelStore } from '../../state/agent-panel-st
 import { useUiStore } from '../../state/ui-store';
 import { Button } from '../../ui/components/Button';
 import './project-session-content.css';
+import './conversation.css';
 
 export interface ProjectSessionContentProps {
   workspaceRoot: string;

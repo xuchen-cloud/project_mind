@@ -371,35 +371,34 @@ it("keeps a Workspace conversation created from the panel after a sidebar select
 });
 
 describe("modern conversation pages", () => {
-  it("goes directly to the conversation, keeps its draft through expand and history, then switches in place", async () => {
+  it.each([
+    ["展开会话", { kind: "session", id: "saved", title: "历史会话" }],
+    ["历史会话", { kind: "session-history", id: "history", title: "历史会话" }],
+  ] as const)("opens %s as scoped content and dismisses only after success", async (action, object) => {
     useLayoutMode.setState({ mode: "modern" });
-    mocks.command.mockImplementation(async (cmd, args) => {
-      if (cmd === "dsh_assistant_sessions") return [{ id: "saved", title: "培训计划" }];
-      if (cmd === "dsh_assistant_select_session") return args.sessionId ?? "created";
-      if (cmd === "dsh_assistant_session_summaries") return { items: [{ id: "second", title: "退款核对" }] };
-      if (cmd === "record_workspace_binding_get") return { ok: true, apiVersion: 1, requestId: args.input.requestId, data: { workspaceId: "ws", generation: "1" } };
-    });
+    const opening = deferred();
+    mocks.openContent.mockReturnValueOnce(opening.promise);
     setupWorkspace();
-    expect(await screen.findByTestId("host")).toHaveAttribute("data-session", "saved");
-    const draft = screen.getByLabelText("DSH draft");
+    const draft = await screen.findByLabelText("DSH draft");
     fireEvent.change(draft, { target: { value: "未发送" } });
-    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-    click("收起会话");
-    click("展开会话");
-    click("历史会话");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("textbox", { name: "查找会话" })).toHaveFocus();
-    expect(draft).not.toBeVisible();
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "查找会话" }), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    expect(mocks.openContent).toHaveBeenCalledWith(expect.objectContaining({ workspaceRoot: "/workspace", projectId: 1, object }));
     expect(draft).toBeVisible();
-    expect(draft).toHaveValue("未发送");
-    click("历史会话");
-    fireEvent.click(await screen.findByRole("button", { name: "退款核对" }));
-    await waitFor(() => expect(screen.getByTestId("host")).toHaveAttribute("data-session", "second"));
-    expect(screen.getByRole("heading", { name: "退款核对" })).toBeVisible();
-    expect(mocks.openContent).not.toHaveBeenCalled();
-    expect(mocks.command).toHaveBeenCalledWith("dsh_assistant_select_session", { projectId: 1, sessionId: "second" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => opening.resolve());
+    expect(draft).not.toBeVisible();
+    act(() => useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: 1 }));
+    expect(screen.getByLabelText("DSH draft")).toHaveValue("未发送");
     expect(mocks.mounts).toBe(1);
+  });
+  it("keeps the current session available if tab navigation fails", async () => {
+    useLayoutMode.setState({ mode: "modern" });
+    mocks.openContent.mockRejectedValueOnce(new Error("工作区已切换"));
+    setupWorkspace();
+    const host = await screen.findByTestId("host");
+    fireEvent.click(screen.getByRole("button", { name: "展开会话" }));
+    await waitFor(() => expect(useFeedbackStore.getState().toasts.at(-1)?.title).toBe("无法打开会话"));
+    expect(host).toBeVisible();
   });
 });
 
@@ -415,4 +414,40 @@ it("enters a new modern workspace conversation once and keeps the session when r
   expect(mocks.command.mock.calls.filter(([cmd]) => cmd === "dsh_assistant_select_session")).toEqual([
     ["dsh_assistant_select_session", { projectId: null, sessionId: null }],
   ]);
+});
+
+it("shares the floating and pinned rail behavior without replacing the live composer", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  useUiStore.setState({ todoRailMode: "floating", todoRailCollapsed: true });
+  setupWorkspace();
+  const host = await screen.findByTestId("host");
+  const sidebar = host.closest("[data-panel=conversation]");
+  expect(sidebar).toHaveAttribute("data-mode", "floating");
+  fireEvent.change(screen.getByLabelText("DSH draft"), { target: { value: "一份草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "固定右侧栏" }));
+  expect(sidebar).toHaveAttribute("data-mode", "pinned");
+  fireEvent.pointerDown(screen.getByRole("main"));
+  expect(host).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "取消固定右侧栏" }));
+  fireEvent.pointerDown(screen.getByRole("main"));
+  expect(useAgentPanelStore.getState().open).toBe(false);
+  act(() => useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: 1 }));
+  expect(screen.getByLabelText("DSH draft")).toHaveValue("一份草稿");
+  expect(mocks.mounts).toBe(1);
+});
+
+it("does not reopen a removed history session or reset a different project", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  setupWorkspace();
+  await screen.findByTestId("host");
+  const removed = (projectId: number) => window.dispatchEvent(new CustomEvent("mind:session-removed", {
+    detail: { workspaceRoot: "/workspace", projectId, sessionId: "saved" },
+  }));
+  act(() => { removed(2); });
+  expect(screen.getByTestId("host")).toHaveAttribute("data-session", "saved");
+  fireEvent.click(screen.getByRole("button", { name: "关闭会话" }));
+  mocks.command.mockImplementation(async cmd => cmd === "dsh_assistant_sessions" ? [] : "new");
+  act(() => { removed(1); });
+  act(() => useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: 1 }));
+  expect(await screen.findByTestId("host")).toHaveAttribute("data-session", "new");
 });

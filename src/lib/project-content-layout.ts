@@ -2,7 +2,7 @@ import { parseSourceNavigation } from "./source-navigation";
 import type { AgentSourceRef } from "./agent-types";
 
 export type ContentScope = { workspaceId: string; projectId: number | null };
-export type ContentObject = { kind: "record" | "file" | "session"; id: number | string; title: string; isVoice?: boolean };
+export type ContentObject = { kind: "record" | "file" | "session" | "session-history"; id: number | string; title: string; isVoice?: boolean };
 export type ContentView = { versionNumber?: number; line?: number; page?: number; scrollTop?: number; zoom?: number; sourceQuery?: string;
   sourceLocator?: NonNullable<AgentSourceRef["locator"]>;
   sourceMode?: boolean;
@@ -10,7 +10,7 @@ export type ContentView = { versionNumber?: number; line?: number; page?: number
 export type ContentTab = { id: string; object: ContentObject; view: ContentView };
 // A null selection means the permanent homepage on the left, and an empty pane on the right.
 export type ContentPane = { id: "left" | "right"; tabIds: string[]; selectedTabId: string | null };
-export type ProjectContentLayout = { tabs: ContentTab[]; panes: ContentPane[]; focusedPaneId: "left" | "right"; ratio: number };
+export type ProjectContentLayout = { tabs: ContentTab[]; panes: ContentPane[]; focusedPaneId: "left" | "right"; ratio: number; rememberedSplit?: { rightTabIds: string[]; leftSelectedTabId: string | null; rightSelectedTabId: string | null } };
 
 export function contentLayoutKey(scope: ContentScope): string {
   return JSON.stringify([scope.workspaceId, scope.projectId]);
@@ -111,16 +111,16 @@ function sanitizeLayout(value: unknown): ProjectContentLayout | null {
   for (const tab of value.tabs) {
     if (!isObject(tab) || typeof tab.id !== "string" || !tab.id || tabIds.has(tab.id) || !isObject(tab.object)) return null;
     const { kind, id, title } = tab.object;
-    if ((kind !== "record" && kind !== "file" && kind !== "session") || typeof title !== "string"
+    if ((kind !== "record" && kind !== "file" && kind !== "session" && kind !== "session-history") || typeof title !== "string"
       || (typeof id !== "string" && typeof id !== "number")) return null;
-    if (kind === "session" ? typeof id !== "string" : typeof id !== "number") return null;
+    if (kind === "session-history" ? id !== "history" : kind === "session" ? typeof id !== "string" : typeof id !== "number") return null;
     if (typeof id === "string" ? !id : !Number.isSafeInteger(id) || id <= 0) return null;
     const objectKey = JSON.stringify([kind, id]);
     const view = sanitizeContentView(tab.view);
     if (objectIds.has(objectKey) || view === null) return null;
     tabIds.add(tab.id);
     objectIds.add(objectKey);
-    const object: ContentObject = { kind, id, title };
+    const object: ContentObject = { kind, id, title: kind === "session-history" ? "历史会话" : title };
     if (kind === "record" && typeof tab.object.isVoice === "boolean") object.isVoice = tab.object.isVoice;
     tabs.push({ id: tab.id, object, view });
   }
@@ -141,7 +141,16 @@ function sanitizeLayout(value: unknown): ProjectContentLayout | null {
   }
   if (members.size !== tabs.length || (value.focusedPaneId !== "left" && value.focusedPaneId !== "right")
     || !panes.some(pane => pane.id === value.focusedPaneId)) return null;
-  return { tabs, panes, focusedPaneId: value.focusedPaneId, ratio: value.ratio };
+  const layout: ProjectContentLayout = { tabs, panes, focusedPaneId: value.focusedPaneId, ratio: value.ratio };
+  const remembered = value.rememberedSplit;
+  if (isObject(remembered) && Array.isArray(remembered.rightTabIds)
+    && remembered.rightTabIds.every(id => typeof id === "string" && tabIds.has(id))
+    && new Set(remembered.rightTabIds).size === remembered.rightTabIds.length
+    && (remembered.leftSelectedTabId === null || (typeof remembered.leftSelectedTabId === "string" && tabIds.has(remembered.leftSelectedTabId) && !remembered.rightTabIds.includes(remembered.leftSelectedTabId)))
+    && (remembered.rightSelectedTabId === null || (typeof remembered.rightSelectedTabId === "string" && remembered.rightTabIds.includes(remembered.rightSelectedTabId)))) {
+    layout.rememberedSplit = { rightTabIds: [...remembered.rightTabIds] as string[], leftSelectedTabId: remembered.leftSelectedTabId as string | null, rightSelectedTabId: remembered.rightSelectedTabId as string | null };
+  }
+  return layout;
 }
 
 /** Invalid scope layouts are discarded independently; no object authority is inferred. */

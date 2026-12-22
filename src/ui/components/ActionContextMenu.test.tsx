@@ -281,6 +281,41 @@ describe("ActionContextMenu", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("shows scroll selection and pane shortcut without changing the title's accessible name", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn(), onClose = vi.fn();
+    const title = "完整的长标签标题不会因为所在栏提示而改变";
+    render(<ActionContextMenu x={24} y={32} onClose={onClose} actions={[{
+      type: "scroll-actions", actions: [
+        { label: title, selected: true, shortcut: "左栏", onSelect },
+        { label: "禁用", disabled: true, onSelect: vi.fn() },
+        { label: "右侧内容", shortcut: "右栏", onSelect },
+      ],
+    }]} />);
+    const first = screen.getByRole("menuitem", { name: title });
+    expect(first).toHaveAttribute("title", title);
+    expect(first).toHaveAttribute("data-selected", "true");
+    expect(first.querySelector(".lucide-check")).toBeInTheDocument();
+    expect(screen.getByText("左栏")).toBeInTheDocument();
+    await user.keyboard("{ArrowDown}");
+    expect(first).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "右侧内容" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("closes a focused scroll menu with Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<ActionContextMenu x={24} y={32} onClose={onClose} actions={[{
+      type: "scroll-actions", actions: [{ label: "内容", onSelect: vi.fn() }],
+    }]} />);
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("renders scroll action groups with constrained height", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

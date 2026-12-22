@@ -114,7 +114,7 @@ export function LayoutSearchDialog({
       ? recents.filter(
           (item) =>
             filter === "全部" ||
-            (item.kind === "session"
+            ((item.kind === "session" || item.kind === "session-history")
               ? filter === "会话"
               : item.kind === "file"
                 ? filter === "文件"
@@ -362,8 +362,8 @@ export function LayoutSearchDialog({
                 void openRecent(item);
               }}
             >
-              {item.kind === "session" ? <MessageSquare size={18} aria-hidden="true" /> : item.kind === "file" ? <FileText size={18} aria-hidden="true" /> : null}
-              <div><strong>{item.title}</strong><small>{item.kind === "session" ? "会话" : item.kind === "file" ? "文件" : "记录"}</small></div>
+              {(item.kind === "session" || item.kind === "session-history") ? <MessageSquare size={18} aria-hidden="true" /> : item.kind === "file" ? <FileText size={18} aria-hidden="true" /> : null}
+              <div><strong>{item.title}</strong><small>{(item.kind === "session" || item.kind === "session-history") ? "会话" : item.kind === "file" ? "文件" : "记录"}</small></div>
               <time>{formatRecentTime(item.visitedAt)}</time>
             </div>
           ))}

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  CONVERSATION_WIDTH_DEFAULT_PX,
   NOTE_EDITOR_WIDTH_DEFAULT_PX,
   NOTE_EDITOR_WIDTH_MAX_PX,
   NOTE_EDITOR_WIDTH_MIN_PX,
@@ -77,7 +78,7 @@ describe("useUiStore", () => {
       todoRailMode: "floating",
     });
     expect(await uiStorePersistStorage?.getItem(UI_STORE_STORAGE_KEY)).toEqual({
-      state: { ...preferences, todoRailMode: "floating" },
+      state: { ...preferences, conversationWidthPx: CONVERSATION_WIDTH_DEFAULT_PX, todoRailMode: "floating" },
       version: 2,
     });
   });
@@ -149,6 +150,15 @@ describe("useUiStore", () => {
     expect(useUiStore.getState().projectComposer).toBeNull();
   });
 
+  it("persists independent conversation and todo widths with one display mode", async () => {
+    useUiStore.getState().setTodoRailWidthPx(320);
+    useUiStore.getState().setConversationWidthPx(430);
+    useUiStore.getState().setTodoRailMode("pinned");
+    const restored = createUiStore();
+    await restored.persist.rehydrate();
+    expect(restored.getState()).toMatchObject({ todoRailWidthPx: 320, conversationWidthPx: 430, todoRailMode: "pinned" });
+  });
+
   it("clamps the persisted note editor width preference", () => {
     expect(useUiStore.getState().noteEditorWidthPx).toBe(
       NOTE_EDITOR_WIDTH_DEFAULT_PX,
@@ -179,6 +189,7 @@ describe("useUiStore", () => {
       state: {
         noteEditorWidthPx: 960,
         pageWidthMode: "adaptive",
+        conversationWidthPx: CONVERSATION_WIDTH_DEFAULT_PX,
         todoRailWidthPx: TODO_RAIL_WIDTH_DEFAULT_PX,
         projectSidebarWidthPx: PROJECT_SIDEBAR_WIDTH_DEFAULT_PX,
         projectSidebarCollapsed: false,
