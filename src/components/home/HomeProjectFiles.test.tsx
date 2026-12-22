@@ -1,3 +1,4 @@
+import { fileViewPreferences } from "./file-view-state";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -43,6 +44,8 @@ it("feeds updated visible File snapshots into the expanded tree after metadata a
   view.rerender(wrap([{ ...initial, health: "missing" }]));
   expect(row).not.toHaveAttribute("data-file-drop-target");
   view.rerender(wrap([initial], "/other"));
+  // No workspace binding here. The other root uses its own flat preference.
+  fireEvent.click(screen.getByRole("button", { name: "文件树展示" }));
   fireEvent.click(await screen.findByRole("button", { name: "generated" }));
   const otherRow = await screen.findByRole("button", { name: "result.txt", exact: true });
   expect(otherRow).not.toHaveAttribute("data-file-drop-target");
@@ -52,6 +55,9 @@ it("feeds updated visible File snapshots into the expanded tree after metadata a
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Existing-user fixture explicitly starts in flat view without remembered folders.
+  vi.spyOn(fileViewPreferences, "read").mockReturnValue({ tree: false, expanded: [] });
+  vi.spyOn(fileViewPreferences, "write").mockImplementation(() => {});
   native.bindingGet.mockReset();
   native.register.mockReset();
   vi.mocked(projectDirectoryApi.list).mockReset();
@@ -401,4 +407,33 @@ it("dismisses discovery failures while preserving an explicit retry entry", asyn
   fireEvent.click(screen.getByRole("button", { name: "关闭发现错误" })); expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试发现文件" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "重试发现文件" })).toBeNull());
+});
+it("defaults new file panels to tree view", async () => {
+  vi.mocked(fileViewPreferences.read).mockRestore();
+  const client = new QueryClient(); render(<QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: 999, rootPath: "/new-project", name: "New" }} documents={[]} /></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "平铺展示" })).toBeVisible();
+});
+it("matches relative paths in flat view and distinguishes duplicate file names", async () => {
+  const client = new QueryClient(); const files = [documents[0], { ...documents[0], id: 50, managedPath: "/project/elsewhere/result.txt" }];
+  const wrap = (query = "") => <QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: 7, rootPath: "/project", name: "Project" }} documents={files} filter={{ query, tagId: null }} /></QueryClientProvider>;
+  const view = render(wrap()); expect(screen.getByText("generated/result.txt")).toBeVisible(); expect(screen.getByText("elsewhere/result.txt")).toBeVisible();
+  view.rerender(wrap("elsewhere/")); expect(screen.queryByText("generated/result.txt")).toBeNull(); expect(screen.getByText("elsewhere/result.txt")).toBeVisible();
+});
+it("remembers each owner's view and expanded folders after changing presentation", async () => {
+  vi.mocked(fileViewPreferences.read).mockRestore(); vi.mocked(fileViewPreferences.write).mockRestore();
+  const client = new QueryClient(); const wrap = (id = 998) => <QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: id, rootPath: `/remember-${id}`, name: "Remember" }} documents={[]} /></QueryClientProvider>;
+  const view = render(wrap()); fireEvent.click(await screen.findByRole("button", { name: "generated" })); await screen.findByRole("button", { name: "result.txt" });
+  fireEvent.click(screen.getByRole("button", { name: "平铺展示" })); fireEvent.click(screen.getByRole("button", { name: "文件树展示" })); expect(await screen.findByRole("button", { name: "result.txt" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "平铺展示" })); view.rerender(wrap(997)); expect(screen.getByRole("button", { name: "平铺展示" })).toBeVisible();
+  view.rerender(wrap()); expect(screen.getByRole("button", { name: "文件树展示" })).toBeVisible();
+});
+it("locates the current relative path through both presentations without clearing its filter", async () => {
+  const scroll = vi.fn(); const original = HTMLElement.prototype.scrollIntoView; HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    const client = new QueryClient(); render(<QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: 7, rootPath: "/project", name: "Project" }} documents={documents} activeRelativePath="generated/result.txt" filter={{ query: "result", tagId: null }} /></QueryClientProvider>);
+    expect(screen.getByRole("button", { name: /^result.txt/ })).toHaveAttribute("aria-current", "true");
+    fireEvent.click(screen.getByRole("button", { name: "文件树展示" })); expect(await screen.findByRole("button", { name: "result.txt", exact: true })).toHaveAttribute("aria-current", "true");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    fireEvent.click(screen.getByRole("button", { name: "平铺展示" })); expect(screen.queryByRole("button", { name: "other.txt", exact: true })).toBeNull();
+  } finally { HTMLElement.prototype.scrollIntoView = original; }
 });

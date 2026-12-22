@@ -11,6 +11,7 @@ import { queryKeys } from "../../lib/queryKeys";
 import { getErrorMessage } from "../../lib/errors";
 import { useFileNavigationRefresh } from "./useFileNavigationRefresh";
 import "./project-directory.css";
+import { fileRelativePath, fileViewPreferences } from "./file-view-state";
 import { FileRecoveryPanel } from "./FileRecoveryPanel";
 
 type FilesProps = Pick<ComponentProps<typeof ProjectSidebar>, "documents" | "activeFileId"> & {
@@ -61,26 +62,35 @@ function VisibleDirectoryDemand({ binding: navigationBinding, ...scope }: Discov
 
 /** Presentation changes never alter the files' real Workspace or Project owner. */
 export function HomeProjectFiles({ filter, activeRelativePath, ...props }: FilesProps) {
-  const [tree, setTree] = useState(false);
   const scope = props.fileScope;
   const owner = scope ?? { projectId: props.project.id, rootPath: props.project.rootPath, name: props.project.name };
   const queryClient = useQueryClient();
   const workspaceRoot = scope?.workspaceRoot ?? queryClient.getQueryData<WorkspaceStatusSnapshot>(queryKeys.workspaceStatus)?.currentWorkspace?.rootPath;
   const element = useRef<HTMLDivElement>(null);
   const scopeKey = JSON.stringify([workspaceRoot, owner.rootPath, owner.projectId]);
+  const memoryScope = JSON.stringify([workspaceRoot ?? owner.rootPath, owner.projectId]);
+  const [view, setView] = useState(() => ({ scopeKey: memoryScope, tree: fileViewPreferences.read(memoryScope).tree }));
+  const tree = view.scopeKey === memoryScope ? view.tree : fileViewPreferences.read(memoryScope).tree;
+  const setTree = (change: (value: boolean) => boolean) => {
+    const next = change(tree); fileViewPreferences.write(memoryScope, { tree: next }); setView({ scopeKey: memoryScope, tree: next });
+  };
   const { enabled } = useDirectoryVisibility(element, scopeKey);
   const { refresh, manualRefresh, refreshing, error, dismissError, visibleDocuments, recoveryDocuments, binding } = useFileNavigationRefresh({
     projectId: owner.projectId, rootPath: owner.rootPath, workspaceRoot, enabled, documents: props.documents ?? [],
   });
+  const currentRelative = activeRelativePath ?? fileRelativePath((props.documents ?? []).find(document => document.id === props.activeFileId)?.managedPath ?? "", owner.rootPath);
+  const currentFileId = props.activeFileId ?? (currentRelative
+    ? props.documents?.find(document => fileRelativePath(document.managedPath, owner.rootPath) === currentRelative)?.id
+    : undefined);
   const label = tree ? "平铺展示" : "文件树展示";
   return <div ref={element} className="home-rail__files">
     {error ? <p className="project-directory__message" role="alert">{error}<button type="button" onClick={dismissError}>关闭刷新错误</button></p> : null}
     {enabled ? <VisibleDirectoryDemand key={`discovery:${scopeKey}`} binding={binding} projectId={owner.projectId} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} tree={tree} /> : null}
     <FileRecoveryPanel key={`recovery:${scopeKey}`} documents={recoveryDocuments} rootPath={owner.rootPath} navigationBinding={binding} workspaceRoot={workspaceRoot} projectId={owner.projectId} onChanged={() => void refresh()} />
-    <ProjectSidebar key={`sidebar:${scopeKey}`} {...props} fileBinding={binding} documents={visibleDocuments}
-    fileFilter={tree ? { query: "", tagId: null } : filter}
+    <ProjectSidebar key={`sidebar:${scopeKey}`} {...props} activeFileId={currentFileId} fileBinding={binding} documents={visibleDocuments}
+    fileFilter={filter}
     fileHeaderActions={<><button type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>{tree ? <List size={16} /> : <ListTree size={16} />}</button><button type="button" aria-label="刷新文件列表" title="刷新文件列表" disabled={refreshing} aria-busy={refreshing} onClick={() => void manualRefresh()}><RefreshCw size={16} /></button></>}
-    fileContent={tree ? controls => <ProjectDirectoryBrowser binding={binding} fileMenu={controls} documents={visibleDocuments} activeRelativePath={activeRelativePath} key={owner.rootPath} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} projectId={owner.projectId} /> : undefined}
+    fileContent={tree ? controls => <ProjectDirectoryBrowser binding={binding} fileMenu={controls} documents={controls.documents ?? visibleDocuments} filter={controls.filter ?? filter} activeRelativePath={currentRelative} key={owner.rootPath} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} projectId={owner.projectId} /> : undefined}
     filesOnly resident onOpenProject={() => undefined} />
   </div>;
 }

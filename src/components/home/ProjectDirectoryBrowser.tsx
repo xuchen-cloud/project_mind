@@ -1,3 +1,4 @@
+import { fileRelativePath, matchesFileFilter, fileViewPreferences } from "./file-view-state";
 import { directoryQueryRelativePath, matchesDirectoryQueryBinding, projectDirectoryQueryKey } from "../../lib/project-directory-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -22,6 +23,7 @@ import { ActionContextMenu } from "../../ui/components/ActionContextMenu";
 import { fileSelectionData, useFileSelection, type FileSelectionItem } from "./useFileSelection";
 import { useNavigationTrash } from "./useNavigationTrash";
 import "./project-directory.css";
+import "./file-view-filter.css";
 
 /** Shared demand boundaries for physical file views, including resident panels. */
 export function useDirectoryVisibility(element: RefObject<HTMLElement | null>, scopeKey: string) {
@@ -104,15 +106,17 @@ export function useProjectDirectoryListing({ projectId, workspaceRoot, binding, 
   return directory;
 }
 
-function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relativePath, depth, enabled, activeRelativePath, selection, onContextMenu, renderRenameInput, renderDirectoryRenameInput, fileIndex }: {
-  projectId: number | null; workspaceRoot?: string; binding?: AgentWorkspaceBinding; rootPath: string; relativePath: string; depth: number; enabled: boolean; activeRelativePath?: string | null;
+interface BranchView { filtering: boolean; expanded: Set<string>; setExpanded: (change: (previous: Set<string>) => Set<string>) => void; accepts: (entry: ProjectDirectoryEntry) => boolean; duplicates: Set<string> }
+
+function DirectoryBranch({ view, projectId, workspaceRoot, binding, rootPath, relativePath, depth, enabled, activeRelativePath, selection, onContextMenu, renderRenameInput, renderDirectoryRenameInput, fileIndex }: {
+  view: BranchView; projectId: number | null; workspaceRoot?: string; binding?: AgentWorkspaceBinding; rootPath: string; relativePath: string; depth: number; enabled: boolean; activeRelativePath?: string | null;
   selection: ReturnType<typeof useFileSelection>;
   onContextMenu: (item: FileSelectionItem, x: number, y: number, event?: Parameters<ReturnType<typeof useFileSelection>["onContextMenu"]>[1]) => void;
   renderRenameInput?: (path: string) => ReactNode;
   renderDirectoryRenameInput: (path: string) => ReactNode;
   fileIndex: ProjectFileIndex<ProjectSidebarDocumentItem>;
 }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const { expanded, setExpanded } = view;
   useEffect(() => {
     if (!activeRelativePath) return;
     // Expand only the next ancestor in this branch, without scanning other folders.
@@ -134,8 +138,9 @@ function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relative
     {directory.isError ? readErrorDismissed
       ? <div className="project-directory__message" style={indentation}><button type="button" onClick={retryRead}>重试读取目录</button></div>
       : <div className="project-directory__message" style={indentation} role="alert">{getErrorMessage(directory.error, "无法读取项目目录")}<button type="button" onClick={retryRead}>重试读取目录</button><button type="button" onClick={() => setReadErrorDismissed(true)}>关闭目录读取错误</button></div> : null}
-    {directory.data?.length === 0 ? <p data-file-drop-block={depth > 0 || undefined} className="project-directory__message" style={indentation}>此目录为空</p> : null}
-    {directory.data?.map(entry => {
+    {depth === 0 && view.filtering && directory.data && !directory.data.some(view.accepts) ? <p className="project-directory__message">没有匹配的文件</p> : null}
+    {directory.data?.length === 0 && !(depth === 0 && view.filtering) ? <p data-file-drop-block={depth > 0 || undefined} className="project-directory__message" style={indentation}>此目录为空</p> : null}
+    {directory.data?.filter(view.accepts).map(entry => {
       const dropDocument = entry.kind === "file" ? fileIndex.findByRelativePath(entry.relativePath) : undefined;
       const canUpdate = dropDocument?.health === "normal" && dropDocument.currentVersionNumber > 0;
       const starred = dropDocument?.isStarred;
@@ -170,13 +175,13 @@ function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relative
           setExpanded(previous => { const next = new Set(previous); if (next.has(entry.relativePath)) next.delete(entry.relativePath); else next.add(entry.relativePath); return next; });
         }}>
         {entry.kind === "directory" ? <ChevronRight size={12} strokeWidth={1.5} className="project-directory__chevron" aria-hidden="true" /> : <FileIcon name={entry.name} size={12} />}
-        <span className="project-directory__name" title={entry.name}>{entry.name}</span>
+        <span className="project-directory__name" title={entry.relativePath}>{entry.name}{entry.kind === "file" && view.duplicates.has(entry.name) ? <small className="project-directory__relative-path">{entry.relativePath}</small> : null}</span>
         {entry.kind === "directory" ? <><span data-file-drop-directory={entry.relativePath}>复制到此目录</span><span data-file-internal-target={entry.relativePath}>移动到此目录</span></> : null}
         {canUpdate ? <span data-file-drop-update>更新版本</span> : null}
         {starred ? <ListPinIndicator label="标星" /> : null}
       </button>}
       {entry.kind === "directory" && expanded.has(entry.relativePath) ? <div className="project-directory__children" style={{ "--directory-guide-left": `${4 + depth * 12 + 6}px` } as CSSProperties}>
-        <DirectoryBranch workspaceRoot={workspaceRoot} binding={binding} rootPath={rootPath} projectId={projectId} relativePath={entry.relativePath} depth={depth + 1} enabled={enabled} activeRelativePath={activeRelativePath} selection={selection} onContextMenu={onContextMenu} renderRenameInput={renderRenameInput} renderDirectoryRenameInput={renderDirectoryRenameInput} fileIndex={fileIndex} />
+        <DirectoryBranch view={view} workspaceRoot={workspaceRoot} binding={binding} rootPath={rootPath} projectId={projectId} relativePath={entry.relativePath} depth={depth + 1} enabled={enabled} activeRelativePath={activeRelativePath} selection={selection} onContextMenu={onContextMenu} renderRenameInput={renderRenameInput} renderDirectoryRenameInput={renderDirectoryRenameInput} fileIndex={fileIndex} />
       </div> : null}
     </div>; })}
   </>;
@@ -185,9 +190,9 @@ function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relative
 const EMPTY_DOCUMENTS: ProjectSidebarDocumentItem[] = [];
 
 /** One scroll viewport for the entire expanded physical file hierarchy. */
-export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, binding: navigationBinding, activeRelativePath, documents = EMPTY_DOCUMENTS, fileMenu }: {
+export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, binding: navigationBinding, filter, activeRelativePath, documents = EMPTY_DOCUMENTS, fileMenu }: {
   projectId: number | null; workspaceRoot?: string; rootPath: string; binding?: AgentWorkspaceBinding; activeRelativePath?: string | null;
-  documents?: ProjectSidebarDocumentItem[]; fileMenu?: ProjectFileMenuControls;
+  filter?: { query: string; tagId: number | null }; documents?: ProjectSidebarDocumentItem[]; fileMenu?: ProjectFileMenuControls;
 }) {
   const queryClient = useQueryClient();
   const fileIndex = useMemo(() => indexProjectFiles({ rootPath, documents }), [rootPath, documents]);
@@ -196,6 +201,8 @@ export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, bi
   const [menuError, setMenuError] = useState("");
   const activeWorkspaceRoot = workspaceRoot ?? queryClient.getQueryData<WorkspaceStatusSnapshot>(queryKeys.workspaceStatus)?.currentWorkspace?.rootPath;
   const scope = JSON.stringify([activeWorkspaceRoot, rootPath, projectId]);
+  const [expansion, setExpansion] = useState(() => ({ scope, paths: new Set(fileViewPreferences.read(scope).expanded) }));
+  const manualExpanded = expansion.scope === scope ? expansion.paths : new Set(fileViewPreferences.read(scope).expanded);
   const scopeEpoch = useRef(0);
   useLayoutEffect(() => {
     scopeEpoch.current++;
@@ -207,6 +214,61 @@ export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, bi
   const directoryBinding = navigationBinding ?? (boundWorkspace?.scope === scope ? boundWorkspace?.binding : undefined);
   const currentBinding = useRef(directoryBinding);
   currentBinding.current = directoryBinding;
+  const autoExpanded = new Set<string>();
+  const filtering = !!filter?.query.trim() || filter?.tagId != null;
+  const matchingPaths = new Set((filtering ? documents : []).filter(document => matchesFileFilter(document.name, fileRelativePath(document.managedPath, rootPath), document.tags, filter)).map(document => fileRelativePath(document.managedPath, rootPath)).filter(Boolean));
+  if (filtering && filter?.tagId == null && (!bindingRequired || !!directoryBinding)) {
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: ["project-directory", rootPath, projectId],
+      predicate: query => matchesDirectoryQueryBinding(query.queryKey, activeWorkspaceRoot, directoryBinding)
+        && (!!directoryBinding || query.queryKey[6] === undefined) })) {
+      for (const entry of (query.state.data as ProjectDirectoryEntry[] | undefined) ?? []) {
+        if (entry.kind === "file" && !fileIndex.findByRelativePath(entry.relativePath) && matchesFileFilter(entry.name, entry.relativePath, [], filter)) matchingPaths.add(entry.relativePath);
+      }
+    }
+  }
+  if (filtering) for (const path of matchingPaths) {
+    const parts = path.split("/"); parts.pop();
+    while (parts.length) { autoExpanded.add(parts.join("/")); parts.pop(); }
+  }
+  const names = new Set<string>(); const duplicates = new Set<string>();
+  for (const document of documents) { if (names.has(document.name)) duplicates.add(document.name); names.add(document.name); }
+  const filterKey = JSON.stringify([scope, filter?.query, filter?.tagId]);
+  const [searchExpansion, setSearchExpansion] = useState<{ key: string; paths: Set<string> }>();
+  useEffect(() => {
+    setSearchExpansion(previous => previous?.key === filterKey ? previous : undefined);
+  }, [filterKey]);
+  const expanded = filtering
+    ? searchExpansion?.key === filterKey ? searchExpansion.paths : new Set([...manualExpanded,...autoExpanded])
+    : manualExpanded;
+  useEffect(() => {
+    if (expansion.scope === scope) fileViewPreferences.write(scope, { expanded: [...expansion.paths] });
+  }, [expansion, scope]);
+  const view: BranchView = {
+    filtering, expanded, duplicates,
+    setExpanded: change => {
+      if (filtering) {
+        setSearchExpansion(previous => ({
+          key: filterKey, paths: change(previous?.key === filterKey ? previous.paths : expanded),
+        }));
+        return;
+      }
+      setExpansion(previous => {
+        const prior = previous.scope === scope ? previous.paths : new Set(fileViewPreferences.read(scope).expanded);
+        const paths = change(prior);
+        if (paths === prior) return previous;
+        return { scope, paths };
+      });
+    },
+    accepts: entry => !filtering || (entry.kind === "directory"
+      ? autoExpanded.has(entry.relativePath) || (filter?.tagId == null && matchesFileFilter(entry.name, entry.relativePath, [], filter))
+      : matchingPaths.has(entry.relativePath) || (!fileIndex.findByRelativePath(entry.relativePath) && matchesFileFilter(entry.name, entry.relativePath, [], filter))),
+  };
+  const [, setDirectoryRevision] = useState(0);
+  useEffect(() => queryClient.getQueryCache().subscribe(event => {
+    if (filtering && event.type === "updated" && event.action.type === "success" && event.query.queryKey[0] === "project-directory"
+      && event.query.queryKey[1] === rootPath && event.query.queryKey[2] === projectId
+      && matchesDirectoryQueryBinding(event.query.queryKey, activeWorkspaceRoot, directoryBinding)) setDirectoryRevision(value => value + 1);
+  }), [queryClient, rootPath, projectId, activeWorkspaceRoot, directoryBinding?.workspaceId, directoryBinding?.generation, filtering]);
   const directoryActions = useDirectoryActions({ projectId, rootPath, workspaceRoot: activeWorkspaceRoot, binding: directoryBinding });
   const selectionScope = JSON.stringify([scope, directoryBinding?.workspaceId, directoryBinding?.generation]);
   const selection = useFileSelection(selectionScope, element);
@@ -407,8 +469,20 @@ export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, bi
       else directoryActions.openMenu(item.relativePath, x, y);
     }
   };
+  useLayoutEffect(() => {
+    if (!activeRelativePath || !enabled) return;
+    let located = false;
+    const locate = () => {
+      if (located) return;
+      const row = Array.from(element.current?.querySelectorAll<HTMLElement>("[data-file-selection-path]") ?? []).find(row => row.dataset.fileSelectionPath === activeRelativePath);
+      if (row) { row.scrollIntoView?.({ block: "nearest" }); located = true; }
+    };
+    locate(); const observer = new MutationObserver(locate);
+    if (element.current) observer.observe(element.current, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [activeRelativePath, enabled, scope]);
   return <div ref={element} className="project-directory">{menuError || directoryActions.error ? <p role="alert">{menuError || directoryActions.error}<button type="button" onClick={() => { setMenuError(""); directoryActions.dismissError(); }}>关闭文件操作错误</button></p> : null}<HomeSidebarList fileDropArea label={projectId === null ? "工作区目录内容" : "项目目录内容"}>
-    <DirectoryBranch workspaceRoot={activeWorkspaceRoot} binding={directoryBinding} key={`${activeWorkspaceRoot}:${rootPath}:${projectId}:${directoryBinding?.workspaceId}:${directoryBinding?.generation}`} rootPath={rootPath} projectId={projectId} relativePath="" depth={0} enabled={enabled && (!bindingRequired || !!directoryBinding)} activeRelativePath={activeRelativePath} selection={selection} onContextMenu={onContextMenu} renderRenameInput={fileMenu?.renderRenameInput} renderDirectoryRenameInput={directoryActions.renderRenameInput} fileIndex={fileIndex} />
+    <DirectoryBranch view={view} workspaceRoot={activeWorkspaceRoot} binding={directoryBinding} key={`${activeWorkspaceRoot}:${rootPath}:${projectId}:${directoryBinding?.workspaceId}:${directoryBinding?.generation}`} rootPath={rootPath} projectId={projectId} relativePath="" depth={0} enabled={enabled && (!bindingRequired || !!directoryBinding)} activeRelativePath={activeRelativePath} selection={selection} onContextMenu={onContextMenu} renderRenameInput={fileMenu?.renderRenameInput} renderDirectoryRenameInput={directoryActions.renderRenameInput} fileIndex={fileIndex} />
   </HomeSidebarList>{directoryActions.panel}{bulkMenu?.scope === selectionScope ? createPortal(<ActionContextMenu
     x={bulkMenu.x} y={bulkMenu.y} ariaLabel="所选文件操作" onClose={() => setBulkMenu(null)} actions={[
       { key: "trash-selected", label: `删除所选 ${bulkMenu.keys.length} 项`, icon: Trash2, tone: "danger", disabled: bulkBlocked,
