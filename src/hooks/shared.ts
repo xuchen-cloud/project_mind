@@ -1,16 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../lib/queryKeys";
 
-export function refreshAll(queryClient: QueryClient, projectId?: number | null) {
+export function refreshAll(queryClient: QueryClient, projectId?: number | null, options?: { throwOnError: boolean }) {
+  const invalidate = (queryKey: readonly unknown[]) => options
+    ? queryClient.invalidateQueries({ queryKey }, options)
+    : queryClient.invalidateQueries({ queryKey });
   const invalidations = [
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.all }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.todoCollections.workspaceRail }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.workspacePage }),
+    invalidate(queryKeys.projects.all),
+    invalidate(queryKeys.todoCollections.workspaceRail),
+    invalidate(queryKeys.workspacePage),
   ];
 
   if (projectId != null) {
     invalidations.push(
-      queryClient.invalidateQueries({ queryKey: queryKeys.projectPage(projectId) }),
+      invalidate(queryKeys.projectPage(projectId)),
     );
   }
 

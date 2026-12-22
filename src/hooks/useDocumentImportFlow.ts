@@ -1,3 +1,4 @@
+import { getErrorMessage } from "../lib/errors";
 import { withWorkspaceBinding } from "../lib/workspace-operation";
 import type { AgentWorkspaceBinding } from "../lib/agent-types";
 import { recordDocumentApi } from "../services/recordDocumentApi";
@@ -59,37 +60,39 @@ export function useDocumentImportFlow({
       }
 
       const generation = epoch.current;
-      try {
-        const documents = await Promise.all(
-          paths.map((sourcePath) => {
-            const input: DocumentImportInput = { projectId, sourcePath, isStarred: false, ...(tagIds.length > 0 ? { tagIds } : {}) };
-            return binding ? projectMindApi.documentImport(input, binding) : projectMindApi.documentImport(input);
-          }),
-        );
-
-        if (!active.current || epoch.current !== generation) return documents;
-        setStatus({
-          tone: "success",
-          label: "Imported",
-          message:
-            documents.length === 1
-              ? `文件 ${documents[0].name} 已导入`
-              : `已导入 ${documents.length} 个文件`,
-        });
-
-        await Promise.all([
-          refreshAll(queryClient, projectId),
-          queryClient.invalidateQueries({ queryKey: queryKeys.projectTags.project(projectId) }),
-        ]);
-
-        onDocumentsImported?.(documents);
-        return documents;
-      } catch (error) {
-        if (!active.current || epoch.current !== generation) return [];
-        setStatus({ tone: "error", label: "Error", message: "导入文件失败" });
-        pushToast({ tone: "error", title: "导入文件失败", detail: String(error) });
-        return [];
+      const outcomes = await Promise.allSettled(paths.map(async sourcePath => {
+        const input: DocumentImportInput = { projectId, sourcePath, isStarred: false, ...(tagIds.length > 0 ? { tagIds } : {}) };
+        return binding ? projectMindApi.documentImport(input, binding) : projectMindApi.documentImport(input);
+      }));
+      const documents = outcomes.flatMap(outcome => outcome.status === "fulfilled" ? [outcome.value] : []);
+      const isCurrent = () => active.current && epoch.current === generation;
+      if (!isCurrent()) return documents;
+      const failures = outcomes.flatMap((outcome, index) => outcome.status === "rejected" ? [{ path: paths[index], error: outcome.reason }] : []);
+      if (failures.length) {
+        setStatus({ tone: documents.length ? "warning" : "error", label: "待确认",
+          message: `已导入 ${documents.length} 个文件，${failures.length} 个需要确认` });
+      } else if (documents.length) {
+        setStatus({ tone: "success", label: "Imported", message: documents.length === 1
+          ? `文件 ${documents[0].name} 已导入` : `已导入 ${documents.length} 个文件` });
       }
+      for (const failure of failures) {
+        // documentImport currently erases native error codes. A rejected invoke
+        // cannot prove that persistence did not happen; never replay it blindly.
+        pushToast({ tone: "error", title: "文件导入结果待确认", detail:
+          `${failure.path.split(/[\\/]/).pop()}：${getErrorMessage(failure.error)}。请先检查文件列表，避免重复导入。` });
+      }
+      if (documents.length) {
+        try {
+          await Promise.all([
+            refreshAll(queryClient, projectId, { throwOnError: true }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.projectTags.project(projectId) }, { throwOnError: true }),
+          ]);
+        } catch (error) {
+          if (isCurrent()) pushToast({ tone: "error", title: "文件已导入，列表刷新失败", detail: getErrorMessage(error) });
+        }
+        if (isCurrent()) onDocumentsImported?.(documents);
+      }
+      return documents;
     },
     [onDocumentsImported, projectId, enabled, pushToast, queryClient, setStatus],
   );
