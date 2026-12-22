@@ -3421,11 +3421,11 @@ fn directory_scan_event_path_does_not_enumerate_unrelated_wide_directories() {
     fs::create_dir(path.join("unrelated")).unwrap();
     for i in 0..300 { fs::write(path.join(format!("unrelated/item-{i:03}")), b"unrelated").unwrap(); }
     fs::write(path.join("new.txt"), b"event bytes").unwrap();
-    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None, 5).unwrap();
+    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None).unwrap();
     assert_eq!(first.entries_read, 0);
     assert_eq!(first.files.len(), 1);
     assert_eq!(first.files[0].relative_path, "new.txt");
-    let repeat = db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None, 5).unwrap();
+    let repeat = db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None).unwrap();
     assert_eq!(repeat.entries_read, 0);
     assert!(repeat.files.is_empty());
     let count: i64 = db.conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0)).unwrap();
@@ -3608,7 +3608,7 @@ fn directory_scan_fd_budget_aborts_cursor_without_retaining_partial_frames() {
         name:"nested".into(), kind:fs::metadata(root.join("nested")).unwrap().file_type(),
     });
     SCAN_SESSIONS.lock().unwrap().insert(scan_id.clone(), std::sync::Arc::new(std::sync::Mutex::new(ScanSession {
-        root:root.clone(), workspace_id:"wp1-workspace".into(), project_id:Some(project), only_new:true,
+        root:root.clone(), workspace_id:"wp1-workspace".into(), project_id:Some(project), mode:ScanMode::NewOnly, missing_after:0,
         start_relative:String::new(), sequence:0, stack, touched:std::time::Instant::now(),
     })));
     let error = db.project_file_scan_new("wp1-workspace", project, Some(&cursor), 5).unwrap_err();
@@ -3624,17 +3624,17 @@ fn directory_scan_fd_budget_aborts_cursor_without_retaining_partial_frames() {
 fn directory_targeted_event_refreshes_external_bytes_and_is_idempotent() {
     let (_root, db, project, path) = fixture();
     fs::write(path.join("event.txt"), b"initial").unwrap();
-    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None, 5).unwrap();
+    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None).unwrap();
     let version = first.files[0].version_number;
     fs::write(path.join("event.txt"), b"changed").unwrap();
-    let changed = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None, 5).unwrap();
+    let changed = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None).unwrap();
     assert_eq!(changed.files.len(), 1);
     assert_eq!(changed.files[0].version_number, version + 1);
-    let same = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None, 5).unwrap();
+    let same = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None).unwrap();
     assert!(same.files.is_empty());
     fs::write(path.join("replacement.tmp"), b"replacement").unwrap();
     fs::rename(path.join("replacement.tmp"), path.join("event.txt")).unwrap();
-    let replaced = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None, 5).unwrap();
+    let replaced = db.project_file_scan_new_at("wp1-workspace", Some(project), "event.txt", None).unwrap();
     assert_eq!(replaced.files[0].version_number, version + 2);
 }
 
@@ -3643,10 +3643,10 @@ fn directory_targeted_event_retries_initial_oversized_snapshot() {
     let (_root, db, project, path) = fixture();
     let live = path.join("budget.bin");
     fs::File::create(&live).unwrap().set_len(100 * 1024 * 1024 + 1).unwrap();
-    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.bin", None, 5).unwrap();
+    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.bin", None).unwrap();
     assert_eq!(first.files[0].state, "unavailable");
     fs::write(&live, b"fixed").unwrap();
-    let retried = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.bin", None, 5).unwrap();
+    let retried = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.bin", None).unwrap();
     assert_eq!(retried.files[0].state, "ready");
     assert_eq!(retried.files[0].version_number, 1);
 }
@@ -3664,13 +3664,34 @@ fn directory_targeted_event_preserves_pending_working_after_external_rewrite() {
     db.file_working_save(&request, &binding, &crate::file_working::WorkingSession { object: first.object.clone(), session_id: opened.session_id }, opened.status.revision, &opened.status.content_hash, &serde_json::json!({"text":"pending"}), b"pending", 1).unwrap();
     fs::write(path.join("working.txt"), b"external").unwrap();
     let before: String = db.conn.query_row("SELECT state FROM file_working_contents WHERE document_id=?1", [first.object.id.parse::<i64>().unwrap()], |r| r.get(0)).unwrap();
-    let event = db.project_file_scan_new_at("wp1-workspace", Some(project), "working.txt", None, 5).unwrap();
-    assert!(event.files.is_empty());
+    let event = db.project_file_scan_new_at("wp1-workspace", Some(project), "working.txt", None).unwrap();
+    assert_eq!(event.files[0].state, "ambiguous");
+    assert!(event.files[0].reason.as_deref().unwrap().contains("工作副本"));
     assert!(event.failures.is_empty());
     let after: String = db.conn.query_row("SELECT state FROM file_working_contents WHERE document_id=?1", [first.object.id.parse::<i64>().unwrap()], |r| r.get(0)).unwrap();
     assert_eq!(before, after);
     assert_eq!(db.directory_projection(&first.object).unwrap().version_number, first.version_number);
     assert_eq!(fs::read(path.join("working.txt")).unwrap(), b"external");
+    request.request_id = "recover-conflict".into();
+    let copy = db.file_working_recovery_read(&request, &binding, &first.object).unwrap();
+    let archived = db.file_working_recovery_archive(&request, &binding, &crate::file_working::WorkingRecoveryArchive {
+        object: first.object.clone(), expected_revision: copy.revision,
+        expected_content_hash: copy.content_hash.clone(), expected_version_number: copy.archived_version_number,
+    }).unwrap();
+    assert_eq!(archived.archived_version_number, 2);
+    let preserved = db.directory_projection(&first.object).unwrap();
+    let live = db.project_file_resolve(&first.object).unwrap();
+    assert_eq!(live.state, "ready");
+    assert_eq!(live.version_number, 3);
+    assert_eq!(bytes(&db, &first), b"initial");
+    assert_eq!(bytes(&db, &preserved), b"pending");
+    assert_eq!(bytes(&db, &live), b"external");
+    assert_eq!(fs::read(path.join("working.txt")).unwrap(), b"external");
+    // Going back to the saved bytes externally is a new change against v3.
+    fs::write(path.join("working.txt"), b"pending").unwrap();
+    let reverted = db.project_file_resolve(&first.object).unwrap();
+    assert_eq!(reverted.version_number, 4);
+    assert_eq!(bytes(&db, &reverted), b"pending");
 }
 
 #[test]
@@ -3681,7 +3702,7 @@ fn directory_targeted_event_keeps_confirmed_missing_identity_when_path_is_reused
     fs::remove_file(path.join("removed.txt")).unwrap();
     assert_eq!(db.project_file_resolve(&first.object).unwrap().state, "missing");
     fs::write(path.join("removed.txt"), b"new unrelated bytes").unwrap();
-    let event = db.project_file_scan_new_at("wp1-workspace", Some(project), "removed.txt", None, 5).unwrap();
+    let event = db.project_file_scan_new_at("wp1-workspace", Some(project), "removed.txt", None).unwrap();
     assert!(event.files.is_empty());
     let retained = db.directory_projection(&first.object).unwrap();
     assert_eq!(retained.state, "missing");
@@ -3714,4 +3735,71 @@ fn confirmed_missing_path_requires_confirmation_even_when_opened_from_the_tree()
     assert_eq!(accepted.object, first.object);
     assert_eq!(accepted.version_number, 2);
     assert_eq!(accepted.state, "ready");
+}
+
+#[test]
+fn native_tracking_follows_unique_move_without_replacing_history() {
+    let (_root, db, project, root) = fixture();
+    let old = root.join("old.md");
+    fs::write(&old, "old").unwrap();
+    let first = db.project_file_register("wp1-workspace", project, "old.md").unwrap();
+    fs::create_dir(root.join("notes")).unwrap();
+    fs::rename(&old, root.join("notes/new.md")).unwrap();
+    let scan = db.project_file_scan_new_at("wp1-workspace", Some(project), "notes/new.md", None).unwrap();
+    assert_eq!(scan.files[0].state, "ready");
+    assert_eq!(scan.files[0].relative_path, "notes/new.md");
+    assert_eq!(scan.files[0].object, first.object);
+    assert_eq!(scan.files[0].version_number, 1);
+    assert_eq!(bytes(&db, &first), b"old");
+}
+
+#[test]
+fn native_tracking_missing_is_reversible_and_offline_root_is_not_removal() {
+    let (_root, db, project, root) = fixture();
+    let path = root.join("one.md");
+    fs::write(&path, "one").unwrap();
+    let first = db.project_file_register("wp1-workspace", project, "one.md").unwrap();
+    let offline = root.with_extension("offline");
+    fs::rename(&root, &offline).unwrap();
+    let _ = db.project_file_scan_new_at("wp1-workspace", Some(project), "one.md", None);
+    assert!(db.project_file_resolve(&first.object).is_err());
+    fs::rename(&offline, &root).unwrap();
+    assert_eq!(db.directory_projection(&first.object).unwrap().state, "ready");
+    fs::remove_file(path).unwrap();
+    db.project_file_scan_new_at("wp1-workspace", Some(project), "one.md", None).unwrap();
+    assert_eq!(db.directory_projection(&first.object).unwrap().state, "missing");
+    assert_eq!(bytes(&db, &first), b"one");
+}
+
+#[test]
+fn native_tracking_folder_rename_keeps_each_fixed_version_readable() {
+    let (_root, db, project, root) = fixture();
+    fs::create_dir(root.join("甲")).unwrap();
+    fs::write(root.join("甲/a.md"), "one").unwrap();
+    let first = db.project_file_register("wp1-workspace", project, "甲/a.md").unwrap();
+    fs::write(root.join("甲/a.md"), "two").unwrap();
+    let second = db.project_file_resolve(&first.object).unwrap();
+    fs::rename(root.join("甲"),root.join("乙")).unwrap();
+    let scan = db.project_file_scan_new_at("wp1-workspace", Some(project), "乙/a.md", None).unwrap();
+    assert_eq!(scan.files[0].state, "ready");
+    assert_eq!(scan.files[0].object, first.object);
+    assert_eq!(scan.files[0].version_number, 2);
+    assert_eq!(bytes(&db, &first), b"one");
+    assert_eq!(bytes(&db, &second), b"two");
+}
+
+#[test]
+fn native_tracking_changed_move_and_hardlinks_require_confirmation() {
+    let (_root, db, project, root) = fixture();
+    fs::write(root.join("old.txt"), "one").unwrap();
+    let first = db.project_file_register("wp1-workspace", project, "old.txt").unwrap();
+    fs::rename(root.join("old.txt"),root.join("new.txt")).unwrap();
+    fs::hard_link(root.join("new.txt"),root.join("alias.txt")).unwrap();
+    db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None).unwrap();
+    assert_eq!(db.directory_projection(&first.object).unwrap().relative_path, "old.txt");
+    fs::remove_file(root.join("alias.txt")).unwrap();
+    fs::write(root.join("new.txt"), "other").unwrap();
+    db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None).unwrap();
+    assert_eq!(db.directory_projection(&first.object).unwrap().relative_path, "old.txt");
+    assert_eq!(bytes(&db, &first), b"one");
 }

@@ -232,11 +232,22 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 }
 sync_command!(
     file_working_recovery_read,
-    WorkingObject,
+    WorkingRecoveryRead,
     WorkingRecovery,
-    |s: &AppState, r: &crate::agent::access::RequestContext, i: &WorkingObject| with_db(
+    |s: &AppState, r: &crate::agent::access::RequestContext, i: &WorkingRecoveryRead| with_db(
         s,
         r,
-        |db| db.file_working_recovery_read(r, &r.binding, &i.object)
+        |db| db.file_working_recovery_read_options(r, &r.binding, &i.object, i.metadata_only)
+    )
+);
+
+sync_command!(
+    file_working_recovery_archive,
+    WorkingRecoveryArchive,
+    WorkingStatus,
+    |s: &AppState, r: &crate::agent::access::RequestContext, i: &WorkingRecoveryArchive| with_db(
+        s,
+        r,
+        |db| db.file_working_recovery_archive(r, &r.binding, i)
     )
 );

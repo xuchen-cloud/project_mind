@@ -37,7 +37,7 @@ export function contentTabRoute(projectId: number | null, tab: ContentTab) {
 
 export const projectContentTabRoute = contentTabRoute;
 
-function Page({ tab, visible, focused, registerCloseGuard, workspaceRoot, projectId, scope, onBack }: ContentPageProps & {
+function Page({ tab, visible, focused, registerCloseGuard, requestClose, workspaceRoot, projectId, scope, onBack }: ContentPageProps & {
   workspaceRoot: string; projectId: number | null; scope: ContentScope; onBack: () => void;
 }) {
   const [visited, setVisited] = useState(visible);
@@ -51,7 +51,7 @@ function Page({ tab, visible, focused, registerCloseGuard, workspaceRoot, projec
       searchParamsOverride={params} onBack={onBack} registerCloseGuard={registerCloseGuard} />
       : tab.object.kind === "file" ? <div className="project-content__file-page"><FilePage workspaceRoot={workspaceRoot} projectId={projectId} fileId={Number(tab.object.id)} fileName={tab.object.title} versionNumber={tab.view.versionNumber}
         line={tab.view.line} page={tab.view.page} sourceLocator={tab.view.sourceLocator} visible={visible} focused={focused}
-        initialSourceMode={tab.view.sourceMode} registerCloseGuard={registerCloseGuard}
+        initialSourceMode={tab.view.sourceMode} requestClose={requestClose} registerCloseGuard={registerCloseGuard}
         initialView={fileSource?.fileVersion ? tab.view.fileViews?.[fileSource.fileVersion]
           ?? (tab.view.versionNumber === fileSource.fileVersion ? { scrollTop: tab.view.scrollTop, zoom: tab.view.zoom } : undefined) : undefined}
         identityRecovery={onRecovered => <FileIdentityActions workspaceRoot={workspaceRoot} projectId={projectId} fileId={Number(tab.object.id)} visible={visible} initialOpen onRecovered={onRecovered} />}
@@ -223,22 +223,23 @@ export function ProjectContentWorkspace({ workspaceRoot, projectId, active, over
   return <div className="h-full min-h-0 min-w-0">
     {bindingQuery.error ? <p role="alert" className="p-4 text-sm">无法恢复内容：{String(bindingQuery.error)}<button type="button" onClick={() => void bindingQuery.refetch()}>重试</button></p> : null}
     {scope && presentedLayout ? <div className="h-full min-h-0">
-      {openingError ? <p role="alert" className="project-content__error">{openingError}</p> : null}
+      {openingError ? <p role="alert" className="project-content__error">{openingError}<button type="button" onClick={() => setOpeningError(null)}>关闭提示</button></p> : null}
       <ProjectContentLayoutView scope={scope} layout={presentedLayout} active={active} renderOverview={overview} onOverview={onOverview} registerLeaveGuard={registerLeaveGuard}
         onSelect={(paneId, tabId) => {
           useProjectContentStore.getState().select(scope, paneId, tabId);
           const tab = presentedLayout.tabs.find(item => item.id === tabId)!;
           navigate(projectContentTabRoute(projectId, tab));
         }}
-        onClose={async (tabId, guard) => {
+        onClose={async (tabId, guard, confirmDiscard) => {
           const tab = getContentLayout(useProjectContentStore.getState(), scope).tabs.find(item => item.id === tabId);
           if (!tab) return;
-          if (guard) await guard();
+          if (guard && !confirmDiscard) await guard();
           if (tab.object.kind === "record" && coordinator) {
             const { flushRecordSavesForClose } = await import("../../lib/deleted-record-close");
             await flushRecordSavesForClose(coordinator, contentRecordSaveKey(projectId, Number(tab.object.id)));
           }
           await checkBinding();
+          confirmDiscard?.();
           closeTab(tabId);
         }}
         renderPage={props => <Page {...props} workspaceRoot={workspaceRoot} projectId={projectId} scope={scope} onBack={onOverview} />} />

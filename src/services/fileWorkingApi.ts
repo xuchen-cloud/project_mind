@@ -12,6 +12,10 @@ export interface FileWorkingStatus {
   lastActivityAtMs: number | null;
   archiveDueAtMs: number | null;
 }
+export interface FileWorkingRecovery {
+  object: AgentObjectRef; revision: number; contentHash: string; name: string; base64: string;
+  pendingArchive: boolean; archivedVersionNumber: number;
+}
 export interface FileWorkingOpen extends FileWorkingStatus {
   sessionId: string;
   name: string;
@@ -30,6 +34,8 @@ function call<T>(command: string, binding: AgentWorkspaceBinding, data: unknown,
   return callAgentCommand<T>(command, requestId, {input: {binding, requestId, data}});
 }
 export const fileWorkingApi = {
+  recoveryRead: (binding: AgentWorkspaceBinding, object: AgentObjectRef) => call<FileWorkingRecovery>("file_working_recovery_read", binding, {object, metadataOnly: true}),
+  recoveryArchive: (binding: AgentWorkspaceBinding, data: {object: AgentObjectRef; expectedRevision: number; expectedContentHash: string; expectedVersionNumber: number}) => call<FileWorkingStatus>("file_working_recovery_archive", binding, data),
   open: (binding: AgentWorkspaceBinding, object: AgentObjectRef) => call<FileWorkingOpen>('file_working_open', binding, {object}),
   readView: (binding: AgentWorkspaceBinding, data: {object: AgentObjectRef; sessionId: string; read: OfficeViewRead}) => call<unknown>('file_working_read_view', binding, data),
   saveOffice: (binding: AgentWorkspaceBinding, data: FileWorkingSaveInput & {edits: OfficeEdit[]}, requestId: string) => call<FileWorkingSaved>('file_working_save_office', binding, data, requestId),

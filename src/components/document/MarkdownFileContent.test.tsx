@@ -200,3 +200,29 @@ it('shows saved working content awaiting archive like Office', async () => {
   expect(screen.getByRole('status')).toHaveTextContent('已保存 · 空闲后保留版本');
   view.cleanup();
 });
+
+it('dismisses and reopens save errors without retrying or losing drafts, and shows a repeated failure', async () => {
+  const view = await mount();
+  const input = await screen.findByRole('textbox');
+  vi.mocked(fileWorkingApi.saveText).mockRejectedValue(new Error('保存冲突'));
+  fireEvent.change(input, {target: {value: '保留草稿'}});
+  await act(async () => {await expect(view.flush()).rejects.toThrow('保存冲突');});
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole('button', {name: '关闭提示'}));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(fileWorkingApi.saveText).toHaveBeenCalledOnce();
+    expect(input).toHaveValue('保留草稿');
+    fireEvent.click(screen.getByRole('button', {name: '查看错误'}));
+    expect(screen.getByRole('alert')).toHaveTextContent('保存冲突');
+    fireEvent.click(screen.getByRole('button', {name: '关闭提示'}));
+    await act(async () => {await expect(view.flush()).rejects.toThrow('保存冲突');});
+    expect(screen.getByRole('alert')).toHaveTextContent('保存冲突');
+    expect(fileWorkingApi.saveText).toHaveBeenCalledTimes(2);
+    await act(async () => {fireEvent.click(screen.getByRole('button', {name: '重试保存'}));});
+    expect(fileWorkingApi.saveText).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('alert')).toHaveTextContent('保存冲突');
+
+  } finally {vi.useRealTimers(); view.cleanup();}
+});

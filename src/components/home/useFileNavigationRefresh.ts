@@ -1,3 +1,4 @@
+import { projectFileApi } from "../../services/projectFileApi";
 import { directoryQueryRelativePath, matchesDirectoryQueryBinding } from "../../lib/project-directory-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
   documentsRef.current = documents;
   const [presence, setPresence] = useState<{ scope: string; binding?: string; paths: Map<string, { present: boolean; health: ProjectSidebarDocumentItem["health"] }> }>({ scope, paths: new Map() });
   const [error, setError] = useState("");
+  const [discoveryError, setDiscoveryError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const flight = useRef<Promise<void> | undefined>(undefined);
   const pending = useRef<Set<string> | null | undefined>(undefined);
@@ -45,7 +47,7 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     generation.current++;
     flight.current = undefined;
     pending.current = undefined;
-    setError("");
+    setError(""); setDiscoveryError("");
     setRefreshing(false);
     return () => { generation.current++; };
   }, [scope, enabled]);
@@ -161,6 +163,19 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     flight.current = promise;
     return promise;
   };
+  const manualRefresh = async () => {
+    if (!enabled) return;
+    if (workspaceRoot && "__TAURI_INTERNALS__" in window) {
+      const epoch = generation.current;
+      try {
+        const binding = await recordDocumentApi.bindingGet(workspaceRoot);
+        if (epoch !== generation.current) return;
+        await projectFileApi.rescan(binding, projectId);
+        if (epoch !== generation.current) return;
+      } catch (reason) { if (epoch === generation.current) setError(getErrorMessage(reason, "无法请求重新扫描")); return; }
+    }
+    await refresh();
+  };
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
@@ -168,13 +183,15 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     let disposed = false;
     const epoch = generation.current;
     const current = () => !disposed && generation.current === epoch;
-    const early: { binding: AgentWorkspaceBinding; projectId: number | null; relativePaths?: string[] | null }[] = [];
+    const early: { binding: AgentWorkspaceBinding; projectId: number | null; relativePaths?: string[] | null; discoveryError?: string | null }[] = [];
     let unlisten: (() => void) | undefined;
     const changed = (hint: typeof early[number]) => {
-      if (!current() || hint.projectId !== projectId || hint.relativePaths?.length === 0) return;
+      if (!current() || hint.projectId !== projectId) return;
       const binding = observedBinding.current?.scope === scope ? observedBinding.current.value : undefined;
       if (!binding) { early.push(hint); return; }
-      if (hint.binding.workspaceId === binding.workspaceId && hint.binding.generation === binding.generation) void refreshRef.current(hint.relativePaths);
+      if (hint.binding.workspaceId !== binding.workspaceId || hint.binding.generation !== binding.generation) return;
+      if (hint.discoveryError !== undefined) setDiscoveryError(hint.discoveryError ?? "");
+      if (hint.relativePaths?.length !== 0) void refreshRef.current(hint.relativePaths);
     };
     void (async () => {
       unlisten = await desktopApi.listenEvent("mind:project-directory-dirty", changed);
@@ -194,5 +211,10 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     const known = presence.scope === scope ? presence.paths.get(`${item.id}:${item.managedPath.replaceAll("\\", "/")}`) : undefined;
     return known && known.health === item.health ? known.present : item.health !== "missing";
   });
-  return { refresh, refreshing, error, visibleDocuments, binding: boundWorkspace?.scope === scope ? boundWorkspace.value : undefined };
+  const recoveryDocuments = documents.flatMap(item => {
+    const known = presence.scope === scope ? presence.paths.get(`${item.id}:${item.managedPath.replaceAll("\\", "/")}`) : undefined;
+    if (known && known.health === item.health && !known.present) return [{ ...item, health: "missing" as const }];
+    return item.health !== "normal" ? [item] : [];
+  });
+  return { refresh, manualRefresh, refreshing, error: error || discoveryError, dismissError: () => error ? setError("") : setDiscoveryError(""), visibleDocuments, recoveryDocuments, binding: boundWorkspace?.scope === scope ? boundWorkspace.value : undefined };
 }

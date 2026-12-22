@@ -41,6 +41,7 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
   const identity = `${binding.workspaceId}:${binding.generation}:${JSON.stringify(object)}`;
   const currentIdentity = useRef(identity); currentIdentity.current = identity;
@@ -52,10 +53,10 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
   useEffect(() => { actionId.current++; active.current = false; setBusy(false); setNotice(null); }, [identity]);
   useEffect(() => {
     const token = ++generation.current;
-    setPage(null); setSelected(null); setSource(null); setComparison(null); setError(null);
+    setLoading(true); setPage(null); setSelected(null); setSource(null); setComparison(null); setError(null);
     void fileDocumentApi.versionsList(binding, { object, limit: 50 }).then(result => {
       if (mounted.current && token === generation.current) setPage(result);
-    }).catch(failure => { if (mounted.current && token === generation.current) setError(failureMessage(failure)); });
+    }).catch(failure => { if (mounted.current && token === generation.current) setError(failureMessage(failure)); }).finally(() => { if (mounted.current && token === generation.current) setLoading(false); });
   }, [identity, refresh]);
 
   async function action(work: () => Promise<void>) {
@@ -123,20 +124,27 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       setNotice(result.receipt.noChange ? `内容未变化，保留 v${result.receipt.versionNumber}。` : `已恢复为 v${result.receipt.versionNumber}。`);
     });
   }
+  const close = () => {
+    // Do not let a late confirmation issue a write after dismissal.
+    mounted.current = false;
+    generation.current++;
+    onClose();
+  };
   const latestArchive = page?.versions.find(version => version.versionNumber === comparison?.after.versionNumber);
   const differences = useMemo(() => comparison ? diffLines(comparison.before.text, comparison.after.text) : null, [comparison]);
-  return <Dialog open title={`版本历史 · ${title}`} description="查看固定归档版本原文；最新归档版本不代表正在编辑的工作内容。恢复会保存为新版本，历史版本仍保留。" onClose={() => { if (!busy) onClose(); }} widthClassName="max-w-5xl" bodyClassName="overflow-hidden" layerClassName="z-40 file-versions"
-    footer={<><Button type="button" variant="ghost" disabled={busy} onClick={onClose}>关闭</Button>{onPreviewVersion ? <Button type="button" variant="ghost" disabled={busy || !selected || !selected.contentHash} onClick={() => void action(async () => { if (selected) await onPreviewVersion(selected); })}>查看此版本</Button> : null}<Button type="button" variant="primary" disabled={busy || !selected || selected.isCurrent || !selected.contentHash || !page?.currentContentHash} onClick={() => void restore()}>{busy ? "处理中…" : "恢复此版本"}</Button></>}>
-    {error ? <p role="alert" className="mb-2 text-ui text-danger">{error}</p> : null}
+  return <Dialog open title={`版本历史 · ${title}`} description="查看固定归档版本原文；最新归档版本不代表正在编辑的工作内容。恢复会保存为新版本，历史版本仍保留。" onClose={close} widthClassName="max-w-5xl" bodyClassName="overflow-hidden" layerClassName="z-40 file-versions"
+    footer={<><Button type="button" variant="ghost" onClick={close}>关闭</Button>{onPreviewVersion ? <Button type="button" variant="ghost" disabled={busy || !selected || !selected.contentHash} onClick={() => void action(async () => { if (selected) await onPreviewVersion(selected); })}>查看此版本</Button> : null}<Button type="button" variant="primary" disabled={busy || !selected || selected.isCurrent || !selected.contentHash || !page?.currentContentHash} onClick={() => void restore()}>{busy ? "处理中…" : "恢复此版本"}</Button></>}>
+    {error ? <div className="mb-2 flex items-center gap-2"><p role="alert" className="break-words text-ui text-danger">{error}</p>
+      <Button type="button" variant="ghost" size="sm" onClick={() => setError(null)}>关闭提示</Button></div> : null}
     {notice ? <p role="status" className="mb-2 text-ui text-text-muted">{notice}</p> : null}
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" disabled={busy} onClick={() => { setRefresh(value => value + 1); }}>重新读取历史</Button>
+      <Button type="button" size="sm" disabled={busy} onClick={() => { setRefresh(value => value + 1); }}>{!page && !loading ? "重试读取历史" : "重新读取历史"}</Button>
       {onRegisterCurrent ? <Button type="button" size="sm" variant="ghost" disabled={busy || !page} onClick={() => void action(async () => { if (!page) return; const captured = identity; const result = await onRegisterCurrent(page.currentVersionNumber); if (stillCurrent(captured) && result) { await onRestored?.(); setRefresh(value => value + 1); } })}>登记当前内容为新版本</Button> : null}
       {page && !page.currentContentHash ? <span className="text-ui text-text-soft">当前版本未经核验，请先登记当前内容。</span> : null}
     </div>
     <div className="file-versions__columns">
       <div className="file-versions__versions"><HomeSidebarList label="文件版本">
-        {!page && !error ? <p role="status" className="text-ui text-text-soft">正在读取历史…</p> : null}
+        {loading ? <p role="status" className="text-ui text-text-soft">正在读取历史…</p> : null}
         {page?.versions.length === 0 ? <p className="text-ui text-text-soft">没有可读版本。</p> : null}
         {page?.versions.map(version => <button type="button" key={version.id} disabled={busy} aria-label={`查看 ${versionLabel(version)}${version.isCurrent ? " · 最新归档" : ""}`} aria-pressed={version.id === selected?.id} className="file-versions__version" onClick={() => void read(version)}>
           <span className="break-words">{versionLabel(version)}{version.isCurrent ? " · 最新归档" : ""}</span><span className="text-ui text-text-soft">{formatDateTime(version.createdAt)}</span>{version.displayName ? <span className="break-words text-ui">{version.name}</span> : null}{!version.contentHash ? <span className="text-ui text-text-soft">未经核验</span> : null}

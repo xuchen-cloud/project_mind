@@ -670,3 +670,16 @@ it("uses the same split, focus, move and Home behavior for Workspace content", (
   expect(getContentLayout(useProjectContentStore.getState(), workspaceScope).panes[0].selectedTabId).toBeNull();
   expect(getContentLayout(useProjectContentStore.getState(), scope).tabs).toEqual([]);
 });
+
+it("keeps other tabs closable while one save is waiting and deduplicates that tab", async () => {
+  open(1, "甲"); open(2, "乙"); render(<Harness />);
+  let finish!: () => void;
+  guard.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭甲" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭甲" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "关闭乙" })));
+  expect(screen.queryByRole("tab", { name: "乙" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "甲" })).toBeVisible();
+  expect(guard).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+});

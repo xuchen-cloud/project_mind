@@ -500,3 +500,28 @@ it('reads XLSX ranges from the fixed working session and rejects results after u
  expect(fileWorkingApi.saveOffice).not.toHaveBeenCalled();
  view.cleanup();finish({cells:[]});await rejected;
 });
+
+it('dismisses and reopens save errors without retrying or losing Office drafts, and shows a repeated failure', async () => {
+  vi.mocked(fileWorkingApi.saveOffice).mockRejectedValue(new Error('保存冲突'));
+  const view = await mount(); await screen.findByText('原文');
+  fireEvent.click(screen.getByRole('button', {name: '修改正文'}));
+  await act(async () => {await expect(view.flush()).rejects.toThrow('保存冲突');});
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole('button', {name: '关闭提示'}));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(fileWorkingApi.saveOffice).toHaveBeenCalledOnce();
+    expect(screen.getByText('已修改')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '查看错误'}));
+    expect(screen.getByRole('alert')).toHaveTextContent('保存冲突');
+    fireEvent.click(screen.getByRole('button', {name: '关闭提示'}));
+    await act(async () => {await expect(view.flush()).rejects.toThrow('保存冲突');});
+    expect(screen.getByRole('alert')).toHaveTextContent('保存冲突');
+    expect(fileWorkingApi.saveOffice).toHaveBeenCalledTimes(2);
+    await act(async () => {fireEvent.click(screen.getByRole('button', {name: '重试保存'}));});
+    expect(fileWorkingApi.saveOffice).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('alert')).toHaveTextContent('保存冲突');
+
+  } finally {vi.useRealTimers(); view.cleanup();}
+});

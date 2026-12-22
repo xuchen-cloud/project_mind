@@ -1,3 +1,4 @@
+import {FileEditError} from "../document/FileEditError";
 import type {OfficePreviewAccess,OfficePreviewView} from '../../../packages/editor-chrome/preview-view';
 import { EditorLoading } from "../document/EditorLoading";
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -88,6 +89,7 @@ export function OfficeFileContent({visible=true,toolbar,menuToolbar,fileName,bin
   },[]);
   const [snapshot,setSnapshot] = useState<ReturnTypeSnapshot>();
   const [error,setError] = useState<string>();
+  const [saveAttempt, setSaveAttempt] = useState(0);
   const [reading,setReading] = useState(true);
   const selectedFormat = snapshot?.model.format ?? fileName?.match(/\.(docx|xlsx|pptx)$/iu)?.[1].toLowerCase();
   useEffect(() => {
@@ -167,6 +169,7 @@ export function OfficeFileContent({visible=true,toolbar,menuToolbar,fileName,bin
   async function performSave(current: FileEditSession<OfficeModel,OfficeEdit>, commitInput: boolean) {
     const epoch = lifetime.current;
     setError(undefined);
+    setSaveAttempt(attempt => attempt + 1);
     // Commit active format input into its journal before taking the File snapshot.
     if (commitInput && beforeSave.current && !current.snapshot.saving) {
       try { await beforeSave.current(); }
@@ -325,12 +328,12 @@ export function OfficeFileContent({visible=true,toolbar,menuToolbar,fileName,bin
         <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!!snapshot?.saving} aria-label={readOnly ? '快速预览' : '保存并预览'} title={readOnly ? '快速预览' : '保存并预览'} leadingIcon={<Eye size={14} aria-hidden="true"/>} onClick={() => void finishEditing()}/>
       </>}
     </>,toolbar) : null}
-    {error ? <p role="alert">{error}{snapshot?.dirty ? '。修改已保留，请解决后重试保存。' : ''}</p> : null}
-    {selection.error ? <p role="alert">{selection.error}</p> : null}
-    {outputError ? <p role="alert">{outputError}</p> : null}
+    {error ? <FileEditError key={JSON.stringify([viewIdentity, saveAttempt, error])} message={error + (snapshot?.dirty ? "。修改已保留，请解决后重试保存。" : "")} onRetry={snapshot && !readOnly ? () => void save().catch(() => {}) : undefined} retryDisabled={snapshot?.saving}/> : null}
+    {selection.error ? <FileEditError key={viewIdentity+selection.error} message={selection.error}/> : null}
+    {outputError ? <FileEditError key={viewIdentity+outputError} message={outputError}/> : null}
     <div className="office-file-content__editor">
       {reading && !snapshot && !error ? <EditorLoading fileName={fileName} stage="parse" /> : null}
-      {componentError ? <p role="alert">{componentError}</p> : null}
+      {componentError ? <FileEditError key={viewIdentity+componentError} message={componentError}/> : null}
       {snapshot && !components[snapshot.model.format] && !componentError ? <EditorLoading format={snapshot.model.format} stage="runtime" /> : null}
       <OfficeFormatCommit format={snapshot && components[snapshot.model.format] ? snapshot.model.format : undefined}>
         {!suspended && snapshot?.model.format === 'docx' && DocxEditor ? <DocxEditor registerPreview={registerPreview} initialPreviewView={previewView.current} onFetchImage={fetchImage} onGetSystemFonts={desktopApi.listSystemFontFamilies} onFontMetrics={desktopApi.editorFontMetrics} onConvertAltChunkHtml={convertAltChunkHtml} savedEditRevision={snapshot.savedEditRevision} model={snapshot.model} edits={snapshot.edits as DocxEdit[]} onChange={changed} readOnly={frozen} presentationMode={editing ? 'edit' : 'preview'} registerSelection={selection.registerSelection} registerBeforeSave={registerBeforeSave} registerOutput={registerOutput} onPendingChange={editorPendingChanged} onSaveRequest={() => save()} onExport={exportEditorFile} onPrint={printEditorHtml} onRenderPdf={renderEditorPdf} />

@@ -375,3 +375,25 @@ it("retires a matching read started during manual enumeration before its late re
     expect(hook.result.current.error).toBe("");
   } finally { stop(); stopForeign(); }
 });
+
+it("allows dismissing native discovery failures, clears them on recovery and isolates scope", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  let notify!: (hint: unknown) => void;
+  native.listen.mockImplementation(async (_event, callback) => { notify = callback; return () => {}; });
+  const hook = setup(7, [item(1,"present.txt")]);
+  const send = (discoveryError: string|null, generation = "g") => act(() => notify({
+    binding: {workspaceId:"w",generation}, projectId:7, relativePaths:[], discoveryError,
+  }));
+  try {
+    await waitFor(() => expect(native.binding).toHaveBeenCalled());
+    await act(async () => {});
+    send("old","previous"); expect(hook.result.current.error).toBe("");
+    send("监听中断"); expect(hook.result.current.error).toBe("监听中断");
+    act(() => hook.result.current.dismissError());
+    expect(hook.result.current.error).toBe("");
+    send("扫描失败"); send(null);
+    expect(hook.result.current.error).toBe("");
+    expect(native.list).not.toHaveBeenCalled();
+    expect(hook.result.current.visibleDocuments).toHaveLength(1);
+  } finally { hook.unmount(); Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});
