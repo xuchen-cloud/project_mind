@@ -1133,6 +1133,36 @@ async fn real_local_credentials_client_roundtrip() {
     assert_eq!(handler.db.lock().unwrap()
         .project_page_get(crate::models::ProjectIdInput { project_id }).unwrap().records.len(), records_before_create + 1);
 
+    // The saved Markdown line returned by search must be directly readable
+    // through the CLI, even when the plain-text projection has different lines.
+    let expected_line = saved_markdown.projection.markdown.lines()
+        .position(|line| line.contains("附注中文")).unwrap() + 1;
+    let binary = cli_binary.clone();
+    let data_home = cli_data_home.clone();
+    let workspace = workspace_path.clone();
+    let connection = grant_id.clone();
+    let id = markdown_target.record_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        let read = |args: &[&str]| {
+            let output = std::process::Command::new(&binary).args(args)
+                .arg("--project").arg(project_id.to_string())
+                .arg("--workspace").arg(&workspace)
+                .arg("--connection").arg(&connection)
+                .env("PROJECT_MIND_APP_DATA_DIR", data_home.join(crate::APP_IDENTIFIER))
+                .env_remove("PROJECT_MIND_CLI_DISCOVERY")
+                .env_remove("PROJECT_MIND_CLI_TOKEN").output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let found = read(&["record", "query", "附注中文"]);
+        assert!(found.contains(&format!("L{expected_line}: ")), "{found}");
+        assert_eq!(found.matches("附注中文").count(), 1);
+        let one = read(&["record", "preview", &id, "--line", &expected_line.to_string()]);
+        assert!(one.starts_with(&format!("{expected_line}\t")), "{one}");
+        assert_eq!(one.matches("附注中文").count(), 1);
+        assert!(!read(&["record", "query", "CLI Markdown"]).contains("附注中文"));
+    }).await.unwrap();
+
     let markdown_object = json!({"workspaceId":binding.workspace_id,
         "scope":{"kind":"project","projectId":project_id},"kind":"record","id":markdown_target.record_id.to_string()});
     let original_object = json!({"workspaceId":binding.workspace_id,

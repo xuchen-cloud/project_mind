@@ -526,4 +526,30 @@ async fn actual_cli_creates_chinese_binary_replays_identity_and_downloads_exact_
     assert!(result["data"].get("base64").is_none());
     let object = serde_json::from_value(created["data"]["result"]["object"].clone()).unwrap();
     assert_eq!(f.versions(&object).await["versions"].as_array().unwrap().len(), 1);
+    // Exercise the same File after another version is saved. A historical
+    // download must never silently follow the current version.
+    let id = created["data"]["result"]["object"]["id"].as_str().unwrap().to_owned();
+    let project = f.project_id.to_string();
+    let later = b"PK\x03\x04second version";
+    fs::write(&source, later).unwrap();
+    run(vec!["file".into(), "update".into(), id.clone(), "--project".into(), project.clone(),
+        "--expected-version".into(), "1".into(), "--expected-hash".into(), hash.clone(),
+        "--source-file".into(), source.to_string_lossy().into(), "--request-id".into(), "update-v2".into()]).await;
+    let history = run(vec!["file".into(),"versions".into(),"list".into(),id.clone(),
+        "--project".into(),project.clone()]).await;
+    assert_eq!(history["data"]["currentVersionNumber"], 2);
+    let vid = history["data"]["versions"][1]["id"].as_str().unwrap().to_owned();
+    let old = run(vec!["file".into(),"versions".into(),"get".into(),id.clone(),vid,
+        "--project".into(),project.clone()]).await;
+    assert_eq!(old["data"]["version"]["contentHash"],hash);
+    for (version,expected) in [(Some("1"),bytes.as_slice()),(None,later.as_slice())] {
+        let path = external.path().join(if version.is_some() {"old.docx"} else {"current.docx"});
+        let mut args = vec!["file".into(),"download".into(),id.clone(),"--project".into(),project.clone(),
+            "--out".into(),path.to_string_lossy().into()];
+        if let Some(v) = version { args.extend(["--version".into(),v.into()]); }
+        let saved = run(args).await;
+        assert!(saved["data"].get("base64").is_none());
+        assert_eq!(fs::read(path).unwrap(),expected);
+    }
+
 }

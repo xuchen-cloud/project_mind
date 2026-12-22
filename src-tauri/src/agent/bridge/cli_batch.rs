@@ -23,6 +23,46 @@ struct Request {
     input: Row,
     id: String,
 }
+fn prepare(row: usize, input: Row, ids: &mut HashSet<String>) -> AgentResult<Request> {
+    let read =
+        registry::is_read_only(&input.method).ok_or_else(|| invalid("Unknown native method"))?;
+    registry::validate(&input.method, &input.params)?;
+    let id = if read {
+        super::request_id()
+    } else {
+        write_request_id(&Options::default(), &input.params)?
+    };
+    if !read && !ids.insert(id.clone()) {
+        return Err(invalid("Duplicate mutation requestId"));
+    }
+    Ok(Request { row, input, id })
+}
+
+pub(super) fn writes(
+    options: &Options,
+    method: &str,
+    params: Vec<Value>,
+    bridge: &mut impl CliBridge,
+    sink: Option<&mut dyn FnMut(&str) -> AgentResult<()>>,
+) -> CliOutput {
+    let mut ids = HashSet::new();
+    let requests = params
+        .into_iter()
+        .enumerate()
+        .map(|(index, params)| {
+            prepare(
+                index + 1,
+                Row {
+                    method: method.into(),
+                    params,
+                },
+                &mut ids,
+            )
+        })
+        .collect();
+    execute(options, requests, bridge, sink, false)
+}
+
 fn preflight(text: &str) -> AgentResult<Vec<Request>> {
     let mut requests = Vec::new();
     let mut ids = HashSet::new();
@@ -34,18 +74,7 @@ fn preflight(text: &str) -> AgentResult<Vec<Request>> {
         let parsed = (|| {
             let input: Row = serde_json::from_str(line)
                 .map_err(|e| invalid(format!("Invalid JSON request: {e}")))?;
-            let read = registry::is_read_only(&input.method)
-                .ok_or_else(|| invalid("Unknown native method"))?;
-            registry::validate(&input.method, &input.params)?;
-            let id = if read {
-                super::request_id()
-            } else {
-                write_request_id(&Options::default(), &input.params)?
-            };
-            if !read && !ids.insert(id.clone()) {
-                return Err(invalid("Duplicate mutation requestId"));
-            }
-            Ok(Request { row, input, id })
+            prepare(row, input, &mut ids)
         })()
         .map_err(|e: AgentError| invalid(format!("Batch row {row}: {}", e.message)))?;
         requests.push(parsed);

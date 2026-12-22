@@ -41,6 +41,12 @@ bridge 仅监听本机随机端口，发现文件不存 secret。CLI 通过 `--w
 
 | 任务 | 命令 |
 | --- | --- |
+| 查长记录的命中行 | `mind record query '排期'`，只读一页，正文命中时显示 Markdown 行号 |
+| 从第 901 行预览三行 | `mind record preview 44 --line 901 --limit 3`，超长行仍限制在一页 |
+| 指定记录和文件，找多处命中 | `mind grep --preview -Fn -C 1 '排期' record:44 file:9` |
+| 找文件证据、预览提取文本 | `mind file query '排期'`、`mind file preview 9` |
+| 查版本并导出历史文件 | `mind file versions list 9`、`mind file download 9 --version 2 --out old.docx` |
+| 查此次连接的操作回执 | `mind operation list --limit 5` |
 | 只数未完成的父待办 | `mind todo list --status unfinished --parents-only --limit 0` |
 | 按原生顺序读多条短笔记 | `mind record list --ids 44,45 --detail --all` |
 | 按指定顺序逐篇读前八行 | `mind record get 44 45 --limit 8` |

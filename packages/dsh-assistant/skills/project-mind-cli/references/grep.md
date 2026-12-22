@@ -52,3 +52,12 @@ mind grep -Fn -e 'O''Brien'
 ```
 
 For embedded quotes, multiple patterns, newlines or native argument-passing differences, put patterns in a UTF-8 file and use `mind grep -F -f patterns.txt`. The [PowerShell recipe](shell-input.md#powershell) writes exact UTF-8 bytes and explains 5.1 versus 7.3+ behavior. Use `-E -f` only when regex interpretation is intended. Preserve `\\?\` paths literally; a backslash in a regex and a backslash in a PowerShell string have different roles.
+
+For compact AI inspection, use `mind grep --preview -n -F PATTERN TARGET`.
+Preview bounds total stdout to 4000 Unicode characters, including object and line
+prefixes, and stops reading source pages and further targets when that budget is
+exhausted. Long selected lines show at most 240 characters around the first hit;
+context lines show a bounded beginning, with at most three lines on each side.
+Ellipses mark line clipping; stderr reports clipping and budget exhaustion.
+Preview is partial inspection, not proof of absence. Existing source line and
+extraction limits still apply; ordinary grep output is unchanged.

@@ -18,6 +18,27 @@ mind schedule list --json
 
 When the user asks in natural language to schedule work, resolve the name, instruction, local first date/time and repetition, then create it through the CLI. Ask only for information that materially affects the requested schedule. Do not just promise to remember or create a Todo. The Host supplies the system's local IANA time zone; do not invent a `timeZone` field.
 
+Before creating, use the user's known target, scope, data source, access requirements, deduplication rule and failure handling. Clarify missing details only when they affect the outcome. Put the instructions needed at execution time in the saved prompt. For example, a daily weather log needs the city and destination, a reachable weather source and instructions for existing dates or unavailable data.
+
+## Short commands
+
+```sh
+mind schedule create 'Morning summary' --body 'Summarize today’s work' --request-id morning-create --start-date 2026-12-22 --time 09:00 --repeat weekdays
+mind schedule create 'Weekly review' --body 'Review open work' --request-id weekly-create --start-date 2026-12-22 --time 17:00 --repeat weeks --interval 2 --weekdays 1,3
+mind schedule run TASK_ID --request-id run-once
+mind schedule delete TASK_ID OTHER_TASK_ID --request-id remove-tasks
+```
+
+Workspace and connection use the usual explicit flags or environment defaults.
+Session defaults to `PROJECT_MIND_SESSION_ID`; explicit `--session-id` wins.
+Task creation requires one title, a nonempty prompt (`--body` or `--body-file`),
+a real start date, a 24-hour time, a repeat rule and a session ID. It creates an
+enabled task. No date, time, session or interval is guessed.
+
+For hours, days and weeks include `--interval N`. Weeks also require `--weekdays 1,3`. For monthly use `--day-of-month N`. Update and pause use the full DTO below.
+
+Run and delete take 1–100 distinct IDs. A single ID uses the supplied request ID. Multiple IDs use `RID:1`, `RID:2`, etc. Preserve the same order on replay. Output is JSONL. The first failure stops later calls and leaves earlier commits in place.
+
 ## Inputs and recurrence
 
 Create takes `{ "requestId": "stable-id", "input": { "title": "...", "prompt": "...", "sessionId": "...", "enabled": true, "rule": { ... } } }`.

@@ -472,6 +472,21 @@ fn scalar(value: &Value) -> Option<String> {
     }
 }
 
+fn evidence_location(item: &Value) -> String {
+    if let Some(line) = item.get("markdownLine").and_then(Value::as_u64) {
+        return format!("L{line}: ");
+    }
+    let locator = &item["sourceRef"]["locator"];
+    match locator["kind"].as_str() {
+        Some("page") => format!("page {}: ", locator["page"]),
+        Some("paragraph" | "line") => {
+            let kind = locator["kind"].as_str().unwrap();
+            format!("{kind} {}–{}: ", locator["start"], locator["end"])
+        }
+        _ => String::new(),
+    }
+}
+
 fn list_text(command: &str, data: &Value, search: bool) -> AgentResult<String> {
     let items = data
         .as_array()
@@ -591,7 +606,7 @@ fn list_text(command: &str, data: &Value, search: bool) -> AgentResult<String> {
             .and_then(Value::as_str)
         {
             if !excerpt.is_empty() {
-                writeln!(out, "  {}", one_line(excerpt, 240)).expect("string output");
+                writeln!(out, "  {}{}", evidence_location(item), one_line(excerpt, 240)).expect("string output");
             }
         }
     }

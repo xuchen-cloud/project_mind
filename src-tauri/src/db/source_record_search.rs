@@ -54,9 +54,15 @@ impl Database {
                 .collect::<AgentResult<Vec<_>>>()?,
         )
         .expect("string array");
+        // Locate evidence only for the authorized page. Never materialize bodies
+        // in the sort or return the prefix to Rust. SQLite counts Unicode scalars,
+        // so hit minus the non-LF prefix length is the 1-based Markdown line.
         let sql = format!(
             r#"
-            SELECT n.id, substr(h.markdown, max(1,coalesce((SELECT min(nullif(instr(lower(h.markdown),lower(t.value)),0)) FROM json_each(?5) t),1)-80),320), length(h.markdown)
+            WITH candidates AS MATERIALIZED (
+            SELECT n.id, (COALESCE(n.title,'')=?6 COLLATE NOCASE) AS exact,
+                (?3||'/'||?4||'/record/'||n.id IN (SELECT value FROM json_each(?7))) AS preferred,
+                n.updated_at, ?3||'/'||?4||'/record/'||n.id AS object_key
             FROM {table} n JOIN record_document_heads h ON h.{column}=n.id
             WHERE {predicate}
               AND (?2 IS NULL OR ?3||'/'||?4||'/record/'||n.id IN (SELECT value FROM json_each(?2)))
@@ -71,9 +77,17 @@ impl Database {
                 OR ((1-(COALESCE(n.title,'')=?6 COLLATE NOCASE),
                      1-(?3||'/'||?4||'/record/'||n.id IN (SELECT value FROM json_each(?7))))=(?10,?11)
                     AND (n.updated_at<?13 OR (n.updated_at=?13 AND (?3||'/'||?4||'/record/'||n.id,0)>(?9,?12)))))
-            ORDER BY (COALESCE(n.title,'')=?6 COLLATE NOCASE) DESC,
-                (?3||'/'||?4||'/record/'||n.id IN (SELECT value FROM json_each(?7))) DESC,
-                n.updated_at DESC,?3||'/'||?4||'/record/'||n.id LIMIT ?8
+            ORDER BY exact DESC,preferred DESC,n.updated_at DESC,object_key LIMIT ?8
+            ), located AS MATERIALIZED (
+                SELECT c.*, (SELECT min(nullif(instr(lower(h.markdown),lower(t.value)),0))
+                    FROM json_each(?5) t) AS hit
+                FROM candidates c JOIN record_document_heads h ON h.{column}=c.id
+            )
+            SELECT m.id, coalesce(substr(h.markdown,max(1,m.hit-80),320),''),
+                length(h.markdown), m.hit,
+                m.hit - length(replace(substr(h.markdown,1,m.hit-1),char(10),''))
+            FROM located m JOIN record_document_heads h ON h.{column}=m.id
+            ORDER BY m.exact DESC,m.preferred DESC,m.updated_at DESC,m.object_key
         "#
         );
         let limit = input.limit.unwrap_or(8);
@@ -99,6 +113,8 @@ impl Database {
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, u32>(2)?,
+                        r.get::<_, Option<u32>>(3)?.map(|n| n as usize),
+                        r.get::<_, Option<u32>>(4)?.map(|n| n as usize),
                     ))
                 },
             )
@@ -108,7 +124,7 @@ impl Database {
             has_more: false,
         };
         for row in rows {
-            let (id, markdown, chars) = row.map_err(storage_error)?;
+            let (id, markdown, chars, hit, markdown_line) = row.map_err(storage_error)?;
             if page.items.len() == limit {
                 page.has_more = true;
                 break;
@@ -128,12 +144,13 @@ impl Database {
                     file_version: None,
                 },
             )?;
-            let excerpt = matching_excerpt(&markdown, &terms);
+            let excerpt = matching_excerpt(&markdown, hit, &terms);
             let title: String = fingerprint.title.chars().take(1000).collect();
             page.items.push(SearchCandidate {
                 object_key: fingerprint.object.key()?,
                 title: title.clone(),
                 excerpt: excerpt.clone(),
+                markdown_line,
                 score: 0.0,
                 updated_at: fingerprint.updated_at,
                 source_ref: SourceRef {
@@ -156,26 +173,26 @@ impl Database {
     }
 }
 
-fn matching_excerpt(markdown: &str, terms: &[&str]) -> String {
-    let lower_terms: Vec<_> = terms.iter().map(|s| s.to_lowercase()).collect();
-    // Prefer a matching line, rather than an unrelated document preamble.
-    let mut result = String::new();
-    for text in markdown.lines() {
-        let lower = text.to_lowercase();
-        if lower_terms.iter().any(|term| lower.contains(term)) {
-            if !result.is_empty() {
-                result.push('\n');
-            }
-            result.push_str(text);
-            if result.chars().count() >= 240 {
+fn matching_excerpt(window: &str, hit: Option<usize>, terms: &[&str]) -> String {
+    let Some(hit) = hit else { return String::new() };
+    let before = (hit - 1).min(80);
+    let byte = window.char_indices().nth(before).map_or(window.len(), |(i, _)| i);
+    let start = window[..byte].rfind('\n').map_or(0, |i| i + 1);
+    let mut lines = window[start..].lines();
+    let mut excerpt = lines.next().unwrap_or_default().to_owned();
+    // Keep adjacent evidence for multi-term searches, never splice disjoint lines.
+    if terms.len() > 1 {
+        let terms: Vec<_> = terms.iter().map(|s| s.to_ascii_lowercase()).collect();
+        for line in lines {
+            let lower = line.to_ascii_lowercase();
+            if !terms.iter().any(|term| lower.contains(term)) {
                 break;
             }
+            excerpt.push('\n');
+            excerpt.push_str(line);
         }
     }
-    if result.is_empty() {
-        result.extend(markdown.chars().take(240));
-    }
-    result.chars().take(240).collect()
+    excerpt.chars().take(240).collect()
 }
 
 #[cfg(test)]
@@ -322,6 +339,13 @@ mod tests {
         assert_eq!(page.items[0].source_ref.object.id, record.id.to_string());
         assert!(page.items[0].excerpt.contains("11月\n排期"));
         assert!(page.items[0].coverage.complete);
+        assert_eq!(page.items[0].markdown_line, Some(1));
+        input.query = "火车".into();
+        let title_hit = db.source_search_candidates(&request, &binding, &input).unwrap();
+        assert_eq!(title_hit.items[0].markdown_line, None);
+        assert_eq!(title_hit.items[0].excerpt, "");
+        assert_eq!(title_hit.items[0].source_ref.excerpt, "");
+        input.query = "火车 11月 排期".into();
         let old_revision = page.items[0].source_ref.revision.clone();
         let key = page.items[0].object_key.clone();
         request.scope_grant.object_keys = Some(vec![]);
@@ -375,7 +399,8 @@ mod tests {
             &RecordDocumentCommit {
                 target: target.clone(),
                 base_revision: 1,
-                projection: projection("12月\n新排期"),
+                projection: projection(&format!("12月\n新排期\n{}{}Deep命中{}\n私有下一行",
+                    "无关行\n".repeat(900), "前".repeat(50000), "尾".repeat(50000))),
                 origin: RecordVersionOrigin::Manual,
                 actor: json!({"kind":"gui"}),
                 edit_session_id: Some("a".repeat(32)),
@@ -395,6 +420,15 @@ mod tests {
             .unwrap();
         assert_eq!(updated.items.len(), 1);
         assert_ne!(updated.items[0].source_ref.revision, old_revision);
+        input.query = "deep命中".into();
+        let deep = db.source_search_candidates(&request, &binding, &input).unwrap();
+        let item = &deep.items[0];
+        assert_eq!(item.markdown_line, Some(903));
+        assert!(item.excerpt.contains("Deep命中"));
+        assert_eq!(item.excerpt.chars().count(), 240);
+        assert_eq!(item.source_ref.excerpt, item.excerpt);
+        assert!(serde_json::to_string(item).unwrap().chars().count() < 1500);
+        input.query = "火车 12月 排期".into();
         // A realistic cold catalogue: 3,000 saved 4 KiB bodies, with no source-index jobs.
         let filler = projection(&"ordinary project detail ".repeat(180));
         db.conn.execute("WITH RECURSIVE n(i) AS (SELECT 10000 UNION ALL SELECT i+1 FROM n WHERE i<12999) INSERT INTO notes(id,project_id,title,created_at,updated_at) SELECT i,?1,'Other record','2026-10-01','2026-10-01' FROM n",[project.id]).unwrap();

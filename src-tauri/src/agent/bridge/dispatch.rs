@@ -98,9 +98,10 @@ where
     }
     let request = connection.with_authenticated(|_, _, _, request| Ok(request))?;
     if input.method == "session.list" {
-        let params:crate::agent::record_list::RecordListInput=serde_json::from_value(input.params.clone()).map_err(|_|AgentError::new(ErrorCode::InvalidArgument,"Invalid session list input"))?;
+        let params = serde_json::from_value::<crate::agent::listing::SessionListInput>(input.params.clone())
+            .map_err(|_| AgentError::new(ErrorCode::InvalidArgument, "Invalid session list input"))?
+            .into();
         crate::agent::file_list::validate(&params)?;
-        if params.tag.is_some() || !params.tag_ids.is_empty() {return Err(AgentError::new(ErrorCode::InvalidArgument,"Sessions do not have tags"));}
         connection.with_authenticated(|binding,db,_,fresh|db.agent_session_inventory_authorize(&fresh,binding,&params.scope))?;
         let value=source.session_inventory(&request.binding,&params,&crate::agent::file_list::query_hash(&request,&params,"session.list")).await;
         connection.with_authenticated(|binding,db,_,fresh|db.agent_session_inventory_authorize(&fresh,binding,&params.scope))?;

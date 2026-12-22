@@ -4,6 +4,10 @@ use super::registry;
 pub(super) const HELP: &str = r#"mind — Project Mind local CLI
 
 Find and read:
+  mind record query TEXT       Short hits with Markdown line numbers
+  mind record preview ID --line N [--limit N]    One page only
+  mind file query TEXT         Indexed matches with available locators
+  mind file preview ID         One page of extracted text
   mind grep PATTERN            grep-style matching; see mind grep --help
   mind search "火车 排期" [--kind record,file] [--limit 50] [--all]
   mind record|todo|file get ID...       also contact get ID...
@@ -181,6 +185,10 @@ fn usages(command: &str) -> Vec<String> {
     let words = path.split_whitespace().collect::<Vec<_>>();
     USAGES
         .lines()
+        .chain(super::cli_files::USAGES.lines())
+        .chain(super::cli_navigation::USAGES.lines())
+        .chain(super::cli_preview::USAGES.lines())
+        .chain(super::cli_schedule::USAGES.lines())
         .filter_map(|line| {
             let usage = line.strip_prefix("  mind ")?;
             let tokens = usage.split_whitespace().collect::<Vec<_>>();
@@ -226,7 +234,9 @@ pub(super) fn command(command: &str) -> String {
         "file.upload" => out.push_str("\nUploads local bytes (up to 100 MiB) through staged content and file.update.\nTARGET.json contains object, expectedVersionNumber and expectedContentHash; --request-id supplies the stable mutation ID.\nSee `mind schema file.content.begin --json` and `mind schema file.update --json` for the related bridge DTOs.\n--input-file - reads target JSON from stdin (up to 2 MiB). Target JSON and body cannot both use stdin.\n"),
         _ => {
             let method = match command {
-                "search" => "source.search",
+                "search" | "record.query" | "file.query" => "source.search",
+                "record.preview" => "record.get",
+                "file.preview" => "source.read",
                 "file.get" => "source.read",
                 "record.replace" | "record.append" | "record.edit" => "record.text.patch",
                 _ => command,
@@ -296,13 +306,28 @@ pub(super) fn command(command: &str) -> String {
     if matches!(command, "search" | "source.search") {
         out.push_str("\nWhitespace-separated literal keywords match within each document. --kind accepts one kind or a comma-separated list. --limit is 1–50 per page. Pass nextCursor with --cursor, or use --all to stream all pages. --all rejects JSON; JSON remains one response page. Coverage/stale warnings remain on stderr.\n");
     }
+    if command == "file.source.read" || command == "file.bytes.read" {
+        out.push_str("\nOmit --version to read the current version. Supplying both --version N and --expected-hash HASH skips the history lookup. Downloads require a new path. Raw text supports UTF-8 md, txt, html and htm.\n");
+    }
+    if matches!(command, "schedule.create" | "schedule.run" | "schedule.delete") {
+        out.push_str("\nShorthand uses the bound Workspace. Create defaults to PROJECT_MIND_SESSION_ID. Hours, days and weeks need --interval, weeks also need --weekdays, monthly needs --day-of-month. Run/delete accept up to 100 distinct IDs and stop on failure.\n");
+    }
     if command == "file.get" {
-        out.push_str("\nReads the current File's extracted full text, streaming bounded pages. Use file source read for original source bytes.\n");
+        out.push_str("\nReads the current File's extracted full text, streaming bounded pages. Use file source read for original UTF-8 text or file download for exact bytes.\n");
     }
     if command == "context.get" {
         out.push_str("\nContext navigation and summaries, not body search. Use `mind search QUERY` for source body content. --input-file accepts the registered context.get DTO and cannot accompany shorthand scope/query/budget options.\n");
     }
-    if matches!(command, "search" | "source.search" | "knowledge.search") {
+    if matches!(command, "record.query" | "file.query") {
+        out.push_str("\nSearch title and body for all whitespace-separated terms. One page by default. Record L numbers refer to saved Markdown. Use record preview ID --line N to read that line or grep --preview -Fn TERM file:ID for more File hits.\n");
+    }
+    if command == "record.preview" {
+        out.push_str("\nReads the first eight saved Markdown lines. --line N selects one line (1-based), --limit K requests K lines from there.\n");
+    }
+    if matches!(command, "record.preview" | "file.preview") {
+        out.push_str("\nReads one page per ID (2000 characters including metadata by default). Up to 100 IDs or - for stdin. To continue one ID, repeat its options with --cursor TOKEN.\n");
+    }
+    if matches!(command, "search" | "source.search" | "knowledge.search" | "record.query" | "file.query") {
         out.push_str("\nCommon search/list commands default to concise text; human source search defaults to budgetChars=12000 unless explicitly set. Search coverage, hasMore and stale counts go to stderr; --json preserves the exact single-page response envelope.\n");
     }
     out

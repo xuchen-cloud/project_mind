@@ -212,6 +212,7 @@ pub(crate) fn search(
                 object_key: source_ref.object.key()?,
                 title: node.title.chars().take(1000).collect(),
                 excerpt: source_ref.excerpt.clone(),
+                markdown_line: None,
                 score: 0.0,
                 updated_at: node.updated_at.clone(),
                 source_ref,

@@ -12,6 +12,47 @@ pub(crate) enum ListMode {
     Detail,
 }
 
+/// The Session bridge shares inventory paging but has no tag filters.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SessionListInput {
+    pub scope: super::models::Scope,
+    #[serde(default)]
+    pub mode: ListMode,
+    #[serde(default)]
+    #[schemars(length(max = 50))]
+    pub ids: Vec<String>,
+    #[schemars(length(min = 1, max = 256))]
+    pub title_query: Option<String>,
+    #[schemars(length(min = 1, max = 256))]
+    pub content_query: Option<String>,
+    #[schemars(length(max = 2048))]
+    pub cursor: Option<String>,
+    /// Defaults to 20. Zero counts only.
+    #[schemars(range(min = 0, max = 50))]
+    pub limit: Option<usize>,
+    /// Defaults to 4000 serialized characters.
+    #[schemars(range(min = 1, max = 12000))]
+    pub budget_chars: Option<usize>,
+}
+
+impl From<SessionListInput> for super::record_list::RecordListInput {
+    fn from(input: SessionListInput) -> Self {
+        Self {
+            scope: input.scope,
+            mode: input.mode,
+            ids: input.ids,
+            title_query: input.title_query,
+            content_query: input.content_query,
+            tag: None,
+            tag_ids: Vec::new(),
+            cursor: input.cursor,
+            limit: input.limit,
+            budget_chars: input.budget_chars,
+        }
+    }
+}
+
 pub(crate) fn validate_filters(
     ids: &[String],
     title: Option<&str>,

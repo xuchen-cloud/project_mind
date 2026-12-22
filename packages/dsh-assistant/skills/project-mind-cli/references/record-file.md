@@ -20,7 +20,7 @@ Record read DTOs now use `object`, matching File reads; `record` remains an inpu
 ## Read the current content
 
 - **Record:** `record get ID` defaults to canonical Markdown with a header, line numbers and automatic pagination, preserving tables. Explicit `--format text` selects line-numbered source text. `--format markdown` gives exact saved Markdown without reading headers or line numbers; `--format plain` (alias `cat`) gives raw source text. Numeric `headRevision` and the source hash are distinct: use the head revision for edits. `--offset 1 --limit 40` selects a server-side line window in any format, including JSON; the window's lines belong to the selected projection. [Reading](reading.md#formats-windows-and-completion) explains page/window completion.
-- **File:** `file get ID` reads current extracted text; plain mode is suitable for pipes. `source read` supports native source DTOs/ranges. `file source read` is the separate byte-oriented JSON API. Obtain the fixed version number and full `sha256:…` hash before changing original File bytes.
+- **File:** `file get ID` reads current extracted text; plain mode is suitable for pipes. `source read` supports native source DTOs/ranges. `file source read ID` returns original UTF-8 text for md/txt/html/htm. Obtain the fixed version number and full `sha256:…` hash before changing original File bytes.
 
 Read all evidence needed for the intended change. Streaming can fail after partial stdout: check the process result and diagnostics before using output as a complete baseline. Pending editor previews are not Committed Content; resolve actual editor-busy/pending-review errors before commit. Historical evidence uses `record versions` / File version methods; block-level tools are available for callers that need structured identity.
 
@@ -120,3 +120,14 @@ The output path must be new. The CLI verifies returned byte length and SHA-256 b
 Workspace Files live under Workspace `files/`; Project Files live under their actual Project directory. Use the supplied context and native references to distinguish them. Native directory discovery can make locally written files visible, but that does not produce a CLI creation Operation Receipt or prove a native create call succeeded. Use native create for requested saved deliverables. Never manually create or maintain internal `.pm-versions` content.
 
 DOCX/XLSX/PPTX currently have unavailable text extraction, rather than empty text. In detail lists, inspect `contentError.details.reason:"unsupported_format"`, `contentError.retryable:false` and the Office inspect recovery hint. Use Office inspect for supported document inspection. Other `SOURCE_NOT_READY` errors retain their own message, reason and retryability; follow that actual error rather than treating all not-ready states as unsupported or permanently non-retryable. Content search counts remain incomplete when relevant Files cannot be extracted.
+
+## Native File history and downloads
+
+Use `mind file versions list ID [--limit N --cursor N]` and `mind file versions get ID VERSION_ID` for native version metadata. The list shows version number, ID, creation time and name. The star marks the current version. The numeric cursor excludes itself and newer versions. List limits are 1–100. Use `--json` for the full response envelope.
+
+`mind file source read ID [--version N --expected-hash HASH --cursor TOKEN --budget-chars N]` reads one bounded raw source page (default 4000 characters). Continue with its cursor and the same version/hash. Omitted version/hash are resolved through one native history page. An explicit version seeks directly to that history entry. Passing both version number and hash skips the metadata call. Use `--json` to see hashes in the version list. Missing registered hashes or changed content can prevent verified reads.
+
+`mind file download ID --out PATH [--version N --expected-hash HASH]` (also `file bytes read`) verifies the exact object, version, hash and returned bytes before publishing a new local path. Existing paths are never overwritten; output contains metadata, never raw download bytes. These commands use the same project/workspace scope and runtime defaults as other File reads.
+
+
+Use `mind file update ID --source-file PATH --expected-version N --expected-hash HASH --request-id RID` to replace the same File. Keep the original version and hash until the receipt confirms success. An editor archive and external draft may produce consecutive versions. Read back the intended version explicitly. The CLI operates on managed File IDs. Directory monitoring, reconciliation and conflict decisions belong to the application.

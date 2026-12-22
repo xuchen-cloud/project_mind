@@ -37,7 +37,7 @@ export function bindingPrompt(cli, platform = process.platform) {
   const executable = `${platform === 'win32' ? '& ' : ''}${quote(cli.executable)}`;
   const flags = `--workspace ${quote(cli.workspace)} --connection ${cli.connection}`;
   const scopeFlags = cli.projectId === null ? '--workspace-scope' : `--project ${cli.projectId}`;
-  return `Use mind on PATH for native Record/Todo operations. The shell supplies binding and scope. Start with mind grep -F 'keyword', mind record list, or mind record get ID [ID ...]. Prefer list --detail, multi-ID get, todo create/done/reopen or mind batch over loops. See project-mind-cli or mind COMMAND --help. Report native receipts and partial failures.
+  return `Use mind on PATH for native Record/Todo operations. The shell supplies binding and scope. Start with mind record query 'keyword' or mind file query 'keyword'. For L42 use mind record preview ID --line 42. Prefer grep --preview, multi-ID get for short items, todo create/done/reopen or mind batch over loops. See project-mind-cli or mind COMMAND --help. Report native receipts and partial failures.
 Bundled executable: ${executable}. Binding flags: ${flags}. Operation scope (shorthand only): ${scopeFlags}. Preserve ${platform === 'win32' ? 'PowerShell' : 'POSIX shell'} quoting. JSON carries its own scope. Offline help/schema/capabilities need no flags. Doctor uses binding only.
 Respect permissions and Session mode. Never seek credentials or substitute database access or directory files for native objects. For new DOCX use file_office_create with restricted HTML and stable request_id. Verify native receipt, exact version/hash and file_office_inspect semantic readback.`;
 }
