@@ -11,7 +11,7 @@ import { Code2, Eye, RefreshCw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../lib/queryKeys";
 import type { AgentObjectRef, AgentSourceRef, AgentWorkspaceBinding } from "../../lib/agent-types";
-import type { FileVersionMetadata } from "../../lib/file-types";
+import type { FileVersionMetadata, ProjectDirectoryFile } from "../../lib/file-types";
 import { readCompleteFileSource } from "../../lib/file-source";
 import {fileWorkingApi, type FileWorkingOpen, type FileWorkingStatus} from "../../services/fileWorkingApi";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
@@ -42,7 +42,7 @@ export interface ProjectFileContentProps {
   initialSourceMode?: boolean;
   sourceLocator?: NonNullable<AgentSourceRef["locator"]>;
   toolbarActions?: ReactNode;
-  identityRecovery?: (onRecovered: () => void) => ReactNode;
+  identityRecovery?: (onRecovered: () => void, file: ProjectDirectoryFile, binding: AgentWorkspaceBinding) => ReactNode;
   requestClose?: (confirmDiscard: () => void) => Promise<void>;
   registerCloseGuard?: (close: () => Promise<void>, strictSave?: () => Promise<void>) => () => void;
   onSourceReady?: (source: AgentSourceRef | null) => void;
@@ -262,7 +262,9 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
   // replacing or unmounting that document ends all of its pending image reads.
   useEffect(() => () => loaded?.resourceController?.abort(), [loaded?.resourceController]);
   const [error, setError] = useState<string>();
-  const [needsRecovery, setNeedsRecovery] = useState(false);
+  const [recoveryFile, setRecoveryFile] = useState<ProjectDirectoryFile>();
+  const [pendingCopy, setPendingCopy] = useState(true);
+  const needsRecovery = !!recoveryFile && selection === undefined;
   useEffect(() => {
     if (!visible || selection !== undefined || (!blockedClose && !needsRecovery)) setWorkingRecovery(false);
   }, [blockedClose, needsRecovery, selection, visible]);
@@ -411,6 +413,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     hiddenReadonlyHead.current = undefined;
     const lifetime = new AbortController();
     const signal = lifetime.signal;
+    setRecoveryFile(undefined); setPendingCopy(true);
     setLoaded(retainEditorOrHtml); setError(undefined); setReading(true);
     function prepareOffice(name?: string) {
       if (!name || projectFilePreviewKind(name, '') !== 'office') return;
@@ -430,13 +433,18 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       signal.throwIfAborted();
       prepareOffice(live?.name);
       if (live && !sameObject(live.object, object)) throw new Error("当前文件所属项目不符。");
-      if (live) setNeedsRecovery(live.state !== "ready");
+      setRecoveryFile(live && live.state !== "ready" ? live : undefined);
       if (live) setLoaded(previous => (previous?.kind === "office" || previous?.kind === "markdown") ? retainEditorOrHtml(previous) : previous?.kind === "html" && live.state === "ready" && previous.version === live.versionNumber && previous.contentHash === live.contentHash ? previous : undefined);
       const history = await fileDocumentApi.versionsList(binding, { object, limit: 50 });
       signal.throwIfAborted();
       if (!sameObject(history.object, object)) throw new Error("文件版本所属项目不符。");
       setAvailableVersions(history.versions);
-      if (live && live.state !== "ready") throw new Error(live.reason ?? "当前文件待核对或不可用；可选择保留的历史版本。");
+      if (live && live.state !== "ready") {
+        if (!identityRecovery) throw new Error(live.reason ?? "暂时无法打开文件，请先查看历史版本。");
+        if (!editorDirty.current) setLoaded(undefined);
+        sourceCallback.current?.(null);
+        return;
+      }
       let working:FileWorkingOpen|undefined;
       const currentKind=live?projectFilePreviewKind(live.name,""):undefined;
       if(selection===undefined&&(currentKind==="office"||currentKind==="markdown")){
@@ -704,20 +712,24 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       <button type="button" onClick={() => setBlockedClose(false)}>继续编辑</button>
       <button type="button" onClick={() => void discardAndClose()}>放弃未保存修改并关闭</button>
     </div> : null}
-    {(needsRecovery || blockedClose) && selection === undefined && editorBinding && visible ?
+    {blockedClose && !needsRecovery && selection === undefined && editorBinding && visible ?
       <div className="project-file-content__notice">
-        <button type="button" onClick={() => setWorkingRecovery(true)}>查看已保存的工作副本</button>
-        {workingRecovery ? <Dialog open title="处理工作副本" onClose={() => setWorkingRecovery(false)}>
+        <button type="button" onClick={() => setWorkingRecovery(true)}>查看已保存的内容</button>
+        {workingRecovery ? <Dialog open title="已保存的内容" onClose={() => setWorkingRecovery(false)}>
           <FileRecoveryWorking binding={editorBinding} object={{workspaceId:editorBinding.workspaceId,scope:fileOwnerScope(projectId),kind:"file",id:String(fileId)}}
             onRecovered={() => { if (!editorDirty.current) setReload(value => value + 1); }} />
         </Dialog> : null}
       </div> : null}
-    {needsRecovery ? identityRecovery?.(() => setReload(value => value + 1)) : null}
+    {needsRecovery && recoveryFile && editorBinding && visible && identityRecovery ? <>
+      <FileRecoveryWorking inline missing={recoveryFile.state === "missing"} binding={editorBinding} object={recoveryFile.object} onPendingChange={setPendingCopy}
+        onRecovered={() => { if (!editorDirty.current) setReload(value => value + 1); }} />
+      {!pendingCopy ? identityRecovery(() => setReload(value => value + 1), recoveryFile, editorBinding) : null}
+    </> : null}
     {error ? <div className="project-file-content__notice flex items-center gap-2">
       <p className="min-w-0 flex-1 break-words" role="alert">{error}</p>
       <button type="button" disabled={reading} onClick={() => void refresh()}>重试</button>
       <button type="button" aria-label="关闭文件错误提示" onClick={() => setError(undefined)}>关闭提示</button>
-    </div> : !valid && !reading && visible ? <div className="project-file-content__notice">
+    </div> : !valid && !reading && visible && !(needsRecovery && identityRecovery) ? <div className="project-file-content__notice">
       <button type="button" onClick={() => void refresh()}>重新读取文件</button>
     </div> : null}
     {registrationError ? <div>{!registrationDismissed ? <><p role="alert">{registrationError}。正文暂不可编辑，草稿已保留。</p><button type="button" onClick={() => setRegistrationDismissed(true)}>关闭提示</button></> : null}<button type="button" onClick={() => { setRegisteredBinding(undefined); setRegistrationAttempt(value => value + 1); }}>重试启用编辑</button></div> : null}

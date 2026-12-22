@@ -15,3 +15,5 @@
 @media (max-width: 640px) {
   .file-recovery-working__comparison { grid-template-columns: minmax(0, 1fr); }
 }
+.file-recovery-working { display: grid; gap: var(--space-8); }
+.file-recovery-working__actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }

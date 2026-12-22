@@ -38,7 +38,11 @@ pub(super) fn check_selected(
             "原位置已有文件或暂时无法访问，请重新检查原位置。",
         ));
     }
-    if source_stamp(path).as_deref().ok() != Some(stamp) {
+    let reviewed = serde_json::from_str::<CheckedStamp>(stamp).ok();
+    let expected = reviewed
+        .as_ref()
+        .map_or(stamp, |value| value.source.as_str());
+    if source_stamp(path).as_deref().ok() != Some(expected) {
         return Err(failure(
             "source_changed",
             "候选文件已变化或无法读取，请重新查找并核对。",
@@ -153,4 +157,92 @@ impl Database {
             .sort_by_key(|item| (!item.same_identity, !item.same_name));
         Ok(page)
     }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckedStamp {
+    source: String,
+    hash: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LocationCheck {
+    pub(super) relative_path: String,
+    pub(super) same_content: bool,
+    pub(super) stamp: String,
+    bytes: u64,
+    modified_at_ms: Option<u64>,
+}
+impl Database {
+    pub(crate) fn project_file_check_location(
+        &self,
+        object: &ObjectRef,
+        relative: &str,
+        version: u32,
+        hash: &str,
+        candidate_stamp: Option<&str>,
+    ) -> Result<LocationCheck> {
+        self.directory_schema()?;
+        let (project, id) = file_id(object)?;
+        let _project = self.file_project_lock(project, false)?;
+        let _file = self.file_version_lock(id)?;
+        let document = self.directory_baseline(object, version, hash)?;
+        let (_, root) = self.directory_target(object)?;
+        if !matches!(
+            self.directory_projection(object)?.state.as_str(),
+            "missing" | "ambiguous"
+        ) {
+            return Err(failure("revision_conflict", "文件状态已变化，请重新检查。"));
+        }
+        let path = business_path(&root, relative)?;
+        self.directory_unclaimed(&path, object)?;
+        let source = source_stamp(&path)?;
+        check_selected(
+            &path,
+            Path::new(&document.managed_path),
+            DirectoryPublish::Selected {
+                stamp: candidate_stamp.unwrap_or(&source),
+                location_only: false,
+            },
+        )?;
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.len() > crate::file_text_patch::MAX_FILE_BYTES as u64 {
+            return Err(failure("budget_exceeded", "文件过大，暂时无法检查。"));
+        }
+        let content = file_versions::checksum(&path)?;
+        if source_stamp(&path)? != source {
+            return Err(failure(
+                "source_changed",
+                "文件在检查期间发生变化，请重试。",
+            ));
+        }
+        self.directory_baseline(object, version, hash)?;
+        self.directory_unclaimed(&path, object)?;
+        let stamp = serde_json::to_string(&CheckedStamp {
+            source,
+            hash: content.clone(),
+        })?;
+        Ok(LocationCheck {
+            relative_path: relative.into(),
+            same_content: content == hash,
+            stamp,
+            bytes: metadata.len(),
+            modified_at_ms: metadata
+                .modified()
+                .ok()
+                .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|v| v.as_millis().try_into().ok()),
+        })
+    }
+}
+
+pub(super) fn checked_content_matches(mode: DirectoryPublish<'_>, hash: &str) -> bool {
+    let DirectoryPublish::Selected { stamp, .. } = mode else {
+        return true;
+    };
+    serde_json::from_str::<CheckedStamp>(stamp)
+        .ok()
+        .is_none_or(|value| value.hash == hash)
 }

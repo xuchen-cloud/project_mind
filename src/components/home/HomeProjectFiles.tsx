@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { List, ListTree, RefreshCw } from "lucide-react";
+import { List, ListTree } from "lucide-react";
 import type { FileBrowserScope } from "../../lib/file-types";
 import { ProjectSidebar } from "../layout/ProjectSidebar";
 import { ProjectDirectoryBrowser, useDirectoryVisibility, useProjectDirectoryListing } from "./ProjectDirectoryBrowser";
@@ -12,6 +12,7 @@ import { getErrorMessage } from "../../lib/errors";
 import { useFileNavigationRefresh } from "./useFileNavigationRefresh";
 import "./project-directory.css";
 import { fileRelativePath, fileViewPreferences } from "./file-view-state";
+import { FileStoragePreview } from "./FileStoragePreview";
 import { FileRecoveryPanel } from "./FileRecoveryPanel";
 
 type FilesProps = Pick<ComponentProps<typeof ProjectSidebar>, "documents" | "activeFileId"> & {
@@ -86,10 +87,17 @@ export function HomeProjectFiles({ filter, activeRelativePath, ...props }: Files
   return <div ref={element} className="home-rail__files">
     {error ? <p className="project-directory__message" role="alert">{error}<button type="button" onClick={dismissError}>关闭刷新错误</button></p> : null}
     {enabled ? <VisibleDirectoryDemand key={`discovery:${scopeKey}`} binding={binding} projectId={owner.projectId} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} tree={tree} /> : null}
-    <FileRecoveryPanel key={`recovery:${scopeKey}`} documents={recoveryDocuments} rootPath={owner.rootPath} navigationBinding={binding} workspaceRoot={workspaceRoot} projectId={owner.projectId} onChanged={() => void refresh()} />
     <ProjectSidebar key={`sidebar:${scopeKey}`} {...props} activeFileId={currentFileId} fileBinding={binding} documents={visibleDocuments}
     fileFilter={filter}
-    fileHeaderActions={<><button type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>{tree ? <List size={16} /> : <ListTree size={16} />}</button><button type="button" aria-label="刷新文件列表" title="刷新文件列表" disabled={refreshing} aria-busy={refreshing} onClick={() => void manualRefresh()}><RefreshCw size={16} /></button></>}
+    fileHeaderActions={<>
+      <FileRecoveryPanel key={`recovery:${scopeKey}`} documents={recoveryDocuments} rootPath={owner.rootPath}
+        navigationBinding={binding} workspaceRoot={workspaceRoot} projectId={owner.projectId} onChanged={() => void refresh()} />
+      <button type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>
+        {tree ? <List size={16} /> : <ListTree size={16} />}
+      </button>
+      <FileStoragePreview workspaceRoot={workspaceRoot} projectId={owner.projectId} navigationBinding={binding}
+        refreshing={refreshing} onRefresh={() => void manualRefresh()} />
+    </>}
     fileContent={tree ? controls => <ProjectDirectoryBrowser binding={binding} fileMenu={controls} documents={controls.documents ?? visibleDocuments} filter={controls.filter ?? filter} activeRelativePath={currentRelative} key={owner.rootPath} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} projectId={owner.projectId} /> : undefined}
     filesOnly resident onOpenProject={() => undefined} />
   </div>;

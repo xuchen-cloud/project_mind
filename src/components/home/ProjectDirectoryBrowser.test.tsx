@@ -522,10 +522,13 @@ it("manually refreshes a stale expanded tree and preserves the current File navi
   fireEvent.click(await screen.findByRole("button", { name: "result.txt" }));
   const request = useProjectFileNavigation.getState().request;
   vi.mocked(projectDirectoryApi.list).mockResolvedValue([]);
-  fireEvent.click(screen.getByRole("button", { name: "刷新文件列表" }));
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "刷新文件列表" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "generated" })).toBeNull());
   expect(useProjectFileNavigation.getState().request).toEqual(request);
-  await waitFor(() => expect(screen.getByRole("button", { name: "刷新文件列表" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" }));
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "刷新文件列表" })).toBeEnabled());
+  fireEvent.keyDown(screen.getByRole("menu", { name: "更多文件操作" }), { key: "Escape" });
 });
 
 it("expands nested folders in place and opens files through unified File navigation", async () => {
@@ -918,18 +921,24 @@ it("refreshes a reopened same-path binding, synchronizes flat/tree and retains t
   fireEvent.change(editor, { target: { value: "unsaved draft" } });
   tree();
   await screen.findByRole("button", { name: "generated" });
-  fireEvent.click(screen.getByRole("button", { name: "刷新文件列表" }));
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "刷新文件列表" }));
   await waitFor(() => expect(screen.getByTestId("visible-file-ids")).toHaveTextContent(/^$/));
-  await waitFor(() => expect(screen.getByRole("button", { name: "刷新文件列表" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" }));
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "刷新文件列表" })).toBeEnabled());
+  fireEvent.keyDown(screen.getByRole("menu", { name: "更多文件操作" }), { key: "Escape" });
   expect(screen.getByRole("textbox", { name: "existing editor" })).toBe(editor);
   expect(editor).toHaveValue("unsaved draft");
   expect(useProjectFileNavigation.getState().request).toBe(request);
 
   native.binding.mockResolvedValue({ workspaceId: "w", generation: "reopened" });
   vi.mocked(projectDirectoryApi.list).mockResolvedValue([{ name: "gone.txt", relativePath: "gone.txt", kind: "file", bytes: 1 }]);
-  fireEvent.click(screen.getByRole("button", { name: "刷新文件列表" }));
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "刷新文件列表" }));
   expect(await screen.findByRole("button", { name: "gone.txt" })).toBeVisible();
-  await waitFor(() => expect(screen.getByRole("button", { name: "刷新文件列表" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" }));
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "刷新文件列表" })).toBeEnabled());
+  fireEvent.keyDown(screen.getByRole("menu", { name: "更多文件操作" }), { key: "Escape" });
   expect(screen.getByTestId("visible-file-ids")).toHaveTextContent("1");
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "平铺展示" }));

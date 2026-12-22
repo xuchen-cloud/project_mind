@@ -30,7 +30,11 @@ export interface FileLocationCandidates {
   claimed: number;
 }
 
+export type FileLocationCheck = Pick<FileLocationCandidate, "relativePath" | "bytes" | "modifiedAtMs" | "stamp"> & { sameContent: boolean };
+
 export const projectFileApi = {
+  checkLocation: (binding: AgentWorkspaceBinding, object: AgentObjectRef, relativePath: string, expectedVersionNumber: number, expectedContentHash: string, candidateStamp?: string) =>
+    command<FileLocationCheck>("project_file_check_location", { binding, object, relativePath, expectedVersionNumber, expectedContentHash, candidateStamp }),
   locationCandidates: (binding: AgentWorkspaceBinding, object: AgentObjectRef, expectedVersionNumber: number, expectedContentHash: string, cursor: string | null, discard?: boolean) =>
     command<FileLocationCandidates>("project_file_location_candidates", { binding, object, expectedVersionNumber, expectedContentHash, cursor, ...(discard ? { discard: true } : {}) }),
   recoverMissing: (binding: AgentWorkspaceBinding, object: AgentObjectRef, expectedVersionNumber: number, expectedContentHash: string) =>
