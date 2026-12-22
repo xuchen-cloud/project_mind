@@ -7,6 +7,9 @@ import type { DiagramResult } from "../../../../packages/markdown-editor/src/gen
 import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import { filterCodeLanguageOptions } from "../codeHighlight";
 
+const { openDiagramViewer, closeViewer } = vi.hoisted(() => ({ openDiagramViewer: vi.fn(), closeViewer: vi.fn() }));
+vi.mock("../../../../packages/markdown-editor/src/adapters/diagramViewer", () => ({ openDiagramViewer }));
+
 const { renderSafeDiagram } = vi.hoisted(() => ({ renderSafeDiagram: vi.fn() }));
 vi.mock("../../../../packages/markdown-editor/src/adapters/diagramPreviewSafety", () => ({ renderSafeDiagram }));
 
@@ -258,4 +261,44 @@ describe("MermaidCodeBlock", () => {
     expect(renderSafeDiagram).toHaveBeenCalledTimes(1);
     element.parentElement?.remove();
   });
+});
+
+
+it("expands read-only diagrams without changing the document and closes on invalidation", async () => {
+  openDiagramViewer.mockReturnValue(closeViewer);
+  const editor = create("mermaid", false);
+  await requests(1);
+  await succeed(0);
+  const before = editor.getJSON();
+  const button = pre(editor).querySelector<HTMLButtonElement>(".pm-diagram-expand")!;
+  expect(button.closest(".pm-diagram-frame")).toContainElement(preview(editor));
+  expect(button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+  button.click();
+  expect(openDiagramViewer).toHaveBeenCalledWith(button, expect.stringContaining("<svg"), "graph TD; A-->B");
+  expect(editor.getJSON()).toEqual(before);
+  editor.commands.setContent({ type: "doc", content: [{ type: "paragraph" }] });
+  expect(closeViewer).toHaveBeenCalled();
+});
+
+it("groups language, copy, source and expand controls without copying UI text", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const editor = create();
+  await requests(1);
+  await succeed(0);
+  const tools = pre(editor).querySelector('.pm-diagram-tools')!;
+  expect(tools.getAttribute('aria-label')).toBe('图表操作');
+  expect(Array.from(tools.children).slice(0, 4).map(el => el.tagName)).toEqual(['SELECT', 'BUTTON', 'BUTTON', 'BUTTON']);
+  const select = tools.querySelector('select')!;
+  expect(select.value).toBe('mermaid');
+  (tools.querySelector('.pm-diagram-copy') as HTMLButtonElement).click();
+  const menu = tools.querySelector<HTMLElement>('.pm-diagram-copy-menu')!;
+  expect(menu.textContent).toContain("PNG");
+  expect(menu.textContent).toContain("SVG");
+  menu.querySelector('button')!.click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('graph TD; A-->B'));
+  select.value = 'javascript';
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(editor.state.doc.firstChild?.attrs.language).toBe('javascript');
+  expect(editor.state.doc.firstChild?.attrs.languageExplicit).toBe(true);
 });

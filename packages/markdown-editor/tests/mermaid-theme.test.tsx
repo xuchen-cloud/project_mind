@@ -1,15 +1,12 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import mermaid from 'mermaid';
+import './fixtures/svgGeometry';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import mermaid from '../vendor/gpt-mermaid/gpt-mermaid.runtime.min.mjs';
 import { renderSafeDiagram } from '../src/adapters/diagramPreviewSafety';
 import { PreviewDiagram } from '../src/adapters/PreviewDiagram';
 import { MarkdownEditor } from '../../../src/components/markdown/MarkdownEditor';
 import { fenced, flowchart, sequence, gantt } from './fixtures/mermaid';
 
-beforeAll(() => {
-  Object.defineProperty(SVGElement.prototype, 'getBBox', { configurable: true, value: () => ({ x: 0, y: 0, width: 80, height: 24 }) });
-  Object.defineProperty(SVGElement.prototype, 'getComputedTextLength', { configurable: true, value: () => 80 });
-});
 afterEach(() => { delete document.documentElement.dataset.theme; vi.restoreAllMocks(); });
 
 it('embeds independent light and dark themes in concurrent real flow/sequence renders and retains full Mermaid syntax', async () => {
@@ -22,9 +19,9 @@ it('embeds independent light and dark themes in concurrent real flow/sequence re
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.svg).not.toContain('<foreignObject');
   }
-  expect(outputs[0]).toMatchObject({ ok: true, svg: expect.stringContaining('#eeece6') });
+  expect(outputs[0]).toMatchObject({ ok: true, svg: expect.stringContaining('#e7e9eb') });
   if (outputs[0].ok) expect(outputs[0].svg).toContain('background-color: rgb(32, 33, 36)');
-  expect(outputs[1]).toMatchObject({ ok: true, svg: expect.stringContaining('#37352f') });
+  expect(outputs[1]).toMatchObject({ ok: true, svg: expect.stringContaining('#1f2328') });
   expect(outputs[2]).toMatchObject({ ok: true, svg: expect.stringContaining('项目交付安排') });
 });
 
@@ -39,20 +36,44 @@ it('hides an old preview synchronously while theme replacement is pending', asyn
   await act(async () => { document.documentElement.dataset.theme = 'dark'; });
   expect(screen.queryByRole('img', { name: 'Mermaid 图表' })).toBeNull();
   await act(async () => { release(); });
-  await waitFor(() => expect(container.querySelector('svg')?.textContent).toContain('#eeece6'));
+  await waitFor(() => expect(container.querySelector('svg')?.textContent).toContain('#e7e9eb'));
 });
 
 it('keeps the rich editor source exact across rendering, editing and reopen', async () => {
   const source = fenced(flowchart), changed = vi.fn();
   const first = render(<MarkdownEditor value={source} onChange={changed} initialView={{ mode: 'rich' }} />);
   await waitFor(() => expect(first.container.querySelector('.md-diagram-preview svg')).not.toBeNull());
+  expect(first.container.querySelector('.md-codeblock')).toHaveClass('md-diagram-collapsed');
+  const toolbar = screen.getByRole('group', { name: '图表操作' });
+  expect(first.container.querySelector('.md-codeblock-bar')).toBeNull();
+  expect(toolbar.querySelector('select')).toHaveValue('mermaid');
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  fireEvent.click(screen.getByRole('button', { name: '复制' }));
+  expect(screen.getByRole('button', { name: /复制 PNG/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /复制 SVG/ })).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制源码' })); });
+  expect(writeText).toHaveBeenCalledWith(flowchart);
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, value: function (this: HTMLDialogElement) { this.open = true; },
+  });
+  const expand = screen.getByRole('button', { name: '放大图表' });
+  expect(fireEvent.mouseDown(expand)).toBe(false);
+  fireEvent.click(expand);
+  expect(screen.getByRole('dialog', { name: '图表查看器' })).toBeInTheDocument();
+  expect(first.container.querySelector('.md-codeblock')).toHaveClass('md-diagram-collapsed');
   expect(first.container.querySelector('.md-codeblock code')?.textContent).toBe(flowchart);
   expect(changed).not.toHaveBeenCalled();
   first.unmount();
+  expect(screen.queryByRole('dialog')).toBeNull();
   const reopened = render(<MarkdownEditor value={source} onChange={changed} initialView={{ mode: 'rich' }} />);
   await waitFor(() => expect(reopened.container.querySelector('.md-diagram-preview svg')).not.toBeNull());
   expect(reopened.container.querySelector('.md-codeblock code')?.textContent).toBe(flowchart);
   expect(changed).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('combobox', { name: '代码语言' }), { target: { value: 'javascript' } });
+  await waitFor(() => expect(reopened.container.querySelector('.pm-diagram-frame')).toBeNull());
+  expect(reopened.container.querySelector('.md-codeblock-bar select')).toHaveValue('javascript');
+  expect(reopened.container.querySelector('.md-codeblock code')?.textContent).toBe(flowchart);
 });
 
 it('does not flash the preceding rich SVG while a new source render is pending', async () => {
@@ -69,7 +90,6 @@ it('does not flash the preceding rich SVG while a new source render is pending',
   await act(async () => { release(); });
   await waitFor(() => expect(container.querySelector('.md-diagram-preview svg')?.textContent).toContain('当前源码'));
 });
-
 
 it('blocks active Mermaid source before the real Word export renderer and preserves readable code', async () => {
   const { prepareExportDocument } = await import('../src/export/document');

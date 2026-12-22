@@ -1,22 +1,23 @@
 # Record / Markdown Mermaid
 
-Work item: [#301](https://github.com/xuchen-cloud/project_mind/issues/301), review group G16.
+Work items [#301](https://github.com/xuchen-cloud/project_mind/issues/301) and [#318](https://github.com/xuchen-cloud/project_mind/issues/318).
 
 ## Rendering and source
 
-Both editors use the existing Mermaid 11 renderer and `renderSafeDiagram`. Mermaid remains a dynamic import. Diagram source stays in the codeBlock, with `language: mermaid`; live SVG is a NodeView projection and is never serialized into Record content. Markdown keeps its fenced source through the current source/block editor modes. On develop, legacy split/preview view values map to block editing; the retained safe preview adapter has direct regression coverage. G16 does not restore the removed split UI.
+Note (Record) and Markdown share `renderSafeDiagram`. Source checks precede layout. SVG sanitization precedes preview, zoom, copy and document export. Diagram source stays in the codeBlock, with `language: mermaid`; live SVG is a NodeView projection and is never serialized into Record content. Markdown keeps its fenced source through the current source/block editor modes. On develop, legacy split/preview view values map to block editing; the retained safe preview adapter has direct regression coverage. G16 does not restore the removed split UI.
 
 Record's normal code language picker includes Mermaid. In a rendered block, click the diagram or use its keyboard action to view/edit source; read-only content supports source inspection. Invalid syntax shows an error and keeps source visible. Source, language, document, theme changes and destruction invalidate pending results. Source edits debounce rendering by 300 ms.
 
-G01 owns Record canonical / HTML language roundtrip. This group does not introduce a second parser or a separate persistence representation. Its integration gate is the records group's reviewed contract, followed by canonical save/reopen verification.
+## Renderer and layout
 
-## Visual direction
+Both editors dynamically import the SVG API of [gpt-mermaid 1.0.2](https://github.com/edwardwonggang/gpt-mermaid/tree/8d7bdb5355642ed3e16edf7dbbb5caca56c69c30) and its patched Mermaid 12.3.0 runtime from local assets. This independent MIT project supplies the rounded geometry, routing and adaptive layout. The host owns presentation and controls. The runtime serializes initialization and rendering so a dark preview and light document export can run concurrently.
 
-Reference: [beautiful-mermaid themes](https://github.com/lukilabs/beautiful-mermaid/blob/main/src/theme.ts). The zinc neutral hierarchy and GitHub blue accent were evaluated as visual references. No beautiful-mermaid dependency or source implementation was copied. Its limited renderer is not used as a substitute for Mermaid syntax.
+To reproduce the vendor files, extract the linked revision and run `node packages/markdown-editor/vendor/gpt-mermaid/sync.mjs /path/to/extracted-directory`. The script verifies both upstream distribution hashes, changes the global runtime assignment to a module export, fixes Gantt's layout width and font sizes, and copies the upstream notices. Keep these changes in the sync script. The generated Markdown NodeView is maintained separately through `packages/markdown-editor/sync-upstream.mjs`.
 
-The selected adaptation uses Project Mind's warm background and ink colors, restrained borders, blue secondary accents, CJK font fallbacks, 15 px labels, increased node spacing and smooth connectors. A separate dark palette retains readable text and line contrast. All theme values enter Mermaid's SVG generation, following the [Mermaid base theme configuration](https://mermaid.js.org/config/theming.html). No host-only CSS recoloring or remote font imports are required.
-
-Mermaid has global configuration, so initialize and render execute in one serialized queue. Preview requests pass the host theme; document exports explicitly use light. SVGs therefore retain their own theme outside the host. The host theme resolver supports `data-theme`, a root `dark` class, and an explicit root `color-scheme`.
+- The host supplies light and dark graphite colors. The inline preview scales 14 px flowchart labels to the 12 px table body size before column fitting. SVGs retain their own paper outside the editor.
+- Adaptive layout targets a 640 × 900 area with a 44 unit gap. Eligible long chains fold into rows or columns. Complex graphs retain their connections and fit the available width. Users can inspect them at larger scale.
+- The toolbar is attached to the diagram. Hover, keyboard focus and touch reveal language, copy, source and zoom actions. An open copy menu keeps the controls visible. Escape closes the menu before closing the viewer. The viewer supports drag, wheel, pinch, zoom buttons, fit and 100%.
+- Copy offers the original source, SVG and PNG. SVG also includes editable text. When the clipboard does not advertise SVG support, the menu labels the text-only choice explicitly. PNG uses the full SVG viewBox at up to 3× with a 4096 px side limit and a 16 megapixel budget. The current preview zoom has no effect on copied pixels.
 
 ## Export boundary
 
@@ -28,14 +29,8 @@ Mermaid has global configuration, so initialize and render execute in one serial
 
 ## Reproducible browser fixture
 
-Run the package preview Vite config and open `mermaid-preview.html`. It compares the old default, a blue-accent candidate and the selected warm neutral, then exercises the public Record and Markdown components. It opens no native workspace or user data.
+From `packages/markdown-editor`, run `../../node_modules/.bin/vite --config preview.vite.config.ts --host 127.0.0.1` and open `mermaid-preview.html`. The fixture mounts both editor paths with the same Chinese flowchart, 12-step chain, sequence diagram and Gantt chart. It uses no native workspace data.
 
-Fixtures in `packages/markdown-editor/tests/fixtures/mermaid.ts` cover Chinese long-label flowcharts, sequence diagrams, a long sequence, and Gantt syntax beyond the candidate renderer's supported subset. Local screenshots and generated SVG/PNG/DOCX/PDF evidence live under ignored `output/playwright/mermaid/`.
+Check folding and label sizes in a real browser. The jsdom tests use stubbed SVG geometry. Exercise the pointer path to the toolbar, keyboard dismissal, source/language changes, reopening, light and dark themes, PNG decoding and clipboard SVG content. Verify that document output excludes interactive controls.
 
-## Verification ledger
-
-The final checks, exact commit and dependency status are recorded in the review handoff's `status/mermaid.json`. Full Office compilation is outside this group; a failed upstream Office download must not be reported as a successful full build. Frontend compilation can reuse the existing Office renderer distributions without rebuilding or changing their sources.
-
-On 2026-11-10, the independent checks passed 44 Record tests, 21 Markdown export/theme/preview tests, and one actual DOCX/PDF geometry test. The geometry test decodes a generated PDF and inspects DOCX image extents; tall images preserve aspect ratio, stay within A4 margins and leave room for a caption. Real browser artifacts also cover SVG decoding, PNG rasterization, and a long sequence exported to DOCX/PDF. Browser timings are a single warmed macOS Chrome sample recorded in `browser-summary.json`, including the main-thread timer gap; they are not a Windows, release, or percentile claim.
-
-The two workspace/project canonical save/HTML/reopen tests remain a strict G01 integration gate. Before #302 is merged, they fail on the known language parser contract. Do not skip them or mark this group mergeable until the dependency is rebased and those tests pass.
+Run `npm run test:markdown`, `npm --prefix packages/markdown-editor run verify:vendor` and `node --test packages/markdown-editor/tests/diagram-build.test.mjs` from the repository root. Record roundtrip, editor and export tests run with the root Vitest configuration. The build graph test checks that only the vendored runtime ships and is loaded on demand.

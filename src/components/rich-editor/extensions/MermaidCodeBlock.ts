@@ -1,8 +1,10 @@
 import CodeBlock from "@tiptap/extension-code-block";
 import { getRenderedAttributes, mergeAttributes } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+import { bindDiagramCopy } from "../../../../packages/markdown-editor/src/adapters/diagramCopyMenu";
+import { openDiagramViewer } from "../../../../packages/markdown-editor/src/adapters/diagramViewer";
 import { getDiagramTheme, type DiagramTheme } from "../../../../packages/markdown-editor/src/adapters/diagramTheme";
-import { normalizeCodeLanguage } from "../codeHighlight";
+import { CODE_LANGUAGE_OPTIONS, normalizeCodeLanguage } from "../codeHighlight";
 import "./MermaidCodeBlock.css";
 
 // Keep the codeBlock schema/serializer, including its language metadata. Only
@@ -15,6 +17,7 @@ export const MermaidCodeBlock = CodeBlock.extend({
       let destroyed = false;
       let sourceOpen = false;
       let svg: string | null = null;
+      let closeViewer: (() => void) | undefined;
       let theme: DiagramTheme = "light";
       let observer: MutationObserver | null = null;
       let renderTimer: ReturnType<typeof setTimeout> | undefined;
@@ -34,7 +37,44 @@ export const MermaidCodeBlock = CodeBlock.extend({
       const status = document.createElement("span");
       status.className = "rich-editor__mermaid-status";
       status.setAttribute("role", "status");
-      ui.append(toggle, preview, status);
+      const frame = document.createElement("span");
+      frame.className = "pm-diagram-frame";
+      const expand = document.createElement("button");
+      expand.type = "button";
+      expand.className = "pm-diagram-expand";
+      expand.textContent = "放大";
+      expand.setAttribute("aria-label", "放大图表");
+      expand.addEventListener("click", () => {
+        if (svg === null) return;
+        closeViewer?.();
+        closeViewer = openDiagramViewer(expand, svg, node.textContent);
+      });
+      const tools = document.createElement("span");
+      tools.className = "pm-diagram-tools";
+      tools.setAttribute("role", "group");
+      tools.setAttribute("aria-label", "图表操作");
+      // Keep WebKit from focusing the code block before the action fires.
+      tools.addEventListener("mousedown", (event) => {
+        if (event.target instanceof HTMLButtonElement) event.preventDefault();
+      });
+      const language = document.createElement("select");
+      language.setAttribute("aria-label", "代码语言");
+      const copy = document.createElement("button");
+      copy.type = "button";
+      let disposeCopy: (() => void) | undefined;
+      language.addEventListener("change", () => {
+        if (!view.editable) return;
+        const pos = getPos();
+        if (typeof pos !== "number") return;
+        const current = view.state.doc.nodeAt(pos);
+        if (!current || current.type !== node.type) return;
+        view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, {
+          ...current.attrs, language: language.value === "plaintext" ? null : language.value, languageExplicit: true,
+        }));
+      });
+      tools.append(language, copy, toggle, expand);
+      frame.append(preview, tools);
+      ui.append(frame, status);
       // First child must remain code for the inherited language parser.
       dom.append(code, ui);
 
@@ -47,8 +87,22 @@ export const MermaidCodeBlock = CodeBlock.extend({
       const show = () => {
         const mermaid = isMermaid();
         ui.hidden = !mermaid;
+        dom.classList.toggle("pm-diagram-reading", mermaid && svg !== null && !sourceOpen);
+        if (mermaid && !language.options.length) {
+          for (const id of ["plaintext", ...CODE_LANGUAGE_OPTIONS.map(option => option.id)]) {
+            const option = document.createElement("option");
+            option.value = id;
+            option.textContent = id;
+            language.append(option);
+          }
+        }
+        language.value = normalizeCodeLanguage(node.attrs.language) || "plaintext";
+        language.disabled = !view.editable;
+        if (sourceOpen && toggle.parentElement !== ui) ui.prepend(toggle);
+        if (!sourceOpen && toggle.parentElement !== tools) tools.insertBefore(toggle, expand);
         code.hidden = mermaid && svg !== null && !sourceOpen;
-        preview.hidden = !mermaid || svg === null || sourceOpen;
+        frame.hidden = !mermaid || svg === null || sourceOpen;
+        preview.hidden = frame.hidden;
         toggle.hidden = !mermaid || svg === null;
         toggle.textContent = sourceOpen ? "预览图表" : "查看源码";
         toggle.setAttribute("aria-expanded", String(!code.hidden));
@@ -101,6 +155,10 @@ export const MermaidCodeBlock = CodeBlock.extend({
         }
       };
       const render = (debounce = false) => {
+        closeViewer?.();
+        closeViewer = undefined;
+        disposeCopy?.();
+        disposeCopy = undefined;
         clearTimeout(renderTimer);
         renderTimer = undefined;
         const current = ++generation;
@@ -130,6 +188,7 @@ export const MermaidCodeBlock = CodeBlock.extend({
               if (!result || destroyed || current !== generation || renderTheme !== getDiagramTheme()) return;
               if (result.ok) {
                 svg = result.svg;
+                disposeCopy = bindDiagramCopy(copy, source, svg);
                 preview.innerHTML = result.svg; // Sanitized by renderSafeDiagram.
                 status.textContent = "";
               } else {
@@ -185,6 +244,7 @@ export const MermaidCodeBlock = CodeBlock.extend({
           const languageChanged = nextNode.attrs.language !== node.attrs.language;
           node = nextNode;
           syncAttributes();
+          show();
           syncThemeObserver();
           if (sourceChanged || languageChanged) render(sourceChanged && !languageChanged);
           return true;
@@ -198,7 +258,9 @@ export const MermaidCodeBlock = CodeBlock.extend({
         destroy() {
           destroyed = true;
           generation++;
+          closeViewer?.();
           clearTimeout(renderTimer);
+          disposeCopy?.();
           observer?.disconnect();
           editor.off("selectionUpdate", onSelection);
           editor.off("focus", onSelection);

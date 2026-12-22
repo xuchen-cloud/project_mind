@@ -1,3 +1,4 @@
+import { DiagramFrame } from '../../adapters/DiagramFrame'
 import { useDiagramTheme } from '../../adapters/diagramTheme'
 import { renderSafeDiagram as renderDiagram } from '../../adapters/diagramPreviewSafety'
 import { useEffect, useRef, useState } from 'react'
@@ -83,12 +84,14 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeVi
       const current = editor.state.doc.nodeAt(pos)
       if (!current) return
       const { from, to } = editor.state.selection
-      setCaretInside(from >= pos && to <= pos + current.nodeSize)
+      setCaretInside(editor.isEditable && editor.isFocused && from >= pos && to <= pos + current.nodeSize)
     }
     update()
     editor.on('selectionUpdate', update)
+    editor.on('focus', update)
     return () => {
       editor.off('selectionUpdate', update)
+      editor.off('focus', update)
     }
   }, [editor, getPos, diagramLang])
 
@@ -112,6 +115,7 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeVi
   }, [diagramLang, source, theme])
 
   const copy = () => {
+    setCopyError('')
     void navigator.clipboard
       .writeText(node.textContent)
       .then(() => {
@@ -128,7 +132,9 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeVi
 
   const editSource = () => {
     const pos = getPos()
-    if (pos === undefined || !editor.isEditable) return
+    if (pos === undefined) return
+    setCaretInside(true)
+    if (!editor.isEditable) return
     editor
       .chain()
       .focus()
@@ -148,16 +154,20 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeVi
     .filter(Boolean)
     .join(' ')
 
+  const languagePicker = (
+    <Dropdown
+      className="md-codeblock-lang"
+      value={LANGUAGES.includes(language) ? language : 'plaintext'}
+      disabled={!editor.isEditable}
+      options={LANGUAGES.map((lang) => ({ value: lang, label: lang }))}
+      onPick={(lang) => updateAttributes({ language: lang === 'plaintext' ? null : lang })}
+    />
+  )
+
   return (
     <NodeViewWrapper className={className} data-diagram={hasPicture ? 'rendered' : undefined}>
-      <div className="md-codeblock-bar" contentEditable={false}>
-        <Dropdown
-          className="md-codeblock-lang"
-          value={LANGUAGES.includes(language) ? language : 'plaintext'}
-          disabled={!editor.isEditable}
-          options={LANGUAGES.map((lang) => ({ value: lang, label: lang }))}
-          onPick={(lang) => updateAttributes({ language: lang === 'plaintext' ? null : lang })}
-        />
+      {showSource && <div className="md-codeblock-bar" contentEditable={false}>
+        {languagePicker}
         <button
           type="button"
           className="md-codeblock-copy"
@@ -167,7 +177,8 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeVi
         >
           {copied ? t('codeCopied') : t('codeCopy')}
         </button>
-      </div>
+        {hasPicture && <button type="button" onClick={() => setCaretInside(false)}>预览图表</button>}
+      </div>}
       {copyError && <span role="alert">{copyError}</span>}
       <pre>
         <NodeViewContent<'code'> as="code" />
@@ -178,20 +189,23 @@ export function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeVi
         </div>
       )}
       {diagram?.ok && (
-        <div
-          className="md-diagram-preview"
-          contentEditable={false}
-          onClick={editSource}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              editSource()
-            }
-          }}
-          aria-label="编辑图表源码" role="button"
-          tabIndex={0}
-          dangerouslySetInnerHTML={{ __html: diagram.svg }}
-        />
+        <DiagramFrame svg={diagram.svg} source={source}
+          languagePicker={!showSource && languagePicker} onSource={showSource ? undefined : editSource}>
+          <div
+            className="md-diagram-preview"
+            contentEditable={false}
+            onClick={editSource}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                editSource()
+              }
+            }}
+            aria-label="编辑图表源码" role="button"
+            tabIndex={0}
+            dangerouslySetInnerHTML={{ __html: diagram.svg }}
+          />
+        </DiagramFrame>
       )}
     </NodeViewWrapper>
   )
