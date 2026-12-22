@@ -32,7 +32,7 @@ ProjectMind 是一个 `workspace-first`、本地优先的桌面工作台，当�
 
 ## 运行方式
 
-需要本地可用的 `Node.js`、`Rust` 和 Tauri 桌面依赖。开发与测试建议使用 Node.js 24.21 或更新的 24.x（测试 DOM 依赖要求至少 24.15；22.x 至少 22.22.2）。
+需要本地可用的 `Node.js`、`Rust` 和 Tauri 桌面依赖。开发与测试建议使用桌面内置版本 Node.js 24.24.0。DSH 0.3.0-rc.4 要求 `^24.22.3 || >=26.13.1`。
 
 ```bash
 npm install

@@ -9,7 +9,6 @@ import path from 'node:path';
 import { checksum } from './record-worker-notices.mjs';
 import { desktopRuntimeTarget } from './desktop-runtime-target.mjs';
 import { dshNoticeAssets, prepareDshProduction, stageDshRuntime, verifyDshDistribution } from './stage-dsh-runtime.mjs';
-import { writePathDependencyFixture } from '../packages/dsh-assistant/test/fixtures/dsh-path-patches.mjs';
 
 const exec = promisify(execFile);
 const put = async (file, value) => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, value); };
@@ -60,7 +59,7 @@ async function fixture(t) {
   await put(path.join(source, 'scripts/builtin-skills.mjs'), 'export const prepareBundledSkills = async () => {};');
   await put(path.join(source, 'scripts/skill-management.mjs'), 'export const manageSkill = async () => {};');
   await put(path.join(source, 'scripts/shared-model.mjs'), 'export const mainModel = true;');
-  for (const name of ['patch-dsh-deps.mjs', 'context-directory.mjs']) {
+  for (const name of ['context-directory.mjs']) {
     await copyFile(new URL(`../packages/dsh-assistant/scripts/${name}`, import.meta.url), path.join(source, 'scripts', name));
   }
   await put(path.join(source, 'scripts/runtime.mjs'), `import path from 'node:path';
@@ -115,15 +114,9 @@ console.log(JSON.stringify({anchor:path.join(root,'package.json'), cwd:process.c
 test('fresh DSH preparation copies vendor before target npm ci and excludes source caches and node_modules', async t => {
   const f = await fixture(t);
   const fresh = path.join(f.repository, 'fresh');
-  let installs = 0, patches = 0;
+  let installs = 0;
   await prepareDshProduction(f.source, fresh, f.target, async (command, args, cwd) => {
     assert.equal(command, process.execPath);
-    if (args[0] === path.join(fresh, 'scripts/patch-dsh-deps.mjs')) {
-      assert.equal(installs, 1);
-      assert.deepEqual(args, [path.join(fresh, 'scripts/patch-dsh-deps.mjs'), path.join(fresh, 'node_modules/@deepseek-ai')]);
-      await exec(command, args, { cwd });patches++;
-      return;
-    }
     installs++;
     assert.deepEqual(args.slice(1), ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', `--os=${fixturePlatform}`, '--cpu=x64']);
     assert.equal(cwd, fresh);
@@ -132,47 +125,24 @@ test('fresh DSH preparation copies vendor before target npm ci and excludes sour
       assert.deepEqual(await readFile(path.join(cwd, 'skills', name)), Buffer.from(contents));
     }
     await assert.rejects(lstat(path.join(cwd, 'node_modules')), { code: 'ENOENT' });
-    assert.deepEqual(await readdir(path.join(cwd, 'scripts')), ['builtin-skills.mjs', 'context-directory.mjs', 'isolation.mjs', 'model-utility-entry.mjs', 'model-utility.mjs', 'patch-dsh-deps.mjs', 'runtime.mjs', 'shared-model.mjs', 'skill-management.mjs', 'skills-entry.mjs', 'skills.mjs']);
-    await writePathDependencyFixture(path.join(cwd, 'node_modules/@deepseek-ai'));
+    assert.deepEqual(await readdir(path.join(cwd, 'scripts')), ['builtin-skills.mjs', 'context-directory.mjs', 'isolation.mjs', 'model-utility-entry.mjs', 'model-utility.mjs', 'runtime.mjs', 'shared-model.mjs', 'skill-management.mjs', 'skills-entry.mjs', 'skills.mjs']);
     await put(path.join(cwd, 'node_modules/node-pty/prebuilds/darwin-x64/spawn-helper'), 'fresh-helper');
     await put(path.join(cwd, 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper'), 'other-target');
   });
-  assert.equal(patches, 1);
+  assert.equal(installs, 1);
   if (process.platform !== 'win32') assert.equal((await lstat(path.join(fresh, 'node_modules/node-pty/prebuilds/darwin-x64/spawn-helper'))).mode & 0o777, 0o755);
   assert.equal((await lstat(path.join(fresh, 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper'))).mode & 0o111, 0);
 });
 
-test('fresh Windows preparation applies pure dependency patches before the absent spawn-helper return', async t => {
+test('fresh Windows preparation runs only npm ci without dependency patches', async t => {
   const f = await fixture(t);
-  const fresh = path.join(f.repository, 'fresh-windows');
   const calls = [];
-  await prepareDshProduction(f.source, fresh, { platform: 'win32', arch: 'x64' }, async (command, args, cwd) => {
+  await prepareDshProduction(f.source, path.join(f.repository, 'fresh-windows'), { platform: 'win32', arch: 'x64' }, async (command, args) => {
     calls.push(args);
-    if (calls.length === 1) {
-      assert.ok(args.includes('--ignore-scripts'));
-      assert.ok(args.includes('--os=win32'));
-      await writePathDependencyFixture(path.join(cwd, 'node_modules/@deepseek-ai'));
-    } else {
-      assert.deepEqual(args, [path.join(fresh, 'scripts/patch-dsh-deps.mjs'), path.join(fresh, 'node_modules/@deepseek-ai')]);
-      await exec(command, args, { cwd });
-    }
+    assert.ok(args.includes('--ignore-scripts'));
+    assert.ok(args.includes('--os=win32'));
   });
-  assert.equal(calls.length, 2, 'only npm ci and the explicit pure-JS patch may run');
-  const patched = path.join(fresh, 'node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js');
-  const { projectKey } = await import(pathToFileURL(patched));
-  assert.equal(projectKey(String.raw`\\?\UNC\server\share\项目`), projectKey(String.raw`\\server\share\项目`));
-  assert.equal(projectKey(String.raw`\\?\C:\workspace`), projectKey(String.raw`C:\workspace`));
-  assert.match(await readFile(path.join(fresh, 'node_modules/@deepseek-ai/dsh-workspace/lib/index.js'), 'utf8'), /const _stripV =/);
-  await assert.rejects(lstat(path.join(fresh, 'node_modules/node-pty/prebuilds/win32-x64/spawn-helper')), { code: 'ENOENT' });
-});
-
-test('fresh Windows preparation propagates a critical pure patch failure', async t => {
-  const f = await fixture(t);
-  const fresh = path.join(f.repository, 'fresh-windows-broken');
-  await assert.rejects(prepareDshProduction(f.source, fresh, { platform: 'win32', arch: 'x64' }, async (command, args, cwd) => {
-    if (args.includes('ci')) await writePathDependencyFixture(path.join(cwd, 'node_modules/@deepseek-ai'), ['upstream changed', 'upstream changed']);
-    else await exec(command, args, { cwd });
-  }), /pinned anchor mismatch/);
+  assert.equal(calls.length, 1);
 });
 
 test('DSH staging preserves imports/browser and independent home, selects target dependencies, licenses and shared Node', async t => {
@@ -428,10 +398,10 @@ test('pinned omitted licenses retain original attribution and clearly labeled SP
   assert.match(reference.notices, /SPDX reference text \(template, not an upstream copyright notice\)/);
   assert.match(reference.notices, /GNU LESSER GENERAL PUBLIC LICENSE/);
   assert.match(reference.notices, /Published libvips runtime attribution/);
-  await json(path.join(root, 'package.json'), { name: '@earendil-works/pi-ai', version: '0.87.1', license: 'MIT' });
+  await json(path.join(root, 'package.json'), { name: '@earendil-works/pi-ai', version: '1.11.0', license: 'MIT' });
   const pi = await dshNoticeAssets([root]);
-  assert.match(pi.notices, /Copyright \(c\) 2025 Mario Zechner/);
-  assert.match(pi.notices, /f07218c4d4bbc12bef056a7058c3dd49dfe41abe/);
+  assert.match(pi.notices, /Copyright \(c\) 2026 Earendil Inc./);
+  assert.match(pi.notices, /968e93846beaa5c881d32ed95dd8b7be072e323f/);
   assert.match(pi.notices, /DSH Assistant production dependencies/);
 });
 
@@ -439,7 +409,7 @@ test('license fallback refuses unknown SPDX, unknown packages, and unverified ve
   const f = await fixture(t);
   const root = path.join(f.repository, 'unknown-license');
   for (const pkg of [
-    { name: '@earendil-works/pi-ai', version: '0.87.1', license: 'LicenseRef-Unknown' },
+    { name: '@earendil-works/pi-ai', version: '1.11.0', license: 'LicenseRef-Unknown' },
     { name: '@earendil-works/pi-ai', version: '9.0.0', license: 'MIT' },
     { name: 'unverified-package', version: '1.0.0', license: 'MIT' },
   ]) {
@@ -448,25 +418,39 @@ test('license fallback refuses unknown SPDX, unknown packages, and unverified ve
   }
 });
 
-test('staging materializes the pinned scoped web bundle and includes its MIT attribution', async t => {
+test('staging copies the official registry web-app with its upstream license', async t => {
   const f = await fixture(t);
   const location = 'node_modules/@deepseek-ai/dsh-web-app';
-  const vendor = 'vendor/dsh-web-app';
+  f.lock.packages[location] = { version: '0.3.0-rc.4' };
+  for (const root of [f.source, f.production]) await json(path.join(root, 'package-lock.json'), f.lock);
+  const root = path.join(f.production, location);
+  await json(path.join(root, 'package.json'), { name: '@deepseek-ai/dsh-web-app', version: '0.3.0-rc.4', license: 'MIT', type: 'module' });
+  await put(path.join(root, 'LICENSE'), 'MIT Copyright (c) 2026 DeepSeek');
+  await put(path.join(root, 'lib/index.js'), "export const name = 'web-app';");
+  await stageDshRuntime(f.repository, fixtureTarget, f.production);
+  const { manifest } = await verifyDshDistribution(f.destination, fixtureTarget);
+  assert.ok(manifest.packages.some(pkg => pkg.name === '@deepseek-ai/dsh-web-app' && pkg.version === '0.3.0-rc.4'));
+  assert.equal((await import(pathToFileURL(path.join(f.destination, location, 'lib/index.js')).href)).name, 'web-app');
+  assert.match(await readFile(path.join(f.destination, 'DSH-THIRD-PARTY-NOTICES.txt'), 'utf8'), /Copyright \(c\) 2026 DeepSeek/);
+});
+
+test('staging materializes the pinned remote-only Office kit and retains its license', async t => {
+  const f = await fixture(t);
+  const location = 'node_modules/@deepseek-ai/dsh-office-kit';
+  const vendor = 'vendor/dsh-office-kit';
   f.lock.packages[location] = { resolved: vendor, link: true };
-  f.lock.packages[vendor] = { version: '0.2.0-rc.2' };
+  f.lock.packages[vendor] = { version: '0.3.0-rc.4' };
   for (const root of [f.source, f.production]) {
     await json(path.join(root, 'package-lock.json'), f.lock);
-    await json(path.join(root, vendor, 'package.json'), { name: '@deepseek-ai/dsh-web-app', version: '0.2.0-rc.2', license: 'MIT', type: 'module', main: 'lib/index.js' });
+    await json(path.join(root, vendor, 'package.json'), { name: '@deepseek-ai/dsh-office-kit', version: '0.3.0-rc.4', license: 'MIT', type: 'module' });
     await put(path.join(root, vendor, 'LICENSE'), 'MIT Copyright (c) 2026 DeepSeek');
-    await put(path.join(root, vendor, 'lib/index.js'), "export const name = 'web-app';");
+    await put(path.join(root, vendor, 'lib/remote.js'), "export const mode = 'remote';");
   }
   await linkDirectory(path.join(f.production, vendor), path.join(f.production, location));
   await stageDshRuntime(f.repository, fixtureTarget, f.production);
   const { manifest } = await verifyDshDistribution(f.destination, fixtureTarget);
   assert.equal((await lstat(path.join(f.destination, location))).isSymbolicLink(), false);
-  assert.equal((await import(pathToFileURL(path.join(f.destination, location, 'lib/index.js')).href)).name, 'web-app');
-  assert.ok(manifest.packages.some(pkg => pkg.name === '@deepseek-ai/dsh-web-app' && pkg.version === '0.2.0-rc.2'));
-  assert.match(await readFile(path.join(f.destination, 'DSH-THIRD-PARTY-NOTICES.txt'), 'utf8'), /Copyright \(c\) 2026 DeepSeek/);
+  assert.ok(manifest.packages.some(pkg => pkg.name === '@deepseek-ai/dsh-office-kit'));
   await rm(path.join(f.production, location));
   await linkDirectory(path.join(f.source, vendor), path.join(f.production, location));
   await assert.rejects(stageDshRuntime(f.repository, fixtureTarget, f.production), /escapes/);

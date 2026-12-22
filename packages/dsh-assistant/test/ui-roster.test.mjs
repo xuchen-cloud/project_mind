@@ -15,6 +15,7 @@ const require = createRequire(new URL('../package.json', import.meta.url));
 const read = file => readFile(file, 'utf8');
 const json = async file => JSON.parse(await read(file));
 const hash = source => createHash('sha256').update(source).digest('hex');
+const { dshVersion } = await json(path.join(root, 'upstream.json'));
 const client = await read(path.join(vendor, 'client.js'));
 const manifest = await json(path.join(vendor, 'package.json'));
 const provenance = await json(path.join(vendor, 'provenance.json'));
@@ -51,7 +52,7 @@ test('vendor is the pinned MIT upstream plugin with only documented browser gate
   assert.equal(hash(JSON.stringify(originalManifest, null, 2) + '\n'), upstreamHashes['package.json']);
 });
 
-test('host and browser exports are real plugin entries with exact rc.2 peers', async () => {
+test('host and browser exports are real plugin entries with matching release peers', async () => {
   assert.equal(manifest.name, 'dsh-desktop-client-ui');
   assert.equal(manifest.dsh.client.platform, 'web');
   assert.equal(manifest.exports['./client'], './client.js');
@@ -59,7 +60,12 @@ test('host and browser exports are real plugin entries with exact rc.2 peers', a
   const host = await import(pathToFileURL(require.resolve('dsh-desktop-client-ui')).href);
   assert.equal(typeof host.apply, 'function');
   for (const [name, version] of Object.entries(manifest.peerDependencies)) {
-    assert.equal(version, name === '@deepseek-ai/cordis' ? '4.0.4' : '0.2.0-rc.2');
+    if (name === '@deepseek-ai/cordis') {
+      assert.equal(version, (await json(path.join(root, 'package.json'))).dependencies[name]);
+      assert.equal((await json(require.resolve(name + '/package.json'))).version, (await json(path.join(root, 'package-lock.json'))).packages['node_modules/' + name].version);
+      continue;
+    }
+    assert.equal(version, dshVersion);
     assert.equal((await json(require.resolve(`${name}/package.json`))).version, version);
   }
   assert.deepEqual(manifest.dsh.client.inject, Object.keys(manifest.peerDependencies).filter(name => name !== '@deepseek-ai/cordis'));
@@ -83,7 +89,7 @@ async function composedRoster() {
   for (const name of ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']) {
     const file = require.resolve(`${name}/package.json`);
     const pkg = await json(file);
-    assert.equal(pkg.version, '0.2.0-rc.2');
+    assert.equal(pkg.version, dshVersion);
     for (const patch of bundlePatchFiles(pkg.dsh.bundle)) {
       layers.push(loadOverlayPatches('ui-roster-test', path.resolve(path.dirname(file), patch)));
     }
@@ -113,16 +119,16 @@ test('official base/web roster retains chat, model setup, live transport and dur
   for (const name of manifest.dsh.client.inject) {
     assert.ok([...rows.values()].some(row => row.name === name && row.disabled !== true), `missing browser dependency ${name}`);
   }
-  for (const id of ['ui-brand-official', 'ui-settings-account', 'office-to-pdf',
+  for (const id of ['ui-brand-official', 'ui-settings-account', 'office-kit', 'skill-office',
     'directory-picker', 'open-in-app', 'ui-open-in-app']) assert.equal(rows.get(id).disabled, true, id);
-  assert.deepEqual(rows.get('session-controller').config, { nativeOpen: false });
+  assert.equal(rows.get('workspace-files').config.nativeOpen, false);
   const picker = rows.get('directory-picker-browse');
   const surface = rows.get('ui-directory-picker-browse');
   assert.equal(picker.name, '@deepseek-ai/dsh-host-directory-picker-browse');
   assert.equal(surface.name, '@deepseek-ai/dsh-client-ui-directory-picker-browse');
   for (const row of [picker, surface]) {
     assert.notEqual(row.disabled, true);
-    assert.equal((await json(require.resolve(`${row.name}/package.json`))).version, '0.2.0-rc.2');
+    assert.equal((await json(require.resolve(`${row.name}/package.json`))).version, dshVersion);
   }
   const overlay = await read(path.join(root, 'config/desktop.patch.yml'));
   assert.doesNotMatch(overlay, /electron|sdk-jsonrpc-server|dsh-desktop-office|ppt-composer|dsh-desktop-workbenches/i);

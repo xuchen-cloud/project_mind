@@ -3,13 +3,13 @@ import { createSessionSummaries } from './session-summaries.mjs';
 import { normalizeDirectory } from './context-directory.mjs';
 import { watch } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { sessionInventory, createSessionReadCache } from './session-inventory.mjs';
+import { inspectSession, sessionInventory, createSessionReadCache } from './session-inventory.mjs';
 import { searchContextSessions } from './context-session-reads.mjs';
 import { syncDirectory } from './fs-durability.mjs';
 import { realpath, stat, readFile, open, rename, mkdir } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { clientRequestSchema } from '@deepseek-ai/dsh-client-connection';
-import { isAppendSurfaceEvent, deriveEventMessage } from '@deepseek-ai/dsh-session/surface';
+import { isAppendSurfaceEvent, deriveEventMessage } from '@deepseek-ai/dsh-session';
 
 // The native host supplies exactly one real scope. DSH_HOME is assigned by the
 // host separately, so the Workspace and its Projects never share history.
@@ -219,7 +219,10 @@ export async function bindContext(ctx, initial, { home, cli } = {}) {
         if (filename == null) { watchGeneration++; return; }
         const relative = String(filename);
         if (relative.split(path.sep)[0] !== 'sessions') return;
-        const liveId = liveArtifacts.get(relative);
+        const liveId = liveArtifacts.get(relative) ?? [...liveArtifacts].find(([artifact]) =>
+          path.dirname(artifact) === path.dirname(relative)
+          && (path.basename(relative) === 'session.lock'
+            || /^session(?:\.v[0-9]+)?\.jsonl(?:\.zstd)?\.[^.]+\.tmp$/.test(path.basename(relative))))?.[1];
         // macOS recursive fs.watch reports append+fsync as "rename" too. The
         // public Session/query lifecycle gives attached Sessions live precedence;
         // their immutable header and session/event already govern authority and
@@ -289,7 +292,6 @@ export async function bindContext(ctx, initial, { home, cli } = {}) {
   };
   const summaries = createSessionSummaries(ctx, { home,
     canPublish: header => available(directories.get(header.cwd)) && !isRemoved(header.id),
-    changed: () => { contentRevision++; },
   });
   const listSummaries = async (request, signal) => {
     const context = select(request.context);
@@ -312,7 +314,7 @@ export async function bindContext(ctx, initial, { home, cli } = {}) {
       if (!live) return { ...row, pinned: pins.has(row.sessionId) };
       // Read live metadata after every disk hint await. Body tokens in another
       // scope do not revoke this response or force another corpus scan.
-      const projection = ctx.sessionProjections?.cachedSnapshot(live);
+      const projection = ctx.sessionProjections?.getProjections(live);
       const agent = ctx.agents?.get(row.sessionId);
       return { ...row, running: agent?.status === 'running', pinned: pins.has(row.sessionId),
         ...(projection ? { title: projection.values.title, projections: { kind: 'sequenced', ...projection } } : {}) };
@@ -419,7 +421,7 @@ export async function bindContext(ctx, initial, { home, cli } = {}) {
     for (const row of rows) {
       let locatedPaths = attachments.get(row.sessionId);
       if (!locatedPaths) {
-        const inspection = await sessions.inspect(row.sessionId, signal);
+        const inspection = await inspectSession(ctx, row.sessionId, signal);
         if (revision !== contentRevision) throw new Error('Attachment Session changed while reading');
         locatedPaths = [];
         for (const event of inspection.events) {
@@ -462,7 +464,7 @@ export async function bindContext(ctx, initial, { home, cli } = {}) {
       let controller = inventoryControllers.get(key(context));
       if (!controller) {
         controller = { list: (_request, signal) => sessions.list({ cwd: context.directory }, signal),
-          inspect: (id, signal) => sessions.inspect(id, signal), revision: () => contentRevision, readCacheState: inventoryCache };
+          inspect: (id, signal) => inspectSession(ctx, id, signal), revision: () => contentRevision, readCacheState: inventoryCache };
         inventoryControllers.set(key(context), controller);
       }
       return { page: await sessionInventory(controller, context, input, authorization, signal) };

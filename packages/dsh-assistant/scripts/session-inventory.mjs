@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isAppendSurfaceEvent, deriveEventMessage } from '@deepseek-ai/dsh-session/surface';
+import { isAppendSurfaceEvent, deriveEventMessage } from '@deepseek-ai/dsh-session';
 import { normalizeDirectory } from './context-directory.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -49,6 +49,17 @@ function transcript(events) {
 }
 
 // Reads the actual DSH controller; never resumes an Agent or scans a second history database.
+// Observe live and cold sessions through the same read-only API. Capture the
+// snapshot before releasing its lease, without resuming the Agent.
+export async function inspectSession(ctx, id, signal) {
+  const observation = await ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' });
+  try {
+    return { meta: observation.header, events: observation.events };
+  } finally {
+    observation[Symbol.dispose]();
+  }
+}
+
 export async function sessionInventory(sessions, context, input, authorization, signal) {
   const { mode = 'metadata', ids = [], titleQuery, contentQuery } = input;
   const limit = input.limit ?? 20, budgetChars = input.budgetChars ?? 4000;

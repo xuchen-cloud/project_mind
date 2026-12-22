@@ -29,7 +29,7 @@ if(command==='systemd-run') {
   const state=existsSync(file) ? JSON.parse(readFileSync(file,'utf8')) : {active:false};
   if(args.includes('kill')) {
     const signal=args.find(arg=>arg.startsWith('--signal=')).slice('--signal='.length);
-    if(!args.includes('--kill-whom=all'))throw new Error('scope kill must cover every member');
+    if(!args.includes('--kill-who=all'))throw new Error('scope kill must cover every member');
     if(state.active){for(const pid of [state.member,state.launcher]){try{process.kill(pid,signal);}catch(error){if(error.code!=='ESRCH')throw error;}}}
     if(signal==='SIGKILL'){state.active=false;writeFileSync(file,JSON.stringify(state));}
   } else if(args.includes('show')) {

@@ -3,113 +3,20 @@ import assert from 'node:assert/strict';
 import { fork, execFile } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
-import { createInterface } from 'node:readline';
+import { launch, redact, waitFor } from './fixtures/launch-runtime.mjs';
 import { mkdtemp, mkdir, realpath, writeFile, readFile, rm, chmod, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { encodeSessionReferenceUri } from '@deepseek-ai/dsh-session-reference';
 import { startLocalProvider } from './fixtures/local-provider.mjs';
 import { bindingPrompt } from '../scripts/mind-cli.mjs';
 
 // Run explicitly: node --test packages/dsh-assistant/test/runtime.integration.mjs
-// Real subprocess + rc.2 Web RPC/mux + provider SSE; no SDK, browser, or build.
+// Real subprocess + rc.4 Web RPC/mux + provider SSE; no SDK, browser, or build.
 const root = fileURLToPath(new URL('..', import.meta.url));
-const redact = (text) => String(text).replace(/([?&]token=)[^\s"'<>]+/g, '$1[redacted]').replace(/(?:local-integration-key|alternative-integration-key)/g, '[redacted]');
-async function waitFor(read, description, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const result = await read();
-    if (result) return result;
-    await delay(20);
-  }
-  throw new Error(`Timed out: ${description}`);
-}
-
-async function launch(data, patch, sharedProvider, project, profileDirectory, sourceHandler, workspace, cli, contexts) {
-  const child = fork(path.join(root, 'scripts/runtime.mjs'), [...(sharedProvider ? ['--embedded'] : []), ...(sharedProvider?.historyOnly ? ['--history-only'] : []), '--port', '0', '--no-open'], {
-    cwd: root, execArgv: [], silent: true,
-    env: { ...process.env, PROJECT_MIND_DSH_USER_DATA: data, PROJECT_MIND_DSH_SKILLS_DATA: path.join(path.dirname(data), 'skill-management'),
-      ...((project || workspace) ? { PROJECT_MIND_DSH_PROFILE_DIR: profileDirectory ?? path.join(path.dirname(data), 'shared-profile') } : {}),
-      ...(patch ? { PROJECT_MIND_DSH_PATCH: patch } : {}), LOCAL_TEST_KEY: 'local-integration-key' },
-  });
-  if (sharedProvider) child.stdin.write(JSON.stringify({ type: 'configure', ...(sharedProvider.historyOnly ? { historyOnly: true } : (Object.hasOwn(sharedProvider, 'defaultModel') ? { provider: null, providers: sharedProvider.providers, defaultModel: sharedProvider.defaultModel } : { provider: { ...sharedProvider, providers: undefined }, providers: sharedProvider.providers })), ...(workspace ? { workspace } : { project }), ...(cli ? { cli } : {}), ...(contexts ? { contexts } : {}) }) + '\n');
-  let output = '';
-  let ready;
-  let ended;
-  let spawnError;
-  child.stdout.on('data', (chunk) => { output = (output + chunk).slice(-64000); });
-  child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-64000); });
-  if (sourceHandler) createInterface({ input: child.stdout }).on('line', async line => {
-    if (!line.startsWith('MIND_DSH_SOURCE ')) return;
-    const frame = JSON.parse(line.slice('MIND_DSH_SOURCE '.length));
-    let result;
-    try { result = { ok: true, value: await sourceHandler(frame.payload) }; }
-    catch (error) { result = { ok: false, error: { message: String(error.message) } }; }
-    child.stdin.write(JSON.stringify({ type: 'mind-source-response', id: frame.id, result }) + '\n');
-  });
-  child.on('message', (message) => { if (message?.type === 'ready') ready = message; });
-  child.on('error', (error) => { spawnError = error; });
-  const exited = new Promise((resolve) => child.once('exit', (code, signal) => { ended = { code, signal }; resolve(ended); }));
-  let stopping;
-  const stop = () => stopping ??= (async () => {
-    if (!ended) {
-      if (sharedProvider) child.stdin.end('shutdown\n');
-      else child.kill('SIGTERM');
-    }
-    const timer = setTimeout(() => { if (!ended) child.kill('SIGKILL'); }, 8000);
-    try {
-      const result = await exited;
-      if (!sharedProvider && process.platform === 'win32') {
-        // Windows child.kill cannot deliver a catchable POSIX signal. Embedded
-        // runtimes still prove graceful shutdown through the stdin protocol.
-        assert.equal(result.signal, 'SIGTERM');
-      } else {
-        assert.equal(result.signal, null, 'runtime must shut down without forced termination');
-        assert.equal(result.code, 0, `runtime exit: ${redact(output).slice(-4000)}`);
-      }
-    } finally { clearTimeout(timer); }
-  })();
-  try {
-    await waitFor(() => {
-      if (spawnError) throw spawnError;
-      if (ended) throw new Error(`Runtime exited before ready (${ended.code}): ${redact(output).slice(-8000)}`);
-      return ready && output.match(/http:\/\/[^\s"'<>]+\?token=[^\s"'<>]+/);
-    }, 'runtime IPC ready and authenticated URL', 30000);
-    assert.ok(Number.isInteger(ready.port) && ready.port > 0);
-    const authUrl = new URL(output.match(/http:\/\/[^\s"'<>]+\?token=[^\s"'<>]+/)[0]);
-    assert.equal(Number(authUrl.port), ready.port);
-    const origin = authUrl.origin;
-    const exchange = await fetch(authUrl, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
-    assert.equal(exchange.status, 303, 'launch token exchange redirects to clean URL');
-    const cookie = exchange.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
-    assert.ok(cookie, 'token exchange must mint cookie');
-    await exchange.arrayBuffer();
-    const headers = { Origin: origin, Cookie: cookie };
-    const rpc = async (method, request, argument = 'request') => {
-      const rpcId = randomUUID();
-      const response = await fetch(`${origin}/api/${method}`, {
-        method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args: request === undefined ? {} : { [argument]: request } } }),
-        signal: AbortSignal.timeout(10000),
-      });
-      assert.equal(response.status, 200, `${method} HTTP status`);
-      const envelope = await response.json();
-      assert.equal(envelope.type, 'server-response');
-      assert.equal(envelope.rpcId, rpcId);
-      assert.equal(envelope.result.ok, true, `${method}: ${redact(JSON.stringify(envelope.result.error))}`);
-      return envelope.result.value;
-    };
-    return { child, origin, headers, rpc, stop, diagnostics: () => redact(output).slice(-8000) };
-  } catch (error) {
-    await stop().catch(() => {});
-    throw new Error(`${error.message}\n${redact(output).slice(-8000)}`, { cause: error });
-  }
-}
-
 async function follow(runtime, sessionId) {
   const socket = new WebSocket(`${runtime.origin.replace('http:', 'ws:')}/api/remote.mux`, { headers: runtime.headers });
   const frames = [];
@@ -146,15 +53,22 @@ async function follow(runtime, sessionId) {
 const events = (stream) => stream.frames.flatMap((frame) => frame.type === 'snapshot' ? frame.records.map((record) => record.event) : frame.type === 'event' ? [frame.event] : []);
 const assistantText = (event) => event.data.message.content.filter((block) => block.type === 'text').map((block) => block.text).join('');
 
-function assertRestoredHistory(stream, before) {
+function assertRestoredHistory(stream, before, canceledReference = false) {
   const restored = events(stream);
   assert.deepEqual(restored.slice(0, before.length), before, 'restore preserves the exact durable history prefix');
-  for (const event of restored.slice(before.length)) {
+  const suffix = restored.slice(before.length);
+  // rc.4 drains the rejected cross-context reference from the next-turn inbox on shutdown.
+  if (canceledReference && suffix[0]?.type === 'agent/inbox/spliced') {
+    assert.deepEqual(suffix.shift().data, {
+      target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled',
+    });
+  }
+  for (const event of suffix) {
     assert.equal(event.type, 'session/end-seed', 'only the upstream shutdown boundary may be appended');
   }
 }
 
-// Office transport fixtures only: the real rc.2 provider/Agent/registry and
+// Office transport fixtures only: the real rc.4 provider/Agent/registry and
 // NativeSourceBridge run below, but no Rust File service or Office engine runs.
 // Native engine edits, CAS and format preservation are tested separately.
 function officeFixture(format) {
@@ -189,7 +103,7 @@ function providerToolReply(bodies, callId) {
   return typeof message.content === 'string' ? message.content : message.content.filter(block => block.type === 'text').map(block => block.text).join('');
 }
 
-for (const owner of ['project', 'workspace', 'workspace-project']) test(`Office rc.2 transport: real provider discovers tools and actual Session forwards fixed File edits (${owner})`, { timeout: 60000 }, async t => {
+for (const owner of ['project', 'workspace', 'workspace-project']) test(`Office rc.4 transport: real provider discovers tools and actual Session forwards fixed File edits (${owner})`, { timeout: 60000 }, async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'mind-office-transport-'));
   const directory = await realpath(temp);
   const bodies = [], operations = [];
@@ -361,7 +275,7 @@ for (const format of ['docx','xlsx','pptx']) for (const owner of ['project', 'wo
   assert.doesNotMatch(providerToolReply(bodies, inspectId), /PRIVATE_OFFICE_/);
 });
 
-test('Office rc.2 transport: registered pre/post tool policies still deny, replace and block', { timeout: 60000 }, async t => {
+test('Office rc.4 transport: registered pre/post tool policies still deny, replace and block', { timeout: 60000 }, async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'mind-office-policy-'));
   const directory = await realpath(temp);
   const bodies = [], operations = [];
@@ -443,13 +357,18 @@ export function apply(ctx) {
   }
 });
 
+function titleRequestInput(body) {
+  return body.messages.flatMap(message => message.content)
+    .find(block => block.type === 'text' && block.text.startsWith('Generate the session title'))?.text;
+}
+
 test('long first questions receive a summarized title through the embedded auxiliary model', { timeout: 60000 }, async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'mind-long-title-'));
   const bodies = [];
   const summarizedTitle = '项目会话联动验收';
   const provider = await startLocalProvider({ onSyntheticRequest(body) {
     bodies.push(body);
-    const isTitle = body.messages.some(message => typeof message.content === 'string' && message.content.startsWith('Generate the session title'));
+    const isTitle = titleRequestInput(body);
     provider.enqueueResponse({ chunks: [isTitle ? summarizedTitle : 'Synthetic answer'] });
   } });
   let runtime, stream;
@@ -466,10 +385,10 @@ test('long first questions receive a summarized title through the embedded auxil
   assert.equal(generated.event.data.title, summarizedTitle);
   const fallback = events(stream).find(event => event.type === 'session/title' && event.data.source.kind === 'fallback');
   assert.notEqual(generated.event.data.title, fallback.data.title);
-  const titleRequests = bodies.filter(body => body.messages.some(message => typeof message.content === 'string' && message.content.startsWith('Generate the session title')));
+  const titleRequests = bodies.filter(body => titleRequestInput(body));
   assert.equal(titleRequests.length, 1);
   assert.equal(titleRequests[0].max_tokens ?? titleRequests[0].max_completion_tokens, 1024);
-  const titleInput = titleRequests[0].messages.find(message => typeof message.content === 'string' && message.content.startsWith('Generate the session title')).content;
+  const titleInput = titleRequestInput(titleRequests[0]);
   const titleMessages = JSON.parse(titleInput.slice(titleInput.indexOf('\n') + 1));
   assert.equal(titleMessages.length, 1);
   assert.equal(titleMessages[0].text, text, 'the auxiliary model receives the full first prompt');
@@ -503,8 +422,8 @@ test('fixed source auto titles reach the catalog and header without changing sto
   await prompt(runtime, stream, sessionId, text);
   const fallback = events(stream).find(event => event.type === 'session/title' && event.data.source.kind === 'fallback');
   assert.equal(fallback?.data.title, 'sample.txt · v1 acceptance ordinary');
-  const titleBody = await waitFor(() => bodies.find(body => body.messages.some(message => typeof message.content === 'string' && message.content.startsWith('Generate the session title'))), 'actual auxiliary title provider input');
-  const titleInput = titleBody.messages.find(message => typeof message.content === 'string' && message.content.startsWith('Generate the session title')).content;
+  const titleBody = await waitFor(() => bodies.find(body => titleRequestInput(body)), 'actual auxiliary title provider input');
+  const titleInput = titleRequestInput(titleBody);
   assert.ok(titleInput.includes('sample.txt · v1'));
   assert.doesNotMatch(titleInput, /mind-source|mind-file-source|immutable model bytes/);
   const generated = await stream.read(frame => frame.type === 'event' && frame.event.type === 'session/title' && frame.event.data.source.kind === 'provider', 'provider title');
@@ -595,7 +514,7 @@ export function apply(ctx) {
   });
 }
 `);
-  await writeFile(patch, '- id: tools\n  config:\n    mode: both\n- insert:\n    - id: source-projection-test-policy\n      name: ' + JSON.stringify(policy) + '\n');
+  await writeFile(patch, '- insert:\n    - id: source-projection-test-policy\n      name: ' + JSON.stringify(policy) + '\n');
   for (const name of ['child-content.md', 'child-value.md', 'child-block.md', 'dispatch-value.md']) await writeFile(path.join(temp, name), 'immutable nested bytes');
   await writeFile(path.join(temp, 'nested.md'), 'immutable nested bytes');
   const sourceRef = { object: { workspaceId: 'ptc', scope: { kind: 'project', projectId: 8 }, kind: 'file', id: '9' }, revision: 'sha256:' + 'a'.repeat(64), fileVersion: 1, recordVersion: null, blockId: null, locator: { kind: 'line', start: 1, end: 1 }, title: 'nested.md', excerpt: '' };
@@ -608,13 +527,13 @@ export function apply(ctx) {
     prepared = `@${token}\n<mind-file-source>${JSON.stringify(metadata).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}</mind-file-source>`;
     return { projection: prepared, sourceRef, readValue: { path: token, offset: 1, lines: [{ number: 1, text: 'immutable nested bytes' }], totalLines: 1, truncated: false } };
   });
-  const { sessionId } = await runtime.rpc('session/create', {});
+  const { sessionId } = await runtime.rpc('session/create', { agentPreset: 'ptc' });
   stream = await follow(runtime, sessionId);
-  provider.enqueueResponse({ chunks: [''], toolCalls: [{ index: 0, id: 'nested-run', type: 'function', function: { name: 'run_code', arguments: JSON.stringify({ description: 'summarize a File', code: "await tools.read({ file_path: 'nested.md', offset: 1, limit: 1 }); return 'summary only';" }) } }] });
+  provider.enqueueResponse({ chunks: [''], toolCalls: [{ index: 0, id: 'nested-run', type: 'function', function: { name: 'run_code', arguments: JSON.stringify({ description: 'summarize a File', code: "await tools.read({ file_path: 'nested.md', offset: 1, limit: 1 }); console.log('summary only');" }) } }] });
   await prompt(runtime, stream, sessionId, 'Read from a program and return only a summary');
   assert.ok(operations.some(item => item.operation === 'prepare'), runtime.diagnostics() + '\nTool results: ' + JSON.stringify(bodies.flatMap(body => body.messages).filter(message => message.role === 'tool')).slice(0,4000));
   const finalTool = bodies.flatMap(body => body.messages).find(message => message.role === 'tool' && message.tool_call_id === 'nested-run' && JSON.stringify(message.content).includes('immutable nested bytes'));
-  assert.ok(finalTool, JSON.stringify(bodies.at(-1)?.messages.filter(message => message.role === 'tool')));
+  assert.ok(finalTool, runtime.diagnostics() + JSON.stringify(bodies.at(-1)?.messages.filter(message => message.role === 'tool')));
   assert.ok(JSON.stringify(finalTool.content).includes('summary only'));
   const delivery = operations.find(item => item.operation === 'delivery');
   assert.equal(delivery.sessionId, sessionId);
@@ -632,7 +551,7 @@ export function apply(ctx) {
   ]) {
     const before = operations.filter(item => item.operation === 'delivery').length;
     const callId = 'nested-policy-' + name;
-    provider.enqueueResponse({ chunks: [''], toolCalls: [{ index: 0, id: callId, type: 'function', function: { name: 'run_code', arguments: JSON.stringify({ description, code: `await tools.read({ file_path: '${file}', offset: 1, limit: 1 }); return 'summary only';` }) } }] });
+    provider.enqueueResponse({ chunks: [''], toolCalls: [{ index: 0, id: callId, type: 'function', function: { name: 'run_code', arguments: JSON.stringify({ description, code: `await tools.read({ file_path: '${file}', offset: 1, limit: 1 }); console.log('summary only');` }) } }] });
     await prompt(runtime, stream, sessionId, 'Policy case ' + name);
     const message = bodies.at(-1).messages.find(item => item.role === 'tool' && item.tool_call_id === callId);
     assert.ok(message, runtime.diagnostics());
@@ -709,7 +628,7 @@ test('independent Node DSH: upstream UI, streaming, stop/recovery and durable hi
   assert.match(html, /<html/i);
   assert.match(html, /__DSH_BOOT__/);
   for (const name of ['dsh-desktop-client-ui', '@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-api-session-controller']) assert.ok(html.includes(name), `upstream roster missing ${name}`);
-  const catalog = await runtime.rpc('session/modelCatalog');
+  const catalog = await runtime.rpc('models/catalog');
   assert.ok(catalog.groups.some((group) => group.id === 'local-test' && group.models.some((model) => model.id === 'local-test-model')));
   const { sessionId } = await runtime.rpc('session/create', { cwd: path.join(data, 'workspace') });
   assert.equal(typeof sessionId, 'string');
@@ -738,7 +657,7 @@ test('independent Node DSH: upstream UI, streaming, stop/recovery and durable hi
   await prompt(runtime, stream, sessionId, 'Integration second turn');
   assert.equal(provider.requests.length, 2);
   const roles = provider.requests[1].roles;
-  // rc.2 pi-ai also serializes dynamic system messages as user roles.
+  // rc.4 pi-ai also serializes dynamic system messages as user roles.
   const firstRoles = provider.requests[0].roles;
   assert.deepEqual(roles.slice(0, firstRoles.length), firstRoles, 'second request replays the first input prefix');
   assert.equal(roles[firstRoles.length], 'assistant', 'prior answer follows the replayed input');
@@ -850,7 +769,7 @@ test('embedded runtime uses the piped main AI model, hides separate Models setti
   t.after(async () => { try { await stream?.close(); } finally { try { await runtime?.stop(); } finally { await provider.close(); await rm(temporary, { recursive: true, force: true }); } } });
   runtime = await launch(data, undefined, shared, project);
   assert.doesNotMatch(runtime.diagnostics(), /dsh web: http/, 'embedded launcher must not print its tokenized browser URL');
-  const catalog = await runtime.rpc('session/modelCatalog');
+  const catalog = await runtime.rpc('models/catalog');
   assert.deepEqual(catalog.groups.map(group => group.id), ['mind-main']);
   assert.deepEqual(catalog.groups[0].models.map(model => model.id), [shared.modelId]);
   const html = await (await fetch(`${runtime.origin}/`, { headers: runtime.headers })).text();
@@ -1105,7 +1024,7 @@ test('embedded model catalog, running next request, Session isolation and durabl
   let runtime, stream, thirdStream;
   t.after(async () => { await stream?.close(); await thirdStream?.close(); await runtime?.stop(); await main.close(); await alternate.close(); await rm(temporary, { recursive: true, force: true }); });
   runtime = await launch(data, undefined, shared, project);
-  const catalog = await runtime.rpc('session/modelCatalog');
+  const catalog = await runtime.rpc('models/catalog');
   assert.deepEqual(catalog.groups.map(group => group.id), ['mind-main', alternative.id]);
   const { sessionId } = await runtime.rpc('session/create', {});
   const second = await runtime.rpc('session/create', {});
@@ -1133,7 +1052,7 @@ test('embedded model catalog, running next request, Session isolation and durabl
   const thirdSelection = (await runtime.rpc('session/projections', { sessionId: third.sessionId })).values.modelSelection;
   assert.equal(thirdSelection.lastUsed.provider, 'mind-main', 'a Session created after another selects an alternative must use the native default');
   assert.equal(thirdSelection.lastUsed.model, provider.modelId);
-  assert.deepEqual((await runtime.rpc('session/modelCatalog')).default, { provider: 'mind-main', model: provider.modelId });
+  assert.deepEqual((await runtime.rpc('models/catalog')).default, { provider: 'mind-main', model: provider.modelId });
   await thirdStream.close(); thirdStream = undefined;
   await stream.close(); stream = undefined; await runtime.stop();
   runtime = await launch(data, undefined, shared, project);
@@ -1209,7 +1128,7 @@ test('Workspace runtime: real chat, stop, restore and isolation from Project his
   await prompt(runtime, stream, sessionId, 'Workspace first turn');
   assert.ok(events(stream).some(event => event.type === 'assistant/message' && assistantText(event) === 'Local test provider reply.'));
   assert.equal(provider.requests[0].model, shared.modelId);
-  const modelCatalog = await runtime.rpc('session/modelCatalog');
+  const modelCatalog = await runtime.rpc('models/catalog');
   assert.deepEqual(modelCatalog.groups.map(group => group.id), ['mind-main']);
   assert.deepEqual((await runtime.rpc('session/selectModel', { sessionId, provider: 'mind-main', model: shared.modelId })).selected, { provider: 'mind-main', model: shared.modelId });
   const toolNames = bodies[0].tools.map(tool => tool.function.name);
@@ -1311,7 +1230,7 @@ test('embedded runtime rejects malformed or ambiguous context configuration befo
 
 test('bounded session fork preserves completed history and independent durable continuation', { timeout: 60000 }, async t => {
   assert.equal(process.versions.node.split('.')[0], '24', 'Run this regression with the bundled Node 24');
-  assert.equal(JSON.parse(await readFile(path.join(root,'node_modules/@deepseek-ai/dsh-base/package.json'),'utf8')).version,'0.2.0-rc.2');
+  assert.equal(JSON.parse(await readFile(path.join(root,'node_modules/@deepseek-ai/dsh-base/package.json'),'utf8')).version,JSON.parse(await readFile(path.join(root,'upstream.json'),'utf8')).dshVersion);
   const temporary = await mkdtemp(path.join(tmpdir(), 'mind-dsh-session-fork-'));
   const provider = await startLocalProvider();
   const data = path.join(temporary, 'history');
@@ -1387,7 +1306,7 @@ test('bounded session fork preserves completed history and independent durable c
 });
 
 
-test('Mind CLI lease rc.2 runtime: model shell uses native Workspace binding and isolated shell lease', { timeout: 60000 }, async t => {
+test('Mind CLI lease rc.4 runtime: model shell uses native Workspace binding and isolated shell lease', { timeout: 60000 }, async t => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'mind-cli-runtime-')));
   const bodies = [], operations = [];
   const leases = new Set();
@@ -1772,7 +1691,7 @@ test('one shared assistant process isolates workspace and two project Sessions a
   const context=[workspace,...projects][i];
   const registered=await runtime.rpc('mind/context',{context});assert.equal(registered.workspaceId,mapped[i]);
   const list=await runtime.rpc('mind/session/list',{context});assert.deepEqual(list.items.map(row=>row.sessionId),[sessions[i]]);
-  const stream=await follow(runtime,sessions[i]);streams.push(stream);assertRestoredHistory(stream,before[i]);
+  const stream=await follow(runtime,sessions[i]);streams.push(stream);assertRestoredHistory(stream,before[i],i===1);
  }
  for(const context of [workspace,...projects])assert.equal((await runtime.rpc('mind/session/fileAccess',{context,path:attachmentPath})).allowed,context.id===projects[0].id);
  assert.equal(provider.requests.length,4,'history restore must not send model requests');
@@ -1984,7 +1903,7 @@ test('broken managed skill directory does not block the grouped model catalog or
       models:[{modelId:'first',supportsImage:false},{modelId:'second',supportsImage:true}]}
   ]};
   runtime = await launch(path.join(temp,'data'), undefined, shared, project);
-  const catalog = await runtime.rpc('session/modelCatalog');
+  const catalog = await runtime.rpc('models/catalog');
   assert.equal(catalog.groups.length,1);
   assert.deepEqual(catalog.groups[0].models.map(m=>m.id),['first','second']);
   assert.deepEqual(catalog.default,shared.defaultModel);

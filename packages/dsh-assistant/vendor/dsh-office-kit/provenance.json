@@ -1,0 +1,15 @@
+{
+  "package": "@deepseek-ai/dsh-office-kit",
+  "version": "0.3.0-rc.4",
+  "repository": {
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "type": "git",
+    "directory": "packages/document/office-kit"
+  },
+  "archive": "https://registry.npmjs.org/@deepseek-ai/dsh-office-kit/-/dsh-office-kit-0.3.0-rc.4.tgz",
+  "integrity": "sha512-C++s5J/a3mQNCYLpOh0bZ5k/ligiRW2ZuKg0I1XbFp7aNV6lY2qIVLGoP5t4xtS7QSBDAP0mmx4KgHXiASdVYA==",
+  "files": {
+    "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+    "lib/typert.remote-client.js": "98163c73e982f536444fb7d5591decdc284ee9c1d68153701e0be086a0ee31eb"
+  }
+}

@@ -2,31 +2,40 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot';
-import { generateSessionTitleWithLlm, resolveSessionTitleLlmConfig } from '@deepseek-ai/dsh-session-title-llm';
+import { apply as installFirstPrompt } from '@deepseek-ai/dsh-session-title-first-prompt-llm';
 import { sharedModelPatches } from '../scripts/shared-model.mjs';
 
 const provider = { name: 'Synthetic main', modelId: 'synthetic-model', baseUrl: 'https://example.test/v1', supportsImage: false };
 const base = loadOverlayPatches('title-test', fileURLToPath(new URL('../node_modules/@deepseek-ai/dsh-base/cordis.patch.yml', import.meta.url)));
 const upstream = base.flatMap(patch => patch.insert ?? []).find(row => row.id === 'session-title-llm').config;
-const config = resolveSessionTitleLlmConfig(sharedModelPatches(provider).find(row => row.id === 'session-title-llm')?.config ?? upstream);
+const config = (sharedModelPatches(provider).find(row => row.id === 'session-title-llm')?.config ?? upstream);
 
 async function generate(text, thinkingTokens = 0, { calls = [], appended = [] } = {}) {
   const messages = [{ seq: 8, text }];
-  const ctx = { llm: { async *stream(options) {
-    calls.push(options);
-    if (thinkingTokens) yield { type: 'reasoning-delta', index: 0, text: 'Synthetic private reasoning' };
-    if (options.maxTokens <= thinkingTokens) {
-      yield { type: 'finish', reason: { kind: 'max-tokens' } };
-      return;
-    }
-    yield { type: 'text-delta', index: 1, text: '项目会话联动验收' };
-    yield { type: 'finish', reason: { kind: 'stop' } };
-  } } };
+  let titleProvider;
+  const ctx = {
+    sessionTitle: { register(value) { titleProvider = value; } },
+    llm: { async prepareCall(route, signal, prepare) {
+      signal.throwIfAborted();
+      return { config: prepare(route, {}), async *stream(options) {
+          calls.push(options);
+          if (thinkingTokens) yield { type: 'reasoning-delta', index: 0, text: 'Synthetic private reasoning' };
+          if (options.maxTokens <= thinkingTokens) {
+            yield { type: 'finish', reason: { kind: 'max-tokens' } };
+            return;
+          }
+          yield { type: 'text-delta', index: 1, text: '项目会话联动验收' };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+      } };
+    } },
+  };
+  installFirstPrompt(ctx, config);
+  assert.equal(titleProvider.automatic, 'first-prompt');
   const request = {
     session: { id: 'synthetic-session', append(type, data) { appended.push({ type, data }); } },
     messages, route: { provider: 'mind-main', model: provider.modelId }, signal: new AbortController().signal,
   };
-  const result = await generateSessionTitleWithLlm(ctx, config, request, messages, 'session-title-first-prompt-llm');
+  const result = await titleProvider.generate(request);
   return { result, calls, appended, messages };
 }
 

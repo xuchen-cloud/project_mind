@@ -17,8 +17,7 @@ function fixture(t, execute, { realPrompt = false } = {}) {
   const ctx = new Context();
   ctx.provide('sessionController', { async list() { return { items: [{ sessionId: 'a', cwd: context.directory }, { sessionId: 'b', cwd: context.directory }, { sessionId: 'foreign', cwd: '/other' }] }; } });
   const prompts = [];
-  if (realPrompt) new SystemPrompt(ctx, {});
-  else ctx.provide('systemPrompt', { section(value) { prompts.push(value); return () => {}; }, getSectionOrder() { return 10200; } });
+  if (!realPrompt) ctx.provide('systemPrompt', { section(value) { prompts.push(value); return () => {}; }, getSectionOrder() { return 10200; } });
   const calls = [];
   const bridge = { async request(value) { calls.push(value); if (value.operation === 'cliLeaseOpen') return { leaseId: `lease-${calls.length}`, token: `secret-${value.sessionId}-${calls.length}` }; } };
   const executions = [];
@@ -241,6 +240,8 @@ test('shared runtime resolves prompt and shell CLI facts independently for each 
 test('effective prompt gives existing, new and resumed Project/Workspace Sessions isolated scratch paths on every step', async t => {
   const { installMindCli } = await binding();
   const f = fixture(t, () => { throw new Error('prompt assembly must not execute tools'); }, { realPrompt: true });
+  f.ctx.provide('sessionProjections', { register: definition => ({ stateOf: () => definition.init() }) });
+  await f.ctx.plugin(SystemPrompt, {});
   const workspace = { kind: 'workspace', directory: '/workspace/Team ${literal} space' };
   const contexts = new Map([[context.directory, { ...context, cli }], [workspace.directory, workspace]]);
   const registry = {
