@@ -182,7 +182,7 @@ fn parse_command_options(args: &[String], contacts: bool, command: &str) -> Agen
             cursor += 1;
             continue;
         }
-        let schedule_field = if matches!(command,"schedule.create"|"schedule.update") {match flag {
+        let schedule_field = if matches!(command,"schedule.create"|"schedule.update"|"schedule.preview") {match flag {
             "--start-date" => Some("startDate"), "--time" => Some("time"), "--repeat" => Some("repeat"),
             "--interval" => Some("interval"), "--weekdays" => Some("weekdays"),
             "--day-of-month" => Some("dayOfMonth"), "--session-id" => Some("sessionId"),
@@ -384,6 +384,23 @@ fn read_text_file(path: &str, flag: &'static str) -> AgentResult<String> {
         .map_err(|_| AgentError::new(ErrorCode::InvalidArgument,format!("Cannot read {flag}")))?;
     if bytes.len() as u64 > MAX_INPUT_BYTES { return Err(AgentError::new(ErrorCode::InvalidArgument,format!("{flag} exceeds 2 MiB"))); }
     cli_encoding::decode_utf8(&bytes).map(str::to_owned)
+}
+
+fn markdown_blocks(o: &Options, bridge: &mut impl CliBridge, rid: &str) -> AgentResult<Vec<Value>> {
+    let markdown = match (o.field("--markdown"), o.field("--markdown-file")) {
+        (Some(text), None) => text.to_owned(),
+        (None, Some(path)) => read_text_file(path, "--markdown-file")?,
+        _ => return Err(invalid("Choose --markdown or --markdown-file")),
+    };
+    let (workspace, connection) = required_connection(o)?;
+    let params = bounded_generated_params(json!({"scope":scoped(o)?,"markdown":markdown}))?;
+    let method = "record.markdown.blocks";
+    registry::validate(method, &params)?;
+    let mut data = bridge.call(workspace, connection, method, params, rid)?;
+    match data["blocks"].take() {
+        Value::Array(blocks) if !blocks.is_empty() => Ok(blocks),
+        _ => Err(AgentError::new(ErrorCode::RuntimeIncompatible, "Expected nonempty Markdown blocks")),
+    }
 }
 
 fn bounded_generated_params(params: Value) -> AgentResult<Value> {
@@ -660,7 +677,7 @@ fn capabilities_data(verbose: bool) -> Value {
 fn doctor_data(workspace: &Path, status: Value, verbose: bool) -> Value {
     let mut data = json!({"connected": true, "binding": status["binding"],
         "workspacePath": workspace, "authorization": status["authorization"],
-        "executionMode": status["executionMode"]});
+        "executionMode": status["executionMode"], "currentSession": status["currentSession"]});
     if verbose { data["bridgeMethods"] = json!(registry::registered_methods()); }
     data
 }
@@ -771,6 +788,7 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
         ["source", "search", ..] => ("source.search", &args[2..]),
         ["source", "read", ..] => ("source.read", &args[2..]),
         ["reference", "list", ..] => ("reference.list", &args[2..]),
+        ["record", "markdown", "blocks", ..] => ("record.markdown.blocks", &args[3..]),
         ["record", "blocks", "get", ..] => ("record.blocks.get", &args[3..]),
         ["record", "get", ..] => ("record.get", &args[2..]),
         ["record", "create", "preview", ..] => ("record.create.preview", &args[3..]),
@@ -791,6 +809,8 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
         ["file", "download", ..] => ("file.bytes.read", &args[2..]),
         ["file", "list", ..] => ("file.list", &args[2..]),
         ["session", "list", ..] => ("session.list", &args[2..]),
+        ["schedule", "preview", ..] => ("schedule.preview", &args[2..]),
+        ["schedule", "receipt", ..] => ("schedule.receipt", &args[2..]),
         ["schedule", "list", ..] => ("schedule.list", &args[2..]),
         ["schedule", "create", ..] => ("schedule.create", &args[2..]),
         ["schedule", "pause", ..] => ("schedule.pause", &args[2..]),
@@ -828,6 +848,10 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             return response(request_id(), Err(invalid("Unknown command; see mind --help")));
         }
     };
+    if command == "record.patch" && option_args.iter().any(|s| s == "--then")
+        && !option_args.iter().any(|s| matches!(s.as_str(), "--help" | "-h")) {
+        return cli_blocks::mixed(option_args, bridge);
+    }
     let mut options = match parse_command_options(option_args, false, command) {
         Ok(options) => options,
         Err(error) => return response(request_id(), Err(error)),
@@ -849,6 +873,21 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             options.json = true;
         }
         match command {
+            "schedule.preview" | "schedule.receipt" if options.input_file.is_none() =>
+                return cli_schedule::read(command, options, bridge),
+            "record.markdown.blocks" if options.input_file.is_none() => {
+                let rid = request_id();
+                let result = (|| {
+                    if positional || options.flags.iter().any(|f| !matches!(f.as_str(),
+                        "--workspace" | "--connection" | "--workspace-scope" | "--project" | "--markdown" | "--markdown-file" | "--json")) {
+                        return Err(invalid("Use --markdown or --markdown-file with a single scope"));
+                    }
+                    cli_convenience::environment(&mut options, "record.get", |k| std::env::var(k).ok())?;
+                    let blocks = markdown_blocks(&options, bridge, &rid)?;
+                    Ok(if options.json { json!({"blocks":blocks}) } else { json!({"blockCount":blocks.len()}) })
+                })();
+                return response(rid, result);
+            }
             "schedule.create" | "schedule.update" | "schedule.run" | "schedule.delete" | "schedule.pause" | "schedule.resume"
                 if positional || shorthand || matches!(command, "schedule.pause" | "schedule.resume") =>
                 return cli_schedule::run(command, options, bridge, output),
@@ -1281,6 +1320,13 @@ fn run_single(command: &str, mut options: Options, bridge: &mut impl CliBridge, 
         } else {
             bridge.call(workspace, connection, method, params, &request_id)?
         };
+        if command == "schedule.list" && !options.json {
+            let mut data = data;
+            if let Some(tasks) = data.as_array_mut() {
+                for task in tasks.iter_mut().filter_map(Value::as_object_mut) { task.remove("prompt"); }
+            }
+            return Ok(data);
+        }
         if command == "doctor" {
             return Ok(doctor_data(workspace, data, options.verbose));
         }
@@ -1595,7 +1641,7 @@ mod tests {
                 } else {
                     assert_eq!(data, json!({"connected":true,"binding":{"workspaceId":"bound-workspace","generation":"g"},
                         "workspacePath":canonical,"authorization":{"workspaceContent":false,"projectIds":[7],"operations":["source.read"],"objectKeys":object_keys},
-                        "executionMode":mode}));
+                        "executionMode":mode,"currentSession":null}));
                     compact = Some(data);
                 }
             }

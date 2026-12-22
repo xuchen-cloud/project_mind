@@ -43,7 +43,9 @@ pub(super) fn field(command: &str, flag: &str) -> Option<Field> {
             | "record.list",
             "--tag-ids",
         )
-        | ("record.create", "--code-language")
+        | ("record.patch", "--copy-block" | "--heading-level")
+        | ("record.create" | "record.patch", "--code-language")
+        | ("record.patch" | "record.markdown.blocks", "--markdown" | "--markdown-file")
         | ("search" | "source.search" | "record.query" | "file.query", "--select")
         | ("knowledge.get", "--view")
         | ("knowledge.get" | "context.overview.get", "--sections")

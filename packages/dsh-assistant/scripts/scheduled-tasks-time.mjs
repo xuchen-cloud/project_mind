@@ -52,3 +52,10 @@ export function occurrences(rule,zone,now) {
  }
  return {latest:latest===null?null:new Date(latest).toISOString(),next:next===null?null:new Date(next).toISOString()};
 }
+
+export function localInstant(at,zone) {return Temporal.Instant.from(at).toZonedDateTimeISO(zone).toString({timeZoneName:'never'});}
+export function previewOccurrences(rule,timeZone,now=Date.now()) {
+ let cursor=now;const result=[];
+ for(let i=0;i<5;i++){const at=occurrences(rule,timeZone,cursor).next;if(!at)throw new Error('Invalid schedule recurrence');result.push({at,local:localInstant(at,timeZone)});cursor=Date.parse(at);}
+ return {timeZone,occurrences:result};
+}

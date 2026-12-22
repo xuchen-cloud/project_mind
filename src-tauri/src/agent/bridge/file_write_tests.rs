@@ -572,3 +572,6 @@ async fn actual_cli_creates_chinese_binary_replays_identity_and_downloads_exact_
     let undone = run(["operation","undo",op,"--base-revision","3","--request-id","text-4"].into_iter().map(String::from).collect()).await;
     assert!(undone["data"]["operation"]["operationId"].is_string());
 }
+
+#[path = "schedule_cli_tests.rs"]
+mod schedule_cli_tests;

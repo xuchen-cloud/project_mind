@@ -794,3 +794,18 @@ fn keychain_migration_reopens_native_session_and_preserves_original_receipt() {
     assert!(ensure_grant(&db, &binding, None, &store).is_err());
     assert_eq!(store.load(&id).unwrap(), token);
 }
+
+#[test]
+fn status_identity_is_bound_to_one_verified_lease() {
+    use crate::agent::models::Scope;
+    let control = EmbeddedCliControl::default();
+    for (id, scope) in [("workspace-session", Scope::Workspace), ("project-session", Scope::Project {project_id: 7})] {
+        let opened = control.open_session("read-only", id, scope.clone()).unwrap();
+        let token = opened["token"].as_str().unwrap();
+        let lease = control.authorize(token, "connection.status").unwrap();
+        assert_eq!(lease.current_session, json!({"sessionId":id,"scope":scope}));
+        assert!(control.authorize(token, "schedule.create").is_err());
+        control.close(opened["leaseId"].as_str().unwrap()).unwrap();
+        assert!(control.authorize(token, "connection.status").is_err());
+    }
+}

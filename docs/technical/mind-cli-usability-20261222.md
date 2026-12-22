@@ -98,3 +98,24 @@ Token 使用 `gpt-tokenizer@3.4.0` 的 `o200k_base`，按实际 stdout 加 stder
 - `node --test scripts/cli-usability.test.mjs` 通过 35 项。DSH 0.3.0-rc.4 下 `mind-cli`、`mind-cli-shell`、`skills`、`scheduled-tasks`、`session-inventory`、`context-session-reads` 共通过 78 项。两组各跳过 2 项 PowerShell 用例，本机未提供 pwsh。未验证 Windows 真机或 GUI。
 
 - 从锁文件准备全新 DSH 生产包后，运行 `dsh_model::tests::staged_distribution_validates` 通过，实际启动工具并读取模型容量。内置 Skill 格式检查及 95 处本地链接和锚点检查通过。
+
+## 第四轮混合补丁和定时任务
+
+### 范围与验收
+
+- [#363](https://github.com/xuchen-cloud/project_mind/issues/363) 复用 #337 的命令入口、原生 Markdown 转换、块读取、授权和版本条件。在同一记录上用 `--then` 串联替换、删除、插入、追加和行内追加，支持文件、标准输入和复制原生块。目标是一次预览或一次原子提交，保留原 JSON 输入。跨记录写入仍使用顺序批处理。
+- [#244](https://github.com/xuchen-cloud/project_mind/issues/244) 复用现有 Session 清单、执行租约与持久化调度器。验收包括最小输入、范围隔离、只读权限、触发时间、回执、重启幂等和错误分类。手动执行沿用 #243 的实现。只使用隔离工作区和本地测试模型，不运行用户已有任务。
+
+### 调用成本与边界
+
+- 一个命令、一个连接。已知替换块哈希时，字面替换、Markdown 追加和复制块插入组合只需一次转换、一次源块读取和一次最终提交。省略哈希时，替换、删除和行内追加各自按基线读取对应块。目标、锚点和追加位置不能重复。复制只读同一范围内的一个块，去除嵌套身份后由原生编辑器分配新身份。单个 Markdown 输入上限 1 MiB，最终请求上限 2 MiB，最多 100 项。
+- `record query` 保持短命中。按行看 `record preview ID --line N --limit 3`，按块看 `record blocks get ID BLOCK`。提取后再提交时如发生版本冲突，先检查原操作回执和现有内容，重新确认基线。
+- `schedule preview` 和 `schedule receipt RID` 各发一次只读业务请求。预览只计算未来五次触发，回执只返回请求、任务、操作和状态。列表和创建、手动执行的简写默认省略提示词，`--json` 保留完整任务。旧数据没有记录的创建时间、请求标识等字段保留空值。外部连接不推断当前会话。
+- [块编辑指南](../../packages/dsh-assistant/skills/project-mind-cli/references/blocks.md) 和[定时任务指南](../../packages/dsh-assistant/skills/project-mind-cli/references/scheduled-tasks.md) 给出完整命令，区分计划时间和投递时间、业务去重键和写请求 ID、持久化和 AI 完成状态。
+
+### 验证记录
+
+- 在 `6e8ec878` 基线和本轮改动上构建真实 `mind`。Rust Bridge、租约及定时任务测试首轮 267 项通过，补充输出和传输错误处理后复测相关范围 190 项通过，范围有重叠。另行运行原生凭据、文档 worker、CLI 到 Node 的调度链路及生产包校验。
+- 重现真实链路时，在 `src-tauri` 目录设置 `PROJECT_MIND_TEST_CLI="$PWD/target/debug/mind"`，运行 `cargo test --locked --lib -- --ignored real_local_credentials_client_roundtrip actual_cli_schedules_persist_and_replay_after_runtime_restart --test-threads 1`。需要已准备的原生文档资源、Node 和 DSH 依赖。
+- `node --test scripts/cli-usability.test.mjs` 通过 37 项。第三轮同范围 DSH 专项通过 82 项，两组各跳过 2 个缺少 pwsh 的可选用例。DSH 运行时集成通过 7 项，覆盖本地模型投递和真实 CLI 创建。前端定时任务面板和块补丁测试分别通过 17 和 4 项。未做 Windows 真机或图形界面验收。
+- 对锁文件安装的生产分发包校验调度模块及 Skill 文件一致性，`staged_distribution_validates` 通过。Skill 格式及 Skill 和 Agent README 内 89 处相对链接与锚点通过检查。

@@ -10,7 +10,10 @@ export function validateTaskInput(task) {
  validateRule(task.rule);return task;
 }
 export function validateStoredTask(task) {
- exact(task,['title','prompt','sessionId','rule','enabled','id','timeZone','nextRunAt','lastRunAt','lastError','pending']);
+ exact(task,['title','prompt','sessionId','rule','enabled','id','timeZone','nextRunAt','lastRunAt','lastError','pending','createdAt','creationRequestId','lastMutationRequestId','nextRunAtLocal']);
+ if(task.nextRunAtLocal!==undefined&&task.nextRunAtLocal!==null&&(typeof task.nextRunAtLocal!=='string'||!task.nextRunAt||Date.parse(task.nextRunAtLocal)!==Date.parse(task.nextRunAt)))throw new Error('Invalid local next run');
+ if(task.createdAt!==undefined&&task.createdAt!==null&&!instant(task.createdAt))throw new Error('Invalid scheduled task creation time');
+ if(['creationRequestId','lastMutationRequestId'].some(key=>task[key]!==undefined&&task[key]!==null&&!requestIdentity(task[key])))throw new Error('Invalid schedule request identity');
  const {title,prompt,sessionId,rule,enabled}=task;validateTaskInput({title,prompt,sessionId,rule,enabled});
  if(!id(task.id)||typeof task.timeZone!=='string'||!(/^[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)*$/.test(task.timeZone))||[task.nextRunAt,task.lastRunAt].some(at=>at!==null&&!instant(at))||task.lastError!==null&&typeof task.lastError!=='string'||!task.enabled&&task.nextRunAt!==null)throw new Error('Invalid scheduled task state');
  new Intl.DateTimeFormat('en',{timeZone:task.timeZone});
@@ -29,8 +32,13 @@ export function validateStore(store) {
  if(store.requests!==undefined){
   if(!object(store.requests))throw new Error('Invalid scheduled task receipts');
   for(const [key,receipt] of Object.entries(store.requests)){
-   exact(receipt,['hash','value']);if(!requestIdentity(key)||typeof receipt.hash!=='string'||!/^[a-f0-9]{64}$/.test(receipt.hash))throw new Error('Invalid scheduled request receipt');
+   exact(receipt,['hash','value','taskId','operation','status']);if(!requestIdentity(key)||typeof receipt.hash!=='string'||!/^[a-f0-9]{64}$/.test(receipt.hash))throw new Error('Invalid scheduled request receipt');
    if(receipt.value!==null)validateStoredTask(receipt.value);
+   if('operation' in receipt||'status' in receipt||'taskId' in receipt){
+    if(!['create','update','run','delete'].includes(receipt.operation)||!id(receipt.taskId)
+     ||receipt.status!==(receipt.operation==='run'?'delivered':'persisted')
+     ||(receipt.operation==='delete'?receipt.value!==null:receipt.value?.id!==receipt.taskId))throw new Error('Invalid schedule receipt metadata');
+   }
   }
  }
  return store;

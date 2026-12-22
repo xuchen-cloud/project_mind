@@ -316,7 +316,7 @@ impl<'a, S: BoundRecordStore, W: DocumentUtility> RecordDocumentService<'a, S, W
         }
         Self::authorize_connection_scope(request, binding, db, scope)
     }
-    async fn create_projection(
+    pub(crate) async fn create_projection(
         &self,
         request: &RequestContext,
         method: &str,

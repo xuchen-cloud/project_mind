@@ -224,7 +224,7 @@ async fn real_socket_uses_native_projects_and_live_grant_checks() {
         "binding":binding,
         "authorization":{"workspaceContent":false,"projectIds":[included.id],
             "operations":grant.operations,"objectKeys":null},
-        "executionMode":null,
+        "executionMode":null, "currentSession":null,
     }));
     assert!(!status.to_string().contains(TOKEN));
     let invalid_status = post(port, "/v1/call", call(instance, &grant.id, &binding,
@@ -1154,6 +1154,56 @@ async fn real_local_credentials_client_roundtrip() {
             assert!(output.status.success(), "{output:?}");
             String::from_utf8(output.stdout).unwrap()
         };
+        // Mixed ordered Markdown/copy operations resolve against one captured head.
+        let converted: Value = serde_json::from_str(&read(&["record", "markdown", "blocks", "--markdown", "**Bold**", "--json"])).unwrap();
+        let block = &converted["data"]["blocks"][0];
+        assert!(block["attrs"].get("blockId").is_none());
+        assert_eq!(block["content"][0]["marks"][0]["type"], "bold");
+        let mixed: Value = serde_json::from_str(&read(&["record", "create", "--title", "Mixed patch fixture",
+            "--body", "First paragraph\n\nSecond paragraph", "--request-id", "cli-mixed-create", "--json"])).unwrap();
+        let mixed_id = mixed["data"]["result"]["target"]["recordId"].as_i64().unwrap().to_string();
+        let before: Value = serde_json::from_str(&read(&["record", "blocks", "get", &mixed_id, "--json"])).unwrap();
+        let items = before["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let a = items[0]["node"]["attrs"]["blockId"].as_str().unwrap();
+        let b = items[1]["node"]["attrs"]["blockId"].as_str().unwrap();
+        let base = before["data"]["headRevision"].as_i64().unwrap();
+        let base_text = base.to_string();
+        let copy = format!("{mixed_id}:{a}");
+        let mut patch = vec!["record", "patch", &mixed_id, "--base-revision", &base_text,
+            "--replace-block", a, "--markdown", "## Heading", "--then",
+            "--append-block", "--markdown", "- task\n- note", "--then",
+            "--insert-after", b, "--copy-block", &copy, "--json"];
+        let mut preview_args = patch.clone(); preview_args.push("--dry-run");
+        let preview: Value = serde_json::from_str(&read(&preview_args)).unwrap();
+        assert!(preview["data"].is_object());
+        let unchanged: Value = serde_json::from_str(&read(&["record", "blocks", "get", &mixed_id, "--json"])).unwrap();
+        assert_eq!(unchanged["data"], before["data"]);
+        patch.extend(["--request-id", "cli-mixed-apply"]);
+        let applied: Value = serde_json::from_str(&read(&patch)).unwrap();
+        assert_eq!(applied["data"]["result"]["afterRevision"], base + 1);
+        let after: Value = serde_json::from_str(&read(&["record", "blocks", "get", &mixed_id, "--json"])).unwrap();
+        assert_eq!(after["data"]["headRevision"], base + 1);
+        let nodes = after["data"]["items"].as_array().unwrap();
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(nodes[0]["node"]["type"], "heading");
+        let serialized = after.to_string();
+        for text in ["Heading", "Second paragraph", "First paragraph", "task", "note"] {
+            assert!(serialized.contains(text), "{after}");
+        }
+        let next_base = (base + 1).to_string();
+        let output = std::process::Command::new(&binary)
+            .args(["record", "patch", &mixed_id, "--base-revision", &next_base,
+                "--append-block", "--markdown", "must not persist", "--then",
+                "--insert-after", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--markdown", "invalid", "--request-id", "cli-mixed-invalid", "--json"])
+            .arg("--project").arg(project_id.to_string()).arg("--workspace").arg(&workspace)
+            .arg("--connection").arg(&connection)
+            .env("PROJECT_MIND_APP_DATA_DIR", data_home.join(crate::APP_IDENTIFIER))
+            .env_remove("PROJECT_MIND_CLI_DISCOVERY").env_remove("PROJECT_MIND_CLI_TOKEN")
+            .output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let unchanged: Value = serde_json::from_str(&read(&["record", "blocks", "get", &mixed_id, "--json"])).unwrap();
+        assert_eq!(unchanged["data"], after["data"]);
         let todo: Value = serde_json::from_str(&read(&["todo","create","检查发布","--add-child","核对",
             "--child-progress-date","2026-12-22","--request-id","cli-native-child","--json"])).unwrap();
         let parent = todo["data"]["result"]["object"]["id"].as_str().unwrap();
@@ -1184,6 +1234,9 @@ async fn real_local_credentials_client_roundtrip() {
         assert!(!read(&["record", "query", "CLI Markdown"]).contains("附注中文"));
     }).await.unwrap();
 
+    let records_after_both_creates = records_before_create + 2;
+    assert_eq!(handler.db.lock().unwrap()
+        .project_page_get(crate::models::ProjectIdInput { project_id }).unwrap().records.len(), records_after_both_creates);
     let markdown_object = json!({"workspaceId":binding.workspace_id,
         "scope":{"kind":"project","projectId":project_id},"kind":"record","id":markdown_target.record_id.to_string()});
     let original_object = json!({"workspaceId":binding.workspace_id,
@@ -1309,7 +1362,7 @@ async fn real_local_credentials_client_roundtrip() {
     let conflict: Value = serde_json::from_slice(&conflict_output.stdout).unwrap();
     assert_eq!(conflict["error"]["code"], "IDEMPOTENCY_CONFLICT");
     assert_eq!(handler.db.lock().unwrap()
-        .project_page_get(crate::models::ProjectIdInput { project_id }).unwrap().records.len(), records_before_create + 1);
+        .project_page_get(crate::models::ProjectIdInput { project_id }).unwrap().records.len(), records_after_both_creates);
 
     let rejected_request = handler.db.lock().unwrap().agent_connection_authenticate(
         &binding, &grant_id, &token, "keyring-after-revoke",
@@ -1346,7 +1399,7 @@ async fn real_local_credentials_client_roundtrip() {
     {
         let mut db = handler.db.lock().unwrap();
         let page = db.project_page_get(crate::models::ProjectIdInput { project_id }).unwrap();
-        assert_eq!(page.records.len(), records_before_create + 1);
+        assert_eq!(page.records.len(), records_after_both_creates);
         assert_eq!(
             db.agent_connection_operation_for_request(&rejected_request, &binding)
                 .unwrap_err().code,

@@ -59,11 +59,18 @@ bridge 仅监听本机随机端口，发现文件不存 secret。CLI 通过 `--w
 | 文件内容替换 | `mind file patch 9 --old '原文' --new '改文' --expected-version 2 --expected-hash "$HASH" --request-id file-1` |
 | 恢复历史版本 | `mind file restore 9 "$VERSION_ID" --expected-version 3 --expected-hash "$HASH" --request-id file-2` |
 | 撤销操作 | `mind operation undo "$OPERATION_ID" --base-revision 4 --request-id undo-1` |
+| 同一记录原子混合修改 | `mind record patch 44 --base-revision 7 --replace-block "$A" --markdown '## 进展' --then --append-block --copy-block "45:$B" --dry-run` |
+| 查看未来五次触发 | `mind schedule preview --start-date 2027-01-01 --time 09:00 --repeat weekdays` |
+| 核实写请求 | `mind schedule receipt move-1` |
 | 改定时任务 | `mind schedule update "$TASK_ID" --time 09:00 --request-id move-1` |
 | 混合批次 | `mind batch -- record query '进展' :: todo list --status unfinished` |
 | 批量失败恢复 | [短命令与原生 JSONL 输入](../../../packages/dsh-assistant/skills/project-mind-cli/references/batch.md) |
 
 示例 ID 仅供说明。实际写入要选定授权目标和唯一请求 ID，按回执核对。批处理按顺序执行，遇错停止，已提交项保留。每个写入目标继续使用原生鉴权和版本约束。
+
+`record patch` 内的 `--then` 共用同一记录和基线版本，成功后只保存一个版本。每个目标、插入锚点或追加位置只能出现一次。多段追加可用 `--markdown-file -`。确认预览后改用 `--request-id` 提交。
+
+`doctor` 与 `connection status` 的 `currentSession` 由内置执行租约确定。外部连接返回 `null`。定时任务预览和回执使用 `schedule.read`，不会手动执行任务。默认列表省略提示词，`--json` 保留完整任务。创建成功、消息送达和 AI 完成分别验证。详见[定时任务](../../../packages/dsh-assistant/skills/project-mind-cli/references/scheduled-tasks.md)。
 
 ## 当前外部调用范围
 

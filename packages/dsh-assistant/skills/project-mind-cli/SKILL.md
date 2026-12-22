@@ -36,6 +36,8 @@ mind record replace 44 --old 'Mon' --new 'Tue' --base-revision 7 --dry-run
 
 For [Record edits](references/record-file.md#record-text-edits) and [blocks](references/blocks.md) replace `--dry-run` with `--request-id ID` to commit. [Todo and child edits](references/todo.md) and [File patch/restore](references/record-file.md#file-text-patch-restore-and-staged-status) accept flags. [Batch](references/batch.md) separates commands with `::` and stops on failure. Earlier writes persist. Verify receipts and [recover](references/writes.md) before retrying.
 
-[Contacts](references/contacts.md) · [Scheduled Tasks](references/scheduled-tasks.md) · [JSON and PowerShell](references/shell-input.md) · [Binding errors](references/binding.md)
+Use `--then` inside `record patch` for atomic mixed edits. [Scheduled Tasks](references/scheduled-tasks.md) supports `schedule preview` for five future times and `schedule receipt RID` to verify a write without running it.
+
+[Contacts](references/contacts.md) · [JSON and PowerShell](references/shell-input.md) · [Binding errors](references/binding.md)
 
 Offline help via `mind COMMAND --help`, `mind schema METHOD --json` or `mind capabilities --json`.

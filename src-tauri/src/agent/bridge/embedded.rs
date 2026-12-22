@@ -274,12 +274,14 @@ fn workspace_request_with_credentials(
 }
 
 struct Lease {
+    current_session: Value,
     token: String,
     mode: &'static str,
     enabled: Arc<AtomicBool>,
 }
 
 struct AuthorizedLease {
+    current_session: Value,
     enabled: Arc<AtomicBool>,
     mode: &'static str,
 }
@@ -301,7 +303,11 @@ pub(crate) struct EmbeddedCliControl {
 }
 impl EmbeddedCliControl {
     /// Trusted native stdin control only; never expose this through the bridge.
+    #[cfg(test)]
     pub(crate) fn open(&self, mode: &str) -> AgentResult<Value> {
+        self.open_session(mode, "fixture-session", Scope::Workspace)
+    }
+    pub(crate) fn open_session(&self, mode: &str, session_id: &str, scope: Scope) -> AgentResult<Value> {
         let mode = match mode {
             "read-only" => "read-only",
             "workspace-write" => "workspace-write",
@@ -328,6 +334,7 @@ impl EmbeddedCliControl {
         leases.entries.insert(
             id.clone(),
             Lease {
+                current_session: json!({"sessionId":session_id,"scope":scope}),
                 token: token.clone(),
                 mode,
                 enabled: Arc::new(AtomicBool::new(true)),
@@ -371,6 +378,7 @@ impl EmbeddedCliControl {
         Ok(AuthorizedLease {
             enabled: lease.enabled.clone(),
             mode: lease.mode,
+            current_session: lease.current_session.clone(),
         })
     }
     pub(crate) fn revoke(&self) {
@@ -460,6 +468,7 @@ impl BridgeHandler for EmbeddedHandler {
             };
             if is_status {
                 result["executionMode"] = json!(lease.mode);
+                result["currentSession"] = lease.current_session;
             }
             Ok(result)
         })

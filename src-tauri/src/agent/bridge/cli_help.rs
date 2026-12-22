@@ -71,7 +71,7 @@ Usage:
   mind schema METHOD --json
   mind doctor --workspace PATH --connection ID [--verbose] --json
   mind connection status --workspace PATH --connection ID --json
-  mind schedule list --workspace PATH --connection ID [--json]
+  mind schedule list [--workspace PATH --connection ID] [--json]  (add --json for saved prompts)
   mind schedule create|update|delete|run --input-file INPUT.json --workspace PATH --connection ID --json
   mind project list --workspace PATH --connection ID [--json]
   mind context get (--project ID | --workspace-scope) --workspace PATH --connection ID [--query TEXT] [--budget-chars N] --json
@@ -86,6 +86,8 @@ Usage:
   mind source read --input-file PATH|- --workspace PATH --connection ID [--json]
   mind reference list --kind record|todo|file|quick_note --id ID --direction incoming|outgoing (--project ID | --workspace-scope) [--cursor TOKEN] [--limit N] [--budget-chars N] --workspace PATH --connection ID [--json]
   mind reference list --input-file PATH|- --workspace PATH --connection ID [--json]
+  mind record markdown blocks (--markdown TEXT | --markdown-file PATH|-) [--json]
+  mind record patch ID --base-revision N --replace-block ID --markdown TEXT --then --append-block --copy-block RECORD:BLOCK (--dry-run | --request-id RID)
   mind record blocks get --input-file PATH|- --workspace PATH --connection ID --json
   mind record get (ID... | - | --id ID) [--offset LINE] [--limit LINES] [--format text|plain|markdown|json] [--budget-chars N] [--revision HASH] [--cursor TOKEN]
   mind todo|file get (ID... | - | --id ID) [--format text|plain|json]
@@ -239,8 +241,8 @@ pub(super) fn command(command: &str) -> String {
     let mut out = format!("mind {path}\n\nUsage:\n{usage}\n");
     match command {
         "capabilities" => out.push_str("\nLists available bridge methods (method, description, readOnly). --verbose includes input schemas and shared capabilities.\nUse `mind schema METHOD --json` for one method's exact input DTO.\n"),
-        "doctor" => out.push_str("\nConnects and queries connection.status. Returns connected, binding, canonical workspacePath, authorization and executionMode. --verbose only adds bridgeMethods with input schemas.\nThis is a current authorization snapshot; every business call is reauthorized. authorization.operations lists native permissions, not method names. A null executionMode means no built-in execution mode information; it implies neither read-only nor unrestricted access.\n"),
-        "connection.status" => out.push_str("\nReturns the live grant's current authorization snapshot: binding, authorization (workspaceContent, projectIds, operations, objectKeys) and executionMode. operations lists native permissions, not method names. objectKeys=null means no object-key restriction. executionMode is null, read-only, workspace-write or danger-full-access; null means no built-in execution mode information and implies neither read-only nor unrestricted access. Every business call is reauthorized.\nUse `mind schema connection.status --json` for the exact input DTO (an empty object; extra fields are rejected).\n"),
+        "doctor" => out.push_str("\nConnects and queries connection.status. Returns connected, binding, canonical workspacePath, authorization, executionMode and currentSession (verified sessionId and scope, or null externally). --verbose only adds bridgeMethods with input schemas.\nThis is a current authorization snapshot; every business call is reauthorized. authorization.operations lists native permissions, not method names. A null executionMode means no built-in execution mode information; it implies neither read-only nor unrestricted access.\n"),
+        "connection.status" => out.push_str("\nReturns the live grant's current authorization snapshot: binding, authorization (workspaceContent, projectIds, operations, objectKeys) and executionMode. currentSession is the verified embedded sessionId and scope, or null on external connections. operations lists native permissions, not method names. objectKeys=null means no object-key restriction. executionMode is null, read-only, workspace-write or danger-full-access; null means no built-in execution mode information and implies neither read-only nor unrestricted access. Every business call is reauthorized.\nUse `mind schema connection.status --json` for the exact input DTO (an empty object; extra fields are rejected).\n"),
         "schema" => out.push_str("\nPrints one bridge method's exact input JSON schema without connecting. Discover methods with `mind capabilities --json`.\n"),
         "mcp.serve" => out.push_str("\nServes MCP over stdio using the bound Workspace and connection.\n"),
         "file.upload" => out.push_str("\nUploads local bytes (up to 100 MiB) through staged content and file.update.\nTARGET.json contains object, expectedVersionNumber and expectedContentHash; --request-id supplies the stable mutation ID.\nSee `mind schema file.content.begin --json` and `mind schema file.update --json` for the related bridge DTOs.\n--input-file - reads target JSON from stdin (up to 2 MiB). Target JSON and body cannot both use stdin.\n"),
@@ -302,7 +304,7 @@ pub(super) fn command(command: &str) -> String {
         "schedule.update" | "schedule.pause" | "schedule.resume" =>
             out.push_str("Reads schedule.list once and preserves the original Session and omitted fields. No revision guard. Use --json for full task data. Changing --repeat requires all fields for the new rule.\n"),
         "todo.update" => out.push_str("Reads current revisions unless --base-revision is supplied for one target. Child edits fetch the existing fields. Status is finished or unfinished. Use --json for full receipts.\n"),
-        "record.patch" => out.push_str("Use record blocks get ID for block IDs and headRevision. Replace, delete and append-inline fetch hashes unless --block-hash is supplied. Repeat --delete-block for multiple blocks.\n"),
+        "record.patch" => out.push_str("Use record blocks get ID for block IDs and headRevision. Replace, delete and append-inline fetch hashes unless --block-hash is supplied. Repeat --delete-block for multiple blocks. Chain up to 100 actions with --then, one revision and one commit. Target each block or append parent once. Use one Markdown input to append multiple blocks. Use --markdown, --markdown-file PATH|-, --copy-block RECORD:BLOCK, --block-type heading --heading-level 1..6 or --block-type codeBlock --code-language LANG.\n"),
         "file.patch" => out.push_str("Repeat --old and --new in pairs. Use one-based --occurrence with one pair. Get the current baseline from file versions list ID.\n"),
         "search" | "source.search" | "file.query" | "record.query" => out.push_str("--select record:42,file:9 prioritizes sources. Use --include-history for history.\n"),
         _ => {}
@@ -331,8 +333,11 @@ pub(super) fn command(command: &str) -> String {
     if command == "file.source.read" || command == "file.bytes.read" {
         out.push_str("\nOmit --version to read the current version. Supplying both --version N and --expected-hash HASH skips the history lookup. Downloads require a new path. Raw text supports UTF-8 md, txt, html and htm.\n");
     }
+    if command == "schedule.preview" {
+        out.push_str("Use --repeat weekdays, days, hours, weeks or monthly. Hours, days and weeks need --interval. Weeks also need --weekdays 1,3. Monthly needs --day-of-month 1..31. Times use the host time zone. No session or request ID is needed.\n");
+    }
     if matches!(command, "schedule.create" | "schedule.run" | "schedule.delete") {
-        out.push_str("\nShorthand uses the bound Workspace. Create defaults to PROJECT_MIND_SESSION_ID. Hours, days and weeks need --interval, weeks also need --weekdays, monthly needs --day-of-month. Run/delete accept up to 100 distinct IDs and stop on failure.\n");
+        out.push_str("\nShorthand uses the bound Workspace. Create defaults to PROJECT_MIND_SESSION_ID. Hours, days and weeks need --interval, weeks also need --weekdays, monthly needs --day-of-month. Run/delete accept up to 100 distinct IDs and stop on failure. Add --json for the complete task including the prompt.\n");
     }
     if command == "file.get" {
         out.push_str("\nReads the current File's extracted full text, streaming bounded pages. Use file source read for original UTF-8 text or file download for exact bytes.\n");

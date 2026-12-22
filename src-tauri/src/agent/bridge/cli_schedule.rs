@@ -1,6 +1,6 @@
 //! Task-shaped schedule inputs; native bridge keeps Workspace authority.
 use super::*;
-pub(super) const USAGES: &str = "  mind schedule update ID... [--title TEXT] [--body TEXT | --body-file PATH|-] [--time HH:mm] [--start-date DATE] [--repeat RULE] [--interval N] [--weekdays 1,3] [--day-of-month N] [--enabled | --paused] --request-id RID\n  mind schedule pause|resume ID... --request-id RID\n  mind schedule run ID [ID...] --request-id RID\n  mind schedule delete ID [ID...] --request-id RID\n  mind schedule create TITLE --body PROMPT --request-id RID --start-date YYYY-MM-DD --time HH:mm --repeat weekdays|days|hours|weeks|monthly [--interval N] [--weekdays 1,3] [--day-of-month N] [--session-id ID] [--paused]\n";
+pub(super) const USAGES: &str = "  mind schedule preview --start-date DATE --time HH:mm --repeat RULE [--interval N] [--weekdays 1,3] [--day-of-month N]\n  mind schedule receipt REQUEST_ID\n  mind schedule update ID... [--title TEXT] [--body TEXT | --body-file PATH|-] [--time HH:mm] [--start-date DATE] [--repeat RULE] [--interval N] [--weekdays 1,3] [--day-of-month N] [--enabled | --paused] --request-id RID\n  mind schedule pause|resume ID... --request-id RID\n  mind schedule run ID [ID...] --request-id RID\n  mind schedule delete ID [ID...] --request-id RID\n  mind schedule create TITLE --body PROMPT --request-id RID --start-date YYYY-MM-DD --time HH:mm --repeat weekdays|days|hours|weeks|monthly [--interval N] [--weekdays 1,3] [--day-of-month N] [--session-id ID] [--paused]\n";
 fn field<'a>(o: &'a Options, key: &str) -> AgentResult<&'a str> {
     o.schedule_fields
         .get(key)
@@ -29,8 +29,14 @@ fn create(o: &Options, rid: &str, session: Option<String>) -> AgentResult<Value>
     }
     let title = &o.positionals[0];
     let prompt = o.read_body()?;
-    if title.trim().is_empty() || prompt.trim().is_empty() {
-        return Err(invalid("Schedule title and prompt must not be empty"));
+    if title.trim().is_empty()
+        || prompt.trim().is_empty()
+        || title.encode_utf16().count() > 200
+        || prompt.encode_utf16().count() > 32000
+    {
+        return Err(invalid(
+            "Supply a nonempty title (up to 200) and prompt (up to 32000)",
+        ));
     }
     let rule = rule(o)?;
     let session = o
@@ -94,6 +100,49 @@ fn rule(o: &Options) -> AgentResult<Value> {
         rule["weekdays"] = json!(days);
     }
     Ok(rule)
+}
+
+pub(super) fn read(command: &str, mut o: Options, bridge: &mut impl CliBridge) -> CliOutput {
+    let rid = request_id();
+    let result = (|| {
+        let preview = command == "schedule.preview";
+        for flag in &o.flags {
+            if matches!(flag.as_str(), "--workspace" | "--connection" | "--json")
+                || preview
+                    && matches!(
+                        flag.as_str(),
+                        "--start-date"
+                            | "--time"
+                            | "--repeat"
+                            | "--interval"
+                            | "--weekdays"
+                            | "--day-of-month"
+                    )
+            {
+                continue;
+            }
+            return Err(AgentError::new(
+                ErrorCode::InvalidArgument,
+                format!("Unsupported {flag} for {command}"),
+            ));
+        }
+        let params = if preview {
+            if !o.positionals.is_empty() {
+                return Err(invalid("Preview accepts only a schedule rule"));
+            }
+            json!({"rule":rule(&o)?})
+        } else {
+            match o.positionals.as_slice() {
+                [id] if !id.trim().is_empty() && id.len() <= 128 => json!({"requestId":id}),
+                _ => return Err(invalid("Specify one write request ID (1–128 bytes)")),
+            }
+        };
+        cli_convenience::environment(&mut o, "schedule", |k| std::env::var(k).ok())?;
+        let (workspace, connection) = required_connection(&o)?;
+        registry::validate(command, &params)?;
+        bridge.call(workspace, connection, command, params, &rid)
+    })();
+    response(rid, result)
 }
 
 fn update_rows(command: &str, o: &Options, bridge: &mut impl CliBridge) -> AgentResult<Vec<Value>> {

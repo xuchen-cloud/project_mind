@@ -63,7 +63,7 @@ where
                         "operations":grant.operations,
                         "objectKeys":grant.object_keys,
                     },
-                    "executionMode":null,
+                    "executionMode":null, "currentSession":null,
                 }))
             } else if input.method == "project.list" {
                 serde_json::to_value(db.agent_connection_projects(&request, binding)?)
@@ -112,7 +112,7 @@ where
         | "file.content.begin" | "file.content.chunk" | "file.content.complete" | "file.content.status" => {
             return super::file_writes::execute(&connection, record, &request, &input.method, input.params.clone()).await;
         }
-        "record.create" | "record.create.preview" | "record.patch" | "record.patch.preview" | "record.text.patch" | "record.text.patch.preview" | "record.restore" | "todo.create" | "todo.update" | "operation.get"
+        "record.markdown.blocks" | "record.create" | "record.create.preview" | "record.patch" | "record.patch.preview" | "record.text.patch" | "record.text.patch.preview" | "record.restore" | "todo.create" | "todo.update" | "operation.get"
         | "operation.list" | "operation.undo" | "operation.restore_created" => {
             return super::record_writes::execute(&connection, record, &request, &input.method, input.params.clone()).await;
         }
