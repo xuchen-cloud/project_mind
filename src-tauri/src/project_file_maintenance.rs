@@ -6,6 +6,7 @@ use crate::{
     },
     committed_changes::capture_committed,
     source_service::BoundSourceStore,
+    source_file_snapshot::FileStamp,
 };
 use notify::{
     event::{MetadataKind, ModifyKind},
@@ -51,6 +52,22 @@ pub(crate) fn activate(binding: &WorkspaceBinding, project_id: Option<i64>) {
     demand_wake().notify_one();
 }
 
+// Only queued native changes incur this wait. A quiet interval is a hint;
+// registration still verifies identity and hash before committing a snapshot.
+const WRITE_QUIET: Duration = Duration::from_millis(750);
+
+struct Observation {
+    since: Instant,
+    stamp: Option<FileStamp>,
+}
+impl Observation {
+    fn read(path: &Path, now: Instant) -> Self {
+        // Missing/unreadable paths still go through the scanner for diagnosis.
+        let stamp = std::fs::symlink_metadata(path).ok().map(|m| FileStamp::from_metadata(&m));
+        Self { since: now, stamp }
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     dirty: bool,
@@ -58,11 +75,26 @@ struct Pending {
     directory_dirty: bool,
     directory_full_scope: bool,
     directory_paths: HashSet<String>,
-    paths: HashSet<String>,
+    paths: HashMap<String, Observation>,
     error: Option<String>,
     invalidated: bool,
 }
 impl Pending {
+    fn next_stable(&mut self, root: &Path, now: Instant) -> Option<String> {
+        let (path, observed) = self.paths.iter_mut()
+            .filter(|(_, o)| now.saturating_duration_since(o.since) >= WRITE_QUIET)
+            .min_by_key(|(_, o)| o.since)?;
+        let next = Observation::read(&root.join(&*path), now);
+        if observed.stamp != next.stamp {
+            *observed = next;
+            return None;
+        }
+        let path = path.clone();
+        self.paths.remove(&path);
+        self.dirty = !self.paths.is_empty();
+        Some(path)
+    }
+
     fn record_event(&mut self, root: &Path, event: &Event) -> bool {
         if !business_event(root, event) { return false; }
         self.dirty = true;
@@ -103,9 +135,15 @@ impl Pending {
                 if !self.full_scan {
                     // Discovery coalesces subtrees independently from the UI's
                     // exact branch hints; a root branch hint is not a full scan.
-                    if self.paths.iter().any(|parent| relative == *parent || relative.starts_with(&format!("{parent}/"))) { continue; }
-                    self.paths.retain(|child| !child.starts_with(&format!("{relative}/")));
-                    self.paths.insert(relative);
+                    let now = Instant::now();
+                    if let Some((_, parent)) = self.paths.iter_mut()
+                        .find(|(parent, _)| relative.starts_with(&format!("{parent}/")))
+                    {
+                        parent.since = now;
+                        continue;
+                    }
+                    self.paths.retain(|child, _| !child.starts_with(&format!("{relative}/")));
+                    self.paths.insert(relative, Observation::read(path, now));
                     if self.paths.len() > 256 {
                         self.full_scan = true; self.directory_full_scope = true; break;
                     }
@@ -501,11 +539,10 @@ impl Driver {
                             progress.scan_path = None;
                             pending.dirty = false;
                         } else {
-                            progress.scan_path = pending.paths.iter().next().cloned();
-                            if let Some(path) = &progress.scan_path {
-                                pending.paths.remove(path);
-                            }
-                            pending.dirty = !pending.paths.is_empty();
+                            let Some(path) = pending.next_stable(progress.root.as_ref().unwrap(), now) else {
+                                continue;
+                            };
+                            progress.scan_path = Some(path);
                         }
                         progress.scan_errors.clear();
                     }
@@ -525,7 +562,9 @@ impl Driver {
                         if matches!(error.code, "scan_capacity" | "scan_expired") {
                             let mut pending = progress.pending.lock().unwrap();
                             pending.dirty = true;
-                            if let Some(path) = &progress.scan_path { pending.paths.insert(path.clone()); }
+                            if let Some(path) = &progress.scan_path {
+                                pending.paths.insert(path.clone(), Observation::read(&progress.root.as_ref().unwrap().join(path), now));
+                            }
                             else { pending.full_scan = true; }
                         }
                         io_error(anyhow::anyhow!(error.message))
@@ -586,7 +625,8 @@ impl Driver {
                     .any(|p| p.cursor.is_some() || p.pending.lock().unwrap().dirty);
                 return Ok((busy, changes));
             }
-            Ok((false, None))
+            // All remaining paths are waiting for the next observation.
+            Ok((self.projects.values().any(|p| p.pending.lock().unwrap().dirty), None))
         });
         let (busy, changes) = match outcome {
             Ok(outcome) => outcome,
@@ -810,8 +850,9 @@ mod tests {
         }
     }
     fn drain(driver: &mut Driver, store: &Store, now: Instant) {
-        for _ in 0..512 {
-            if !driver.step(store, now).unwrap() {
+        for tick in 0..512 {
+            let simulated = now.max(Instant::now()) + WRITE_QUIET * tick;
+            if !driver.step(store, simulated).unwrap() {
                 return;
             }
         }
@@ -884,6 +925,37 @@ mod tests {
         panic!("Project discovery did not finish its bounded pages");
     }
     #[test]
+    fn targeted_copy_waits_for_stable_bytes_before_first_version() {
+        let (_root, store, projects) = fixture();
+        let project = projects[0].id;
+        let root = Path::new(&projects[0].root_path);
+        let path = root.join("partial.txt");
+        let mut driver = activated_driver(&store);
+        let now = Instant::now();
+        drain(&mut driver, &store, now);
+        // Drive the same queue as notify, without relying on OS delivery timing.
+        let progress = driver.projects.get_mut(&Some(project)).unwrap();
+        progress.watcher = None;
+        fs::write(&path, b"part").unwrap();
+        let event = Event::new(EventKind::Create(notify::event::CreateKind::File)).add_path(path.clone());
+        assert!(progress.pending.lock().unwrap().record_event(root, &event));
+        let page = || store.current.lock().unwrap().1
+            .project_page_get(crate::models::ProjectIdInput { project_id: project })
+            .unwrap().project_documents;
+        let start = Instant::now();
+        driver.step(&store, start).unwrap();
+        assert!(page().is_empty(), "first event arrived before the copy completed");
+        fs::write(&path, b"part finished").unwrap();
+        driver.step(&store, start + Duration::from_secs(1)).unwrap();
+        assert!(page().is_empty(), "a changed stamp needs another observation");
+        driver.step(&store, start + Duration::from_secs(2)).unwrap();
+        assert_eq!(page()[0].current_version_number, 1);
+        let result = store.current.lock().unwrap().1
+            .project_file_register("w", project, "partial.txt").unwrap();
+        assert_eq!(result.version_number, 1, "opening must not correct a partial V1");
+    }
+
+    #[test]
     fn event_paths_coalesce_without_marking_the_whole_scope_dirty() {
         use notify::event::{CreateKind, DataChange};
         let root = tempfile::tempdir().unwrap();
@@ -898,7 +970,7 @@ mod tests {
         assert_eq!(pending.directory_paths, HashSet::from(["copied".to_string()]));
         let directory = Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.path().join("copied"));
         pending.record_event(root.path(), &directory);
-        assert_eq!(pending.paths, HashSet::from(["copied".to_string()]));
+        assert_eq!(pending.paths.keys().collect::<Vec<_>>(), ["copied"]);
         let modified = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content))).add_path(root.path().join("copied/new.txt"));
         pending.record_event(root.path(), &modified);
         assert!(!pending.full_scan);
