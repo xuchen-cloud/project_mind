@@ -1,3 +1,4 @@
+import { ConversationHeader } from "./ConversationHeader";
 import { FileIcon } from "../document/FileIcon";
 import type { AgentSourceRef } from '../../lib/agent-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -22,8 +23,8 @@ import "./dsh-assistant.css";
 
 type Session = { id: string; title: string; running?: boolean };
 
-export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, onToggleExpanded, onClose, onOpenSession }: {
-  open: boolean; expanded: boolean; workspaceRoot?: string; projectId: number | null;
+export function DshAssistantPanel({ modern = false, open, expanded, workspaceRoot, projectId, onToggleExpanded, onClose, onOpenSession }: {
+  modern?: boolean; open: boolean; expanded: boolean; workspaceRoot?: string; projectId: number | null;
   onToggleExpanded: () => void; onClose: () => void;
   onOpenSession?: (sessionId: string, title: string) => void;
 }) {
@@ -32,6 +33,12 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
   const [hostReady, setHostReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [history, setHistory] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (modern && open && document.activeElement?.hasAttribute("data-conversation-toggle")) panel.current?.focus();
+  }, [modern, open]);
+  useEffect(() => { if (!open) setHistory(false); }, [open]);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
@@ -84,7 +91,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
   }, [workspaceRoot, projectId]);
 
   useEffect(() => {
-    if (!open || (!onOpenSession && runBusy && syncedKey !== null) || syncedKey === syncKey) return;
+    if (!open || history || (!onOpenSession && runBusy && syncedKey !== null) || syncedKey === syncKey) return;
     let cancelled = false;
     setSyncedKey(null); setHostReady(false); setError(null); setSessionBusy(false);
     void (async () => {
@@ -98,6 +105,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
         if (workspaceRoot) useAgentPanelStore.getState().setRunBusy(workspaceRoot, projectId, saved.some(session => session.running));
         return;
       }
+      if (modern) setSessions(saved);
       const requested = projectId === null ? useAgentPanelStore.getState().workspaceSession : null;
       const previous = saved.find(session => session.id === (requested && requested.workspaceRoot === workspaceRoot ? requested.id : selectedSession?.id)) ?? saved[0];
       const id = await dshAssistantApi.selectSession(previous?.id ?? null, projectId);
@@ -109,7 +117,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       if (workspaceRoot) useAgentPanelStore.getState().setRunBusy(workspaceRoot, projectId, saved.some(session => session.running));
     })().catch(reason => { if (!cancelled) setError(getErrorMessage(reason, "对话助手启动失败")); });
     return () => { cancelled = true; };
-  }, [open, runBusy, syncKey, projectId]);
+  }, [open, history, runBusy, syncKey, projectId]);
 
   useEffect(() => {
     if (projectId !== null || !open || !ready || !workspaceSession || workspaceSession.workspaceRoot !== workspaceRoot || workspaceSession.id === selectedSession?.id) return;
@@ -140,6 +148,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       onError: (message: string) => { if (valid()) setError(message); },
       onSessionChange: (id: string) => {
         if (!valid()) return;
+        if (modern && selectedSession?.id === id) return;
         selectCurrent(sessionsRef.current.find(value => value.id === id) ?? { id, title: "会话" });
       },
       onBusyChange: (busy: boolean) => {
@@ -178,7 +187,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
   }, [open, ready, hostReady, error, sessionsOpen, identity, projectId]);
 
   useEffect(() => {
-    if (projectId === null || onOpenSession || !open || !ready || !hostReady || !selectedSession?.id || sessionBusy || error || !pendingReference || inserting.current !== null) return;
+    if (history || projectId === null || onOpenSession || !open || !ready || !hostReady || !selectedSession?.id || sessionBusy || error || !pendingReference || inserting.current !== null) return;
     const reference = pendingReference;
     inserting.current = reference.id;
     // Claim once before async I/O; StrictMode or another render cannot insert twice.
@@ -192,7 +201,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       inserting.current = null;
       if (alive.current && current.current === identity) setReferenceRevision(value => value + 1);
     });
-  }, [open, ready, hostReady, selectedSession?.id, sessionBusy, error, pendingReference, projectId, identity, referenceRevision]);
+  }, [open, history, ready, hostReady, selectedSession?.id, sessionBusy, error, pendingReference, projectId, identity, referenceRevision]);
 
   const operate = async (session: Session | null, remove = false) => {
     if (!open || !ready || !hostReady || error || operation.current || (!onOpenSession && runBusy) || (remove && session?.running)) return;
@@ -242,8 +251,40 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       <Button size="sm" variant="ghost" disabled={sessionBusy} onClick={() => setDeleting(null)}>取消</Button></div> : null}
   </>;
 
-  return <section className="dsh-assistant" hidden={!open} aria-label="对话助手面板">
-    <header className="dsh-assistant__header"><h2>对话助手</h2><div className="dsh-assistant__actions">
+  function closeConversation() {
+    onClose();
+    document.querySelector<HTMLElement>("[data-conversation-toggle][aria-pressed=true]")?.focus();
+  }
+
+  return <section className="dsh-assistant" ref={panel} tabIndex={modern ? -1 : undefined} hidden={!open} aria-label="对话助手面板"
+    onKeyDown={event => {
+      if (!modern || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing ||
+        !event.currentTarget.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (history) setHistory(false);
+      else if (expanded && event.currentTarget.querySelector<HTMLElement>(".conversation-header [aria-expanded]")?.offsetWidth) onToggleExpanded();
+      else closeConversation();
+    }}>
+    {modern && workspaceRoot ? <ConversationHeader
+      workspaceRoot={workspaceRoot} projectId={projectId} session={selectedSession}
+      expanded={expanded} history={history} switching={sessionBusy} newDisabled={disabled || runBusy}
+      onNew={() => void operate(null)} onToggleExpanded={onToggleExpanded}
+      onHistory={() => setHistory(true)} onBack={() => setHistory(false)} onClose={closeConversation}
+      onRename={selectCurrent}
+      onRemove={() => {
+        setSelectedSession(null);
+        setSyncedKey(null);
+        if (projectId === null) useAgentPanelStore.setState({ workspaceSession: null });
+      }}
+      onSelect={session => {
+        setError(null);
+        selectCurrent(session);
+        if (!ready) setAttempt(value => value + 1);
+        setHistory(false);
+        if (!expanded) onToggleExpanded();
+      }}
+    /> : <header className="dsh-assistant__header"><h2>对话助手</h2><div className="dsh-assistant__actions">
       <div ref={sessionMenu} className="dsh-assistant__session-menu">
         <Button size="sm" variant="ghost" aria-label={sessionLabel} aria-haspopup={onOpenSession ? undefined : "dialog"} aria-expanded={onOpenSession ? undefined : sessionsOpen}
           disabled={disabled || sessionsLoading} leadingIcon={onOpenSession ? <RefreshCw size={14} /> : <ChevronDown size={14} />}
@@ -259,16 +300,17 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       <Button size="sm" variant="ghost" aria-label={expanded ? "收起助手" : "展开助手"} aria-expanded={expanded}
         leadingIcon={expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />} onClick={onToggleExpanded} />
       <Button size="sm" variant="ghost" aria-label="关闭助手" leadingIcon={<X size={15} />} onClick={onClose} />
-    </div></header>
-    {discussionTarget?.object.scope.kind === "project" && discussionTarget.object.scope.projectId === projectId
+    </div></header>}
+    {!history && discussionTarget?.object.scope.kind === "project" && discussionTarget.object.scope.projectId === projectId
       ? <div className="dsh-assistant__context"><p>{discussionTarget.label}：请在对话中引用项目内文件。</p><Button size="sm" variant="ghost" onClick={clearDiscussionTarget}>清除选择</Button></div> : null}
-    <div className="dsh-assistant__host">
+    <div className="dsh-assistant__host" hidden={history} inert={history}>
       {error ? <div className="dsh-assistant__status" role="alert"><p>{error}</p><Button size="sm" disabled={runBusy}
-        onClick={() => { setError(null); setAttempt(value => value + 1); }}>重试</Button></div> : !ready ? <p className="dsh-assistant__status" role="status">正在启动 对话助手…</p> : null}
+        onClick={() => { setError(null); setAttempt(value => value + 1); }}>重试</Button>
+        {modern && <Button size="sm" variant="ghost" onClick={() => openSettings("dsh-assistant")}>助手设置</Button>}</div> : !ready ? <p className="dsh-assistant__status" role="status">正在启动 对话助手…</p> : null}
       {ready && !error && onOpenSession ? <div className="dsh-assistant__directory">
         <h3>{sessionLabel}</h3>{sessionList}
       </div> : null}
-      {ready && selectedSession && !onOpenSession ? <DshConversationHost FileIcon={FileIcon} key={syncedKey!} projectId={projectId} sessionId={selectedSession.id} focused={open} {...callbacks} /> : null}
+      {ready && selectedSession && !onOpenSession ? <DshConversationHost FileIcon={FileIcon} key={syncedKey!} projectId={projectId} sessionId={selectedSession.id} focused={open && !history} {...callbacks} /> : null}
     </div>
   </section>;
 }

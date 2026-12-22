@@ -302,7 +302,7 @@ Alt+Shift+←/→ 排序；Ctrl+Alt+Shift+←/→ 移到对应栏`}
 }
 
 /** Pages stay siblings with stable keys when their grid column changes. */
-export function ProjectContentLayoutView({ scope, layout, active, renderPage, renderOverview, onSelect, onOverview, onClose, registerLeaveGuard }: {
+export function ProjectContentLayoutView({ scope, layout, active, renderPage, renderOverview, onSelect: selectTab, onOverview: selectOverview, onClose, registerLeaveGuard }: {
   scope: ContentScope; layout: ProjectContentLayout; active: boolean;
   renderPage: (props: ContentPageProps) => ReactNode;
   renderOverview?: (visible: boolean) => ReactNode;
@@ -313,6 +313,18 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
 }) {
   const root = useRef<HTMLElement>(null);
   const chrome = useContext(LayoutChromeContext);
+  function revealContent() {
+    const panel = useAgentPanelStore.getState();
+    if (chrome && active && panel.open) panel.closePanel();
+  }
+  function onSelect(paneId: PaneId, tabId: string) {
+    revealContent();
+    selectTab(paneId, tabId);
+  }
+  function onOverview() {
+    revealContent();
+    selectOverview();
+  }
   const [contentWidth, setContentWidth] = useState(0);
   const [dragging, setDragging] = useState<string | null>(null);
   const dragZones = useRef(new Map<PaneId, TabDragZone>());

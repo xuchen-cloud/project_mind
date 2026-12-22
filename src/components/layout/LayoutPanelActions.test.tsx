@@ -1,11 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it } from "vitest";
 import { useAgentPanelStore } from "../../state/agent-panel-store";
 import { useUiStore } from "../../state/ui-store";
 import { LayoutPanelActions } from "./LayoutPanelActions";
-vi.mock("../home/LazySidebarSessions", () => ({
-  LazySidebarSessions: () => <div>历史会话列表</div>,
-}));
 beforeEach(() => {
   useAgentPanelStore.getState().clearWorkspace();
   useUiStore.setState({ todoRailCollapsed: false });
@@ -22,11 +19,13 @@ it("opens a compact conversation sidebar and switches mutually to todos", () => 
   expect(useAgentPanelStore.getState().open).toBe(false);
   expect(useUiStore.getState().todoRailCollapsed).toBe(false);
 });
-it("shows searchable managed session history separately", () => {
+it("opens directly in compact mode again after closing an expanded conversation", () => {
   render(<LayoutPanelActions workspaceRoot="/work" projectId={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "会话" }));
-  fireEvent.click(screen.getByRole("button", { name: "会话历史" }));
-  expect(screen.getByRole("dialog", { name: "会话历史" })).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "查找会话" })).toBeInTheDocument();
-  expect(screen.getByText("历史会话列表")).toBeInTheDocument();
+  const button = screen.getByRole("button", { name: "会话" });
+  fireEvent.click(button);
+  expect(screen.queryByRole("button", { name: "会话历史" })).toBeNull();
+  useAgentPanelStore.getState().toggleExpanded();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(useAgentPanelStore.getState()).toMatchObject({ open: true, expanded: false });
 });

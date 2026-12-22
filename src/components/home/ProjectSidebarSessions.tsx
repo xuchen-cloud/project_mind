@@ -18,6 +18,9 @@ export interface ProjectSidebarSessionsProps {
   query: string;
   enabled: boolean;
   activeSessionId?: string | null;
+  onChooseSession?: (session: { id: string; title: string }) => void;
+  onSessionRemoved?: (id: string) => void;
+  onSessionRenamed?: (id: string, title: string) => void;
 }
 
 type Session = DshSessionSummary;
@@ -27,12 +30,14 @@ export function ProjectSidebarSessions(props: ProjectSidebarSessionsProps) {
   return <ScopedSessions key={JSON.stringify([props.workspaceRoot, props.projectId, props.enabled])} {...props} />;
 }
 
-function ScopedSessions({ workspaceRoot, projectId, query, enabled, activeSessionId }: ProjectSidebarSessionsProps) {
+function ScopedSessions({ workspaceRoot, projectId, query, enabled, activeSessionId, onChooseSession, onSessionRemoved, onSessionRenamed }: ProjectSidebarSessionsProps) {
   const queryClient = useQueryClient();
   const binding = useQuery({ ...sessionSummariesBindingOptions(workspaceRoot), enabled });
   const summaries = useQuery({
     ...sessionSummariesQueryOptions(binding.data ?? { workspaceId: "", generation: "" }, projectId),
     enabled: enabled && !!binding.data,
+    // The standalone history page is unmounted while the user creates or edits conversations.
+    ...(onChooseSession ? { refetchOnMount: "always" as const } : {}),
   });
   const sessions = summaries.data?.items ?? [];
   const loading = enabled && (binding.isPending || summaries.isFetching);
@@ -77,7 +82,8 @@ function ScopedSessions({ workspaceRoot, projectId, query, enabled, activeSessio
       const id = await dshAssistantApi.selectSession(session?.id ?? null, projectId);
       if (controller.signal.aborted) return;
       target = { id, title: session?.title || "新会话" };
-      await openProjectContent({ workspaceRoot, projectId, object: { kind: "session", ...target }, signal: controller.signal });
+      if (onChooseSession) onChooseSession(target);
+      else await openProjectContent({ workspaceRoot, projectId, object: { kind: "session", ...target }, signal: controller.signal });
       if (!controller.signal.aborted && !session) void load();
     } catch (reason) {
       // If creation succeeded but opening failed, retry the created session, never create a duplicate.
@@ -106,9 +112,14 @@ function ScopedSessions({ workspaceRoot, projectId, query, enabled, activeSessio
       if (controller.signal.aborted) return;
       if (change.kind === "fork" && id) {
         forked = { id, title: session.title };
-        await openProjectContent({ workspaceRoot, projectId, object: { kind: "session", ...forked }, signal: controller.signal });
+        if (onChooseSession) onChooseSession(forked);
+        else await openProjectContent({ workspaceRoot, projectId, object: { kind: "session", ...forked }, signal: controller.signal });
       }
-      if (!controller.signal.aborted) void load();
+      if (!controller.signal.aborted) {
+        if (change.kind === "archive" || change.kind === "delete") onSessionRemoved?.(session.id);
+        if (change.kind === "rename") onSessionRenamed?.(session.id, change.title);
+        void load();
+      }
     } catch (reason) {
       if (!controller.signal.aborted) {
         const created = forked;
@@ -145,7 +156,7 @@ function ScopedSessions({ workspaceRoot, projectId, query, enabled, activeSessio
   const needle = query.trim().toLocaleLowerCase();
   const visible = sessions.filter(session => session.title.toLocaleLowerCase().includes(needle));
   return <section className="project-navigation__section" aria-label={`${scopeLabel}会话`}>
-    <div className="home-side__heading"><span>会话</span><div className="home-side__heading-actions">
+    <div className="home-side__heading">{onChooseSession ? null : <span>会话</span>}<div className="home-side__heading-actions">
       {loading || opening ? <span role="status" aria-label={opening ? busyLabel : "正在读取项目会话"} className="inline-flex"><LoaderCircle size={14} className="spin" aria-hidden="true" /></span> : null}
       {projectId === null ? <button type="button" aria-label="定时任务" title="定时任务" onClick={() => useUiStore.getState().openSettings("scheduled-tasks")}><Clock size={15} /></button> : null}
       <button type="button" aria-label="新增会话" title="新增会话" disabled={!enabled || opening} onClick={() => { void open(null); }}><Plus size={16} /></button>
@@ -158,7 +169,7 @@ function ScopedSessions({ workspaceRoot, projectId, query, enabled, activeSessio
         onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setEditing(null); } else if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} /> : <button key={session.id} type="button" className={`home-side__item ${session.id === activeSessionId ? "is-active" : ""}`} aria-current={session.id === activeSessionId ? "true" : undefined} title={session.title || "新会话"}
         disabled={opening} onClick={() => { void open(session); }}
         onContextMenu={event => { event.preventDefault(); if (!opening) setMenu({ session, x: event.clientX, y: event.clientY }); }}>
-        <AiChatIcon size={12} /><span className="min-w-0 flex-1 truncate">{session.title || "新会话"}</span>
+        {onChooseSession ? null : <AiChatIcon size={12} />}<span className="min-w-0 flex-1 truncate">{session.title || "新会话"}</span>
         {(sessionRuns ? !!sessionRuns[session.id] : session.running) ? <LoaderCircle size={14} role="status" aria-label="运行中" aria-hidden={false} className="home-side__running spin" /> : null}
         {session.pinned ? <ListPinIndicator /> : null}
       </button>)}

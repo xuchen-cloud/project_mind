@@ -719,3 +719,13 @@ it("shows the current tab and opens the other three from the narrow toolbar", as
   expect(screen.getByRole("tab", {name: "甲"})).toHaveAttribute("aria-selected", "true");
   expect(screen.getByLabelText("草稿甲")).toBeVisible();
 });
+
+it("returns from modern conversation to the chosen content tab or overview", () => {
+  open(1, "甲"); open(2, "乙");
+  render(<LayoutChromeContext.Provider value={{start: null, end: null}}><Harness /></LayoutChromeContext.Provider>);
+  for (const target of [screen.getByRole("tab", { name: "甲" }), screen.getByRole("button", { name: "项目首页" })]) {
+    act(() => useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: scope.projectId }));
+    fireEvent.click(target);
+    expect(useAgentPanelStore.getState().open).toBe(false);
+  }
+});
