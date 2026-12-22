@@ -2039,7 +2039,7 @@ fn spawn_socket(
 fn validate_endpoint(endpoint: &str) -> Result<(), String> {
     if matches!(
         endpoint,
-        "models/catalog" | "$events" | "$events/result" | "mind/session/delete" | "mind/source/prepare" | "mind/source/resolve" | "mind/office-selection/prepare"
+        "remoteAccess/follow" | "sessionStatus/follow" | "sessionStatus/mark" | "toolResults/watch" | "models/catalog" | "$events" | "$events/result" | "mind/session/delete" | "mind/source/prepare" | "mind/source/resolve" | "mind/office-selection/prepare"
     ) {
         return Ok(());
     }
@@ -2164,6 +2164,15 @@ impl RuntimeState {
         }
         if endpoint == "session/selectModel" && payload.pointer("/args/request/sessionId")
             .and_then(serde_json::Value::as_str).is_none_or(str::is_empty) {
+            return Err(TRANSPORT_ERROR.into());
+        }
+        let scoped_session = match endpoint {
+            "sessionStatus/mark" => Some("/args/sessionId"),
+            "toolResults/watch" => Some("/args/request/sessionId"),
+            _ => None,
+        };
+        if scoped_session.is_some_and(|path| payload.pointer(path)
+            .and_then(serde_json::Value::as_str).is_none_or(str::is_empty)) {
             return Err(TRANSPORT_ERROR.into());
         }
         let mut ids = Vec::new();
@@ -2597,7 +2606,7 @@ pub(crate) async fn dsh_assistant_send(
                     if matches!(endpoint.as_str(), "session/list" | "session/create" | "session/search" | "mind/session/delete" | "workspace/initializeDefault") {
                         return Err("此助手接口仅支持请求调用".into());
                     }
-                    if matches!(endpoint.as_str(), "$events" | "workspace/follow") {
+                    if matches!(endpoint.as_str(), "$events" | "workspace/follow" | "sessionStatus/follow") {
                         value["payload"]["mindContext"] = inner.identity.as_ref().ok_or(TRANSPORT_ERROR)?.context_message();
                     }
                 }
@@ -3864,6 +3873,45 @@ mod tests {
         let frame=serde_json::json!({"type":"client-request","rpcId":"selection-prepare","method":endpoint,"payload":payload});
         let (actual,forwarded,rpc)=carrier_path("/api/mind/office-selection/prepare","POST",&serde_json::to_vec(&frame).unwrap()).unwrap();
         assert_eq!(actual,endpoint);assert_eq!(forwarded,Some(payload));assert_eq!(rpc.as_deref(),Some("selection-prepare"));
+    }
+
+    #[tokio::test]
+    async fn rc4_session_mutations_require_an_explicit_owned_session() {
+        let mut state = RuntimeState::default();
+        for (endpoint, valid) in [
+            ("sessionStatus/mark", serde_json::json!({"args":{"sessionId":"foreign","action":{"type":"unread"}}})),
+            ("toolResults/watch", serde_json::json!({"args":{"request":{"sessionId":"foreign","seq":1}}})),
+        ] {
+            for invalid in [serde_json::json!({"args":{}}), serde_json::json!({"args":{"sessionId":"","request":{"sessionId":""}}})] {
+                assert_eq!(state.authorize_payload(endpoint, &invalid).await.unwrap_err(), TRANSPORT_ERROR);
+            }
+            // A nonempty ID proceeds to native scope authorization, which rejects
+            // an unbound runtime rather than forwarding to the shared Harness.
+            assert!(state.authorize_payload(endpoint, &valid).await.is_err());
+        }
+    }
+
+    #[test]
+    fn rc4_client_status_access_and_tool_result_endpoints_are_exact() {
+        let packages = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../packages/dsh-assistant/node_modules/@deepseek-ai");
+        for (package, endpoints) in [
+            ("dsh-api-remote-access", &["remoteAccess/follow"][..]),
+            ("dsh-client-ui-session-status", &["sessionStatus/follow", "sessionStatus/mark"][..]),
+            ("dsh-client-ui-trajectory", &["toolResults/watch"][..]),
+        ] {
+            let schema = std::fs::read_to_string(packages.join(package).join("lib/typert.host.js")).unwrap();
+            for endpoint in endpoints {
+                assert!(schema.contains(&format!("'{}':", endpoint)), "{endpoint}");
+                validate_endpoint(endpoint).unwrap();
+            }
+        }
+        for denied in ["remoteAccess/grant", "remoteAccess/revoke", "remoteAccess/anything", "sessionStatus/delete", "sessionStatus/set", "toolResults/list", "toolResults/read", "models/select", "models/setDefault", "remoteAccess/follow/extra"] {
+            assert!(validate_endpoint(denied).is_err(), "{denied}");
+        }
+        let mut ids = Vec::new();
+        payload_session_ids(&serde_json::json!({"args":{"request":{"sessionId":"bound-session","seq":2}}}), &mut ids).unwrap();
+        assert_eq!(ids, vec!["bound-session"]);
     }
 
     #[test]

@@ -20,14 +20,14 @@ export const dshUiAliases = [
 
 // Shared artwork belongs to this adapter's upstream layout, not the host config.
 export function isDshFileIconModule(id) {
-  return /\/packages\/dsh-ui\/upstream\/client\/ui-primitives\/src\/(?:FileTypeIcon|CodeFileIcon|code-file-icon-artwork|code-file-types)/u.test(id);
+  return /\/packages\/dsh-ui\/upstream\/client\/ui-primitives\/src\/client\/(?:FileTypeIcon|CodeFileIcon|code-file-icon-artwork|code-file-types)/u.test(id);
 }
 
 // React DOM stays untouched in Mind, in the adapter itself and in other packages.
 // Limit the binding to the static primitives package pinned in provenance.
 export function dshUiPlugin() {
   const primitives = packages.find(pkg => pkg.name === '@deepseek-ai/dsh-client-ui-primitives');
-  const prefix = local('./' + primitives.directory + '/src/').replaceAll('\\', '/');
+  const prefix = local('./' + primitives.directory + '/src/client/').replaceAll('\\', '/');
   return {
     name: 'mind-dsh-ui',
     enforce: 'pre',

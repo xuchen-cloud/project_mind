@@ -23,3 +23,8 @@
 /* Keep the model directory compact, including its provider headings. */
 .dsh-ui-host .mind-model-menu [role="menuitem"] { min-height: 0; padding: 4px 8px; font-size: 12px; line-height: 18px; }
 .dsh-ui-host .mind-model-menu > [role="presentation"]:not(:last-child) > [role="presentation"] { padding: 3px 8px; font-size: 11px; line-height: 16px; }
+
+/* Undo Tailwind's block-level SVG reset for inline DSH links and file chips. */
+.dsh-ui-host :where(a, button) > svg[aria-hidden="true"]:first-child { display: inline-block; }
+/* Transparent link hit borders must not grow an inline file button's line box. */
+.dsh-ui-host :is(p, li, td, th) button[title]:has(> svg[aria-hidden="true"]:first-child) { border-block-width: 0; }

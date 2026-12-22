@@ -4,17 +4,17 @@
 
 ## 与运行时的兼容边界
 
-[方案 C](../../docs/requirements/dsh-host-c.md) 先升级 Node Harness 和独立 Web 客户端到 `0.3.0-rc.4`。嵌入 Mind 的静态源码仍按下述版本核验。适配器将旧客户端的 `session/modelCatalog` 映射到 `models/catalog`，原生端只放行实际需要的方法。插件列表可读并不意味着能装载第三方 UI 模块。
+[方案 C](../../docs/requirements/dsh-host-c.md) 将嵌入 Mind 的静态 UI、浏览器 Remote、Node Harness 和独立 Web 客户端对齐至 `0.3.0-rc.4`。模型目录直接使用 `models/catalog`。静态客户端通过官方 Slot 展示已编入的插件页面，动态模块在隔离客户端中单独验证。主窗口不执行随 Host 安装的第三方 JavaScript。
 
 安装根目录及 `packages/dsh-assistant` 的锁定依赖后，从仓库根运行 `npm run test:unit -- --config packages/dsh-ui/vitest.harness.config.mjs`。此测试以本地 HTTP 和 WebSocket 代替 Tauri 载体，覆盖真实 Node 进程、静态客户端、模型和插件清单、输入框挂载及流式回复。原生授权和视觉交互单独验证。
 
 ## 宿主边界
 
-从根目录安装 npm 工作区。浏览器端 DeepSeek 包由本目录的 package.json 锁定，只有浏览器 Remote 使用本地 dsh-office-client，Node Harness 继续独立安装。Mind 源码只通过本包 exports 访问客户端。图标由宿主按渲染树传入，文件引用类型来自[共享声明](../agent-contracts/source.d.ts)。客户端不导入主应用 src。静态插件清单的加载状态仅注入其独立作用域，有真实模块服务时沿用真实状态和重试。
+从根目录安装 npm 工作区。浏览器端 DeepSeek 包由本目录的 package.json 锁定，Office Remote 与 Node 端共用[同一份官方描述](../dsh-assistant/vendor/dsh-office-kit/provenance.json)，Node Harness 继续独立安装。Mind 源码只通过本包 exports 访问客户端。图标由宿主按渲染树传入，文件引用类型来自[共享声明](../agent-contracts/source.d.ts)。客户端不导入主应用 src。静态模块状态仅注入设置与插件管理的子作用域。独立加载器拥有自己的同步、失败和重试状态。
 
 ## 架构与来源
 
-- `upstream/`：固定 DeepSeek Harness `dsh-v0.2.0-rc.2`，提交 `639ed015397290b3745d163aafe02ffee4aa3f84` 的必要客户端源码。文件哈希、原始哈希、本地修改、依赖策略及派生资产记录在 [provenance.json](provenance.json)；保留 [MIT LICENSE](LICENSE) 与 [第三方声明](upstream/THIRD_PARTY_NOTICES.md)。
+- `upstream/`：固定 DeepSeek Harness `dsh-v0.3.0-rc.4`，提交 `22a53e17f6b4c38096bfa655da76c46f2f9887b3` 的必要客户端源码。文件哈希、原始哈希、本地修改、依赖策略及派生资产记录在 [provenance.json](provenance.json)；保留 [MIT LICENSE](LICENSE) 与 [第三方声明](upstream/THIRD_PARTY_NOTICES.md)。
 - `adapters/client.jsx`：组装每个 Project 的 DSH 服务图，Chat 与主设置共享客户端、会话绑定及事件源，复用上游注册与 slot 渲染机制。
 - `adapters/index.jsx`：导出 `DshConversationHost`、`DshSettingsHost` 和 `insertDshFileReference`，连接主应用回调、组件生命周期、Portal 与滚动边缘。
 - `adapters/transport.mjs`：通过 Tauri 承载 HTTP RPC、Remote WebSocket mux 与上传读取所需请求，保留 DSH 客户端协议。模型 Provider 的流式响应仍使用 SSE；前端不获取模型密钥。
@@ -56,7 +56,7 @@ npm run test:unit -- packages/dsh-ui/vendor-integration.test.tsx packages/dsh-ui
 npm run build
 ```
 
-上述为可用命令，本次文档工作未运行测试或构建。
+验证隔离客户端的准入、工具调用、交互和卸载时执行 `node --test packages/dsh-ui/modules/*.test.mjs packages/dsh-ui/modules/lifecycle.integration.mjs`。静态客户端不包含这个加载器。
 
 ## 验证结果与限度（2026-10-11）
 

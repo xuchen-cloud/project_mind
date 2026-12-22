@@ -24,7 +24,7 @@ export function installContextStreams(ctx, registry) {
  const dispatch = gateway.dispatchRpc;
  const clients = new Map();
  gateway.openWireStream = async function(endpoint, payload, uplink, peer, signal, control) {
-  if (endpoint !== '$events' && endpoint !== 'workspace/follow') return open.call(this, endpoint, payload, uplink, peer, signal, control);
+  if (!['$events', 'workspace/follow', 'sessionStatus/follow'].includes(endpoint)) return open.call(this, endpoint, payload, uplink, peer, signal, control);
   const context = registry.select(payload?.mindContext ?? registry.workspace);
   const { mindContext: _context, ...upstreamPayload } = payload;
   const source = await open.call(this, endpoint, upstreamPayload, uplink, peer, signal, control);
@@ -34,6 +34,19 @@ export function installContextStreams(ctx, registry) {
    try {
     for await (const frame of source) {
      signal?.throwIfAborted();
+     if (endpoint === 'sessionStatus/follow') {
+      const visible = async row => {
+       const owner = await registry.scopeForSession(row.sessionId, signal);
+       signal?.throwIfAborted();
+       return owner && key(owner) === key(context);
+      };
+      if (frame.type === 'baseline') {
+       const items = [];
+       for (const row of frame.items) if (await visible(row)) items.push(row);
+       yield { ...frame, items };
+      } else if (frame.type === 'changed' && await visible(frame.state)) yield frame;
+      continue;
+     }
      if (endpoint === 'workspace/follow') {
       if (frame.type === 'baseline') {
        const value = await registry.snapshot(context, signal);

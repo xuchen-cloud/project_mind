@@ -108,8 +108,10 @@ export function createTauriTransport(projectId, call = invoke) {
     requests.set(requestId, cancel);
     init.signal?.addEventListener('abort', cancel, { once: true });
     try {
+      // rc.4 sends document-relative RPC routes. Native accepts root-relative paths.
+      const path = String(input);
       const result = await call('dsh_assistant_fetch', {
-        projectId, requestId, path: String(input), method: init.method ?? 'GET', bodyBase64: toBase64(bytes),
+        projectId, requestId, path: path.startsWith('/') ? path : '/' + path, method: init.method ?? 'GET', bodyBase64: toBase64(bytes),
       });
       init.signal?.throwIfAborted();
       if (disposed) throw new Error('助手客户端已关闭');

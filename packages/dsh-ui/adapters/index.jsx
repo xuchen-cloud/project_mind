@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { HostPortalProvider } from './host-portal';
+import { DshSurface, useDshPortal } from './surface.jsx';
 import { HostFileIconProvider } from './host-file-icon';
 import { installScrollEdges } from './scroll-edges.mjs';
 import { createDshClient } from './client.jsx';
@@ -100,23 +100,7 @@ function Host({ FileIcon, projectId, sessionId, focused = true, mode, ...callbac
   const [client, setClient] = useState(null);
   const [reference, setReference] = useState(null);
   const [error, setError] = useState('');
-  const [portal, setPortal] = useState(null);
-  useEffect(() => {
-    const node = document.createElement('div');
-    node.className = 'dsh-ui-host dsh-ui-portals';
-    document.body.append(node);
-    setPortal(node);
-    const updateTheme = () => {
-      const dark = document.body.hasAttribute('data-ds-dark-theme') || document.documentElement.dataset.theme === 'dark';
-      node.toggleAttribute('data-ds-dark-theme', dark);
-      element.current?.toggleAttribute('data-ds-dark-theme', dark);
-    };
-    updateTheme();
-    const observer = new MutationObserver(updateTheme);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
-    return () => { observer.disconnect(); node.remove(); };
-  }, []);
+  const portal = useDshPortal(element, 'dsh-ui-portals');
   useEffect(() => {
     let active = true;
     let unsubscribe;
@@ -173,7 +157,7 @@ function Host({ FileIcon, projectId, sessionId, focused = true, mode, ...callbac
   return <div ref={element} className="dsh-ui-host" data-dsh-component-host data-dsh-focused={focused} data-mode={mode}>
     {error ? <p role="alert">{error}</p> : client === null || portal === null || (mode === 'chat' && reference?.sessionId !== sessionId)
       ? <p role="status">正在连接助手…</p>
-      : <HostFileIconProvider value={FileIcon}><HostPortalProvider value={portal}>{client.ctx.slots.renderSlot('root', { mode, reference })}</HostPortalProvider></HostFileIconProvider>}
+      : <HostFileIconProvider value={FileIcon}><DshSurface value={portal}>{client.ctx.slots.renderSlot('root', { mode, reference })}</DshSurface></HostFileIconProvider>}
   </div>;
 }
 export function DshConversationHost(props) {

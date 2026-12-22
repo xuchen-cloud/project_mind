@@ -4,19 +4,39 @@
 
 ## 升级基线与剩余耦合
 
-|位置|#326 已实现|升级时重点核对|
+|位置|当前实现|升级时重点核对|
 |---|---|---|
 |[Node 启动](../../packages/dsh-assistant/scripts/runtime.mjs)|0.3.0-rc.4 官方 base、web-app 和独立浏览器资源，旧 web-app 副本及安装后脚本补丁已删除|profile 层顺序、standard / ptc 内组件、认证入口、临时 overlay、模型和凭据隔离|
 |[会话](../../packages/dsh-assistant/scripts/project-workspace.mjs)|通过 SessionQuery 只读观察，标题修复与内容变更分别计数。保留 Mind 对作用域与文件归属的校验|控制器方法、持久化格式、目录键、归档和跨项目事件|
 |[模型](../../packages/dsh-assistant/scripts/shared-model.mjs)与[来源](../../packages/dsh-assistant/scripts/source-bridge.mjs)|迁移模型目录和选择接口，用公开工具执行后事件投递文件来源|正文块、子工具父标识、策略替换及不可用模型|
-|[客户端](../../packages/dsh-ui/adapters/client.jsx)与[原生通道](../../src-tauri/src/dsh_assistant.rs)|静态 React 源码和浏览器依赖仍是 0.2.0-rc.2。由 dsh-ui 工作区管理。适配模型目录读请求|39 个静态源码入口不会因安装 npm 包自动增加。插件页能列出清单不表示已激活新控件|
+|[客户端](../../packages/dsh-ui/adapters/client.jsx)与[原生通道](../../src-tauri/src/dsh_assistant.rs)|静态 React 源码和浏览器依赖已对齐 0.3.0-rc.4。由 dsh-ui 工作区管理，直接读取 models/catalog|43 个静态源码入口不会因安装 npm 包自动增加。插件页能列出清单不表示已激活新控件|
 |[分发](../../scripts/stage-dsh-runtime.mjs)|Node 24.24.0，Desktop UI 原有定制和 Office Kit Remote 客户端单独记录来源|生产依赖、许可证、平台二进制、用户 profile 和内置模板分离|
 
 **Office 的演进单独实施。** 本次升级保持原有 Office 接口，保留手工编辑体验。目标是 Mind 只负责显示、选区引用和刷新，DSH 通过 Python 完成文件操作，LibreOffice 按需复算、转换及校样。切换顺序、实测数据和前置条件见 [Office 方案](../technical/office-libreoffice-dsh-20261222.md)。
 
+## 静态 UI 对齐与升级验收
+
+[工作包 #360](https://github.com/xuchen-cloud/project_mind/issues/360) 依赖 #350、#354 和 #355。保留 Mind 外壳和组件入口，不修改主导航、双栏布局、主题控制和 Office 写入流程。Node、浏览器 Remote 和嵌入组件使用同一发布版。根工作区与运行时共用 Office Kit 的官方 Remote 描述，删除另一份旧版副本。
+
+|接入位置|当前实现与验证|
+|---|---|
+|会话与输入|打开视图声明 `facets.conversation`，隐藏时释放视图引用。真实会话同时检查用户气泡和流式回复。按编辑器坐标追加文件，覆盖两个连续引用、双栏、草稿、后台任务及会话回收。|
+|文件消息|使用 `uiConversation.userText` 注册规则，通过 `conversation.user.text.node` 渲染。固定文件携带原路径与版本，普通文件复用主程序导航。撤掉对 `slots.register` 的拦截。选区展示摘要，消息正文不改写。|
+|设置与插件|官方通用设置工厂、插件管理页与已编入的插件卡片读取真实授权。跨端用例从清单点击进入 agent-loop 详情，并验证插件配置槽渲染。|
+|样式与浮层|内嵌面板复用官方图标资源，最后一个面板卸载时释放。两个面板的弹窗、菜单和文档浮层保持各自归属。主应用的 React DOM 不变。|
+|原生通道|只增加 `remoteAccess/follow`、`sessionStatus/follow`、`sessionStatus/mark` 和 `toolResults/watch`。原生端附加真实上下文并核验会话。Node 按当前归属筛选已读快照和变更，归属改变后重新判断。|
+
+**升级维护范围。** [来源清单](../../packages/dsh-ui/provenance.json) 记录 43 个浏览器入口和归档校验值。与官方归档逐字比较，upstream 内有差异的文件从 18 个降至 14 个。上传 1 个、聊天与输入 7 个、菜单 1 个、预览 5 个。目录外另有一个只改相对路径的 PDF 测试。通信层使用官方可注入接口。文件上传仍需按项目注入载体，防止窗口全局变量串用。输入框焦点、过程收起、菜单和本地资源访问仍要逐版复核。
+
+**带 UI 的插件。** 预编入的官方插件可在 Mind 对应槽位显示。可信样例的安装、排序、真实工具调用和卸载在[独立客户端测试](../../packages/dsh-ui/modules/lifecycle.integration.mjs)中验证。样例需要的 `mind.table` 和授权动作桥还未进入桌面产品。后续在独立环境提供显示位置与受限动作，通过打包应用验证项目隔离、重启恢复和卸载。不要将加载器注入主 React 树，也不能以插件列表出现作为安装成功的唯一证据。
+
+**下次升级顺序。** 核对官方标签、提交、归档哈希和每个入口，再更新工作区依赖与锁文件。将本地差异逐项对照新接口，优先删除可由官方服务取代的修改。源码别名只接管浏览器入口，生成的 Remote 仍从 npm 解析。remote-access 仅取源码，避免包自引用把 Remote 指向没有分发的 lib。按[组件命令](../../packages/dsh-ui/README.md)验证完整清单、构建和真实会话，再检查原生授权、双栏交互及[旧数据演练](../implementation/dsh-upgrade-rehearsal-348.md)。
+
+**与 #338 的主题约定。** 新版外壳负责将用户的浅色、深色或跟随系统选项解析为 `html[data-theme="light"]` 或 `html[data-theme="dark"]`。浅色时清除旧的 body 深色标记。经典窗口沿用 `body[data-ds-dark-theme]`。聊天、设置、预览及各自浮层通过同一处[面板适配](../../packages/dsh-ui/adapters/surface.jsx)同步颜色。切换时保持组件和会话挂载。
+
 ## 静态客户端边界
 
-[工作包 #350](https://github.com/xuchen-cloud/project_mind/issues/350) 处理当前生产使用的静态 React 客户端。版本没有随 Node 升级。以下指标分别统计编译依赖、源码差异和通信边界，不能把移动依赖视作减少安装体积。
+[工作包 #350](https://github.com/xuchen-cloud/project_mind/issues/350) 记录静态 React 客户端与主程序拆分时的基线。当时版本尚未随 Node 升级。以下指标分别统计编译依赖、源码差异和通信边界，不能把移动依赖视作减少安装体积。
 
 |位置|升级前|本包完成后|
 |---|---|---|
@@ -27,7 +47,7 @@
 
 后续升级先在包内调整依赖和来源清单。从仓库根运行 npm ci，再执行包内 test:integrity、check:source、check:adapters 及下方真实会话验证。边界测试拒绝宿主直接引用上游或客户端私有文件、客户端反向导入 src 和浏览器引入原生转换引擎。主应用仅使用导出的聊天、设置、图标和预览入口。原生权限、进程、工作区归属、会话数据与业务操作保持原来职责。
 
-仍需跟进的源码差异包括流与上传、会话视图及输入行为、Portal 与样式、文档预览。移除时逐组验证同一窗口内的双栏焦点、草稿、取消、回跳和浮层归属。插件清单只表示宿主已发现相应包，动态 UI 加载和授权按 D、E 单独验收。
+当时的源码差异包括流与上传、会话视图及输入行为、Portal 与样式、文档预览。移除时逐组验证同一窗口内的双栏焦点、草稿、取消、回跳和浮层归属。插件清单只表示宿主已发现相应包，动态 UI 加载和授权按 D、E 单独验收。
 
 ### 浮层归属
 

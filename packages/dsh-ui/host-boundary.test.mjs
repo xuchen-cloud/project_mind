@@ -26,8 +26,8 @@ test('the application owns only the public client dependency', () => {
   assert.deepEqual(packages.filter(id => id.startsWith('@deepseek-ai/')), []);
   assert.ok(app.dependencies[client.name]);
   const lock = JSON.parse(read('package-lock.json')).packages;
-  assert.equal(lock['node_modules/@deepseek-ai/dsh-office-to-pdf'].resolved, 'packages/dsh-office-client');
-  assert.equal(lock['packages/dsh-office-client'].version, client.version);
+  assert.equal(lock['node_modules/@deepseek-ai/dsh-office-kit'].resolved, 'packages/dsh-assistant/vendor/dsh-office-kit');
+  assert.equal(lock['packages/dsh-assistant/vendor/dsh-office-kit'].version, client.version);
   assert.equal(JSON.parse(read('packages/dsh-ui/provenance.json')).tag, 'dsh-v' + client.version);
   for (const [id, version] of Object.entries(client.dependencies)) {
     if (id.startsWith('@deepseek-ai/dsh-')) assert.equal(version, client.version, id);

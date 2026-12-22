@@ -12,7 +12,7 @@
 
 ### 依赖与交付行为
 
-使用官方 `@deepseek-ai/dsh-app-boot` 加载 `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app`，复用真实上游 DSH WebUI 与 dataelement/dsh-desktop UI 插件。DSH 运行包固定为 `0.2.0-rc.2`，Desktop 来源固定为 `115a0b474cc2c4794316171c640a8898398591fe`，保留来源与许可。安装、运行和资源说明见 [助手 README](../../packages/dsh-assistant/README.md)。
+使用官方 `@deepseek-ai/dsh-app-boot` 加载 `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app`，复用真实上游 DSH WebUI 与 dataelement/dsh-desktop UI 插件。DSH 运行包固定为 `0.3.0-rc.4`，Desktop 来源固定为 `115a0b474cc2c4794316171c640a8898398591fe`，保留来源与许可。安装、运行和资源说明见 [助手 README](../../packages/dsh-assistant/README.md)。
 
 - 现有“助手”入口在同窗口主页面直接渲染原 React 组件，不打开外部浏览器、不要求用户登录。
 - 旧 Pi 聊天面板、conversation hooks 与消息 UI 已删除；Overview 等后台 Pi 仍保留在本阶段，不宣称全部 Pi 已移除。

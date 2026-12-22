@@ -55,3 +55,18 @@ test('two concurrent event streams correlate results with their own delivered ev
  assert.equal((await result(a,'client-1','a-event')).ok,true);
  await first.return();await second.return();
 });
+test('session reading stream filters its baseline and every later whole-record change by current ownership',async()=>{
+ const row=id=>({sessionId:id,completedTurn:3,readTurn:1,failed:false,manualUnread:true});
+ const f=setup([{type:'baseline',items:[row('s-a'),row('s-b'),row('missing'),row('archived-a')]},{type:'changed',state:row('s-b')},{type:'changed',state:row('s-a')}]);
+ f.finish();const output=[];for await(const frame of await stream(f,'sessionStatus/follow',a))output.push(frame);
+ assert.deepEqual(output,[{type:'baseline',items:[row('s-a'),row('archived-a')]},{type:'changed',state:row('s-a')}]);
+ assert.deepEqual(f.calls[0][1],{args:{}});
+});
+test('session reading changes recheck a Session whose native owner changed after the baseline',async()=>{
+ const row={sessionId:'s-a',completedTurn:2,readTurn:0,failed:false,manualUnread:false};
+ const f=setup([{type:'baseline',items:[row]},{type:'changed',state:row}]);
+ f.finish();const output=await stream(f,'sessionStatus/follow',a);
+ assert.deepEqual((await output.next()).value,{type:'baseline',items:[row]});
+ f.owners.set('s-a',b);
+ assert.equal((await output.next()).done,true);
+});

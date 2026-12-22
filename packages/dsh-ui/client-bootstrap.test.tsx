@@ -1,5 +1,5 @@
 import { afterAll, expect, it, vi } from 'vitest';
-import { Profiler, isValidElement, createElement, type ComponentType } from 'react';
+import { Profiler, isValidElement } from 'react';
 import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { HostPortalProvider } from './adapters/host-portal';
 import * as chat from './upstream/client/ui-chat/src/client/index';
@@ -56,6 +56,14 @@ vi.mock('./adapters/transport.mjs', async () => {
         const { path } = request.payload.args.request;
         return Promise.resolve(new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result: { ok: true, value: { sourceRef: { object: { workspaceId: 'fixture', scope: { kind: 'project', projectId: 7 }, kind: 'file', id: path }, revision: 'sha256:fixture', fileVersion: 1, recordVersion: null, blockId: null, locator: null, title: path, excerpt: '' } } } }), { headers: { 'content-type': 'application/json' } }));
       }
+      if (fixture.catalog && String(input).endsWith('/session/prompt')) {
+        const request = JSON.parse(String(init.body));
+        return Promise.resolve(new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result: { ok: true, value: { accepted: true } } }), { headers: { 'content-type': 'application/json' } }));
+      }
+      if (fixture.catalog && String(input).endsWith('/commands/list')) {
+        const request = JSON.parse(String(init.body));
+        return Promise.resolve(new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result: { ok: true, value: [] } }), { headers: { 'content-type': 'application/json' } }));
+      }
       if (fixture.catalog && String(input).endsWith('/session/cancel')) {
         const request = JSON.parse(String(init.body)); fixture.rpcRequests.push(request);
         return Promise.resolve(new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result: { ok: true, value: { accepted: true } } }), { headers: { 'content-type': 'application/json' } }));
@@ -101,6 +109,8 @@ vi.mock('./adapters/transport.mjs', async () => {
           } finally { signal.removeEventListener('abort', abort); fixture.emitEvent = undefined; }
           return;
         }
+        if (endpoint === 'remoteAccess/follow') yield { type: 'baseline', owner: true };
+        if (endpoint === 'sessionStatus/follow') yield { type: 'baseline', items: [] };
         if (endpoint === 'workspace/follow' && fixture.workspaceOpen) {
           yield* await fixture.workspaceOpen(signal);
           return;
@@ -165,26 +175,22 @@ it('resolves the original graph with active chat, trajectory, commands and permi
     const fibers = [...ctx.registry.values()].flatMap(runtime => [...runtime.fibers]);
     // Chat optionally decorates the original right-sidebar tab list. The main
     // host supplies its own file panel and intentionally has no such provider.
-    const requiredFibers = fibers.filter(fiber => !(Object.keys(fiber.inject).length === 1 && 'sidebarRightTabs' in fiber.inject));
+    const requiredFibers = fibers.filter(fiber => !(Object.keys(fiber.inject).length === 1 && ('sidebarRightTabs' in fiber.inject || 'documentPreviews' in fiber.inject)));
     expect(requiredFibers.filter(fiber => fiber.state !== 2).map(fiber => [fiber.name, fiber.state])).toEqual([]);
     expect(ctx.commandUi).toBeInstanceOf(commands.CommandUiRuntime);
     const views = ctx.slots.entries('conversation.view').map(entry => entry.options.id);
     expect(views).toEqual(expect.arrayContaining(['chat', 'trajectory']));
-    expect(ctx.slots.entries('settings.general.item').some(entry => entry.options.id === 'permission')).toBe(true);
+    expect(ctx.slots.entries('settings.general.group.display.item').some(entry => entry.options.id === 'permission')).toBe(true);
     expect(ctx.slots.entries('conversation.input.permission')).toHaveLength(1);
     // Exercise the actual registered views, including delayed slot injection.
     const sourceRef = { object: { workspaceId: 'ws', scope: { kind: 'project', projectId: 7 }, kind: 'file', id: '9' }, revision: 'sha256:fixed', fileVersion: 1, title: 'sample.txt' };
     const fixedPath = `mind-source/${btoa(JSON.stringify(sourceRef)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}/sample.txt`;
     const text = `Inspect@${fixedPath}\n<mind-file-source>${JSON.stringify({ sourceRef, content: 'private model bytes' })}</mind-file-source>`;
-    for (const kind of ['user', 'steering']) {
-      const entry = ctx.slots.entries('conversation.chat.node').find(entry => entry.options.key === kind)!;
-      const openFile = vi.fn();
-      const view = render(createElement(entry.component as ComponentType<any>, { node: { kind, data: { content: [{ type: 'text', text }], time: 1 } }, t: (key: string) => key, renderMessageImages: () => null, openSkill: vi.fn(), openFile }));
-      expect(view.container.innerHTML).not.toMatch(/mind-source|mind-file-source|private model bytes|sha256/);
-      fireEvent.click(screen.getByRole('button', { name: 'sample.txt · v1' }));
-      expect(openFile).toHaveBeenCalledWith(fixedPath, undefined);
-      cleanup();
-    }
+    const evaluated = ctx.uiConversation.userText.createEvaluator()({ text, facts: {} });
+    expect(evaluated).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'mindSource', data: { path: fixedPath, label: 'sample.txt · v1' } }),
+    ]));
+    expect(ctx.slots.entries('conversation.user.text.node').some(entry => entry.options.key === 'mindSource')).toBe(true);
     expect(fixture.calls).toContain('api/settings/describe');
     expect(fixture.pending.size).toBeGreaterThan(0);
     expect(fixture.streams.size).toBeGreaterThan(0);
@@ -228,7 +234,7 @@ it.each([false, true])('opens selected session blank=%s without starving timers 
     const selection = client.select('fixture-session').then(reference => { selected = true; return reference; });
     await waitFor(() => expect(fixture.releaseFollow).toBeDefined());
     expect(fixture.opens.find(item => item.endpoint === 'session/follow')?.payload).toEqual({ args: { request: {
-      address: { kind: 'session', sessionId: 'fixture-session' }, assistantStream: true,
+      address: { kind: 'session', sessionId: 'fixture-session' }, assistantStream: true, activate: true,
       maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 },
     } } });
     expect(selected).toBe(false);
@@ -269,6 +275,15 @@ it.each([false, true])('opens selected session blank=%s without starving timers 
       expect(screen.getByRole('textbox')).toBe(composer);
       expect((composer.textContent ?? '').split('README.md').length - 1).toBe(beforeReferences + 1);
       expect(client.ctx.conversation.input.for(binding.ctx)).toBe(input);
+    });
+    await act(async () => { await client.insertFile('fixture-session', 'SECOND.md'); });
+    await waitFor(() => {
+      expect(input.state.getSnapshot().draft).toBe(beforeDraft + '@README.md @SECOND.md ');
+      expect(screen.getByRole('textbox')).toBe(composer);
+      expect(composer).toHaveTextContent('README.md');
+      expect(composer).toHaveTextContent('SECOND.md');
+      const occurrences = input.state.getSnapshot().occurrences;
+      expect(occurrences.slice(-2).map(occurrence => occurrence.label)).toEqual(['README.md', 'SECOND.md']);
     });
     if (Reflect.get(globalThis, '__dshProfilerTest')) {
       expect(fixture.measure.mock.calls.some(call => String(call[0]).startsWith('\u200b'))).toBe(true);
@@ -797,7 +812,10 @@ it.each(['request', 'stream', 'interaction', 'submission', 'running', 'mainView'
         const publish = client.ctx.uiSession.registerPendingInteraction(() => 1);
         cleanups.push(publish({ key: 'pending-test', sessionId: 'protected' }, async () => {}));
       } else if (kind === 'submission') {
-        const submission = binding.session.beginSubmission({ text: 'not yet durable', placement: 'transcript', attachments: [] });
+        const submission = binding.session.beginSubmission({ text: 'not yet durable', mode: 'queue', attachments: [] });
+        const accepted = await binding.session.prompt([{ type: 'text', text: 'not yet durable' }], 'queue', undefined, submission.requestId);
+        expect(accepted.ok).toBe(true);
+        expect(binding.session.getSnapshot().pendingSubmissions).toHaveLength(1);
         cleanups.push(() => submission.abandon());
       } else if (kind === 'running') {
         client.ctx.sessions.handleSessionStatus('protected', true, true);

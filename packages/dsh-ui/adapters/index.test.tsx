@@ -191,3 +191,44 @@ it('injects separate Chat and Settings FileIcon components through portals witho
   await screen.findByText('Original icons');
   expect(fixture.create).toHaveBeenCalledTimes(1);
 });
+
+it('mirrors the shell theme on chat, settings, previews and detached portals without remounting', async () => {
+  const { DshFilePreview } = await import('../preview/index.jsx');
+  fixture.create.mockResolvedValue({
+    ctx: { slots: { renderSlot: () => <span>ready</span> } },
+    subscribe: () => () => {},
+    select: async (sessionId: string) => ({ sessionId, release() {} }),
+    dispose: async () => {},
+  });
+  const root = document.documentElement;
+  const previous = root.dataset.theme;
+  root.dataset.theme = 'light';
+  const view = render(<>
+    <DshConversationHost projectId={7} sessionId="session" />
+    <DshSettingsHost projectId={7} mode="settings" />
+    <DshFilePreview kind="text" name="theme.txt" text="content" signal={new AbortController().signal} />
+  </>);
+  try {
+    await waitFor(() => expect(screen.getAllByText('ready')).toHaveLength(2));
+    const surfaces = [...document.querySelectorAll('.dsh-ui-host')];
+    expect(surfaces).toHaveLength(6);
+    const check = (dark: boolean) => waitFor(() => {
+      for (const surface of surfaces) {
+        expect(surface.isConnected).toBe(true);
+        expect(surface.hasAttribute('data-ds-dark-theme')).toBe(dark);
+      }
+    });
+    await check(false);
+    root.dataset.theme = 'dark';
+    await check(true);
+    root.dataset.theme = 'light';
+    await check(false);
+    delete root.dataset.theme;
+    document.body.setAttribute('data-ds-dark-theme', '');
+    await check(true);
+  } finally {
+    view.unmount();
+    document.body.removeAttribute('data-ds-dark-theme');
+    if (previous === undefined) delete root.dataset.theme; else root.dataset.theme = previous;
+  }
+});
