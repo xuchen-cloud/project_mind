@@ -1,4 +1,3 @@
-import { useHostPortalContainer } from './HostPortal.tsx'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -53,7 +52,6 @@ export function Toast({ text, icon, tone, anchor, holdMs = HOLD_MS, actions, onD
   actions?: readonly { label: string; prefix?: string; onClick: () => void }[]
   onDone: () => void
 }) {
-  const portalContainer = useHostPortalContainer()
   const latestOnDone = useRef(onDone)
   useLayoutEffect(() => { latestOnDone.current = onDone }, [onDone])
   useEffect(() => {
@@ -98,6 +96,6 @@ export function Toast({ text, icon, tone, anchor, holdMs = HOLD_MS, actions, onD
         ))}
       </span>
     </div>,
-    portalContainer,
+    document.body,
   )
 }

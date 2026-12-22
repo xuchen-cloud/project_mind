@@ -1,4 +1,3 @@
-import { useHostPortalContainer } from './HostPortal.tsx'
 import { useRef } from 'react'
 import type { KeyboardEventHandler, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -50,7 +49,6 @@ export function Modal({
   open, onClose, title, closeLabel, description, children, footer, className, contentClassName,
   onKeyDownCapture, headless = false, backdropBlur = true, shortcutModal,
 }: ModalProps) {
-  const portalContainer = useHostPortalContainer()
   const dialog = useRef<HTMLDivElement>(null)
   useModalLayer(dialog, open, onClose)
 
@@ -89,5 +87,5 @@ export function Modal({
           )}
       </div>
     </div>
-  ), portalContainer)
+  ), document.body)
 }

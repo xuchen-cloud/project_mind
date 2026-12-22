@@ -1,4 +1,3 @@
-import { useHostPortalContainer } from './HostPortal.tsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -188,7 +187,6 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
   className?: string | undefined
   listClassName?: string | undefined
 }) {
-  const portalContainer = useHostPortalContainer()
   const rootRef = useRef<HTMLSpanElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   /** Index the arrow walk last focused, the resume point when focus left the rows. */
@@ -560,7 +558,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
       onPointerLeave={closeOnPointerLeave ? () => { if (open) armClose() } : undefined}
     >
       {anchor}
-      {portal ? (list !== false && createPortal(list, portalContainer)) : list}
+      {portal ? (list !== false && createPortal(list, document.body)) : list}
     </span>
   )
 }

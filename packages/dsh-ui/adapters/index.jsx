@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { HostPortalProvider } from '@deepseek-ai/dsh-client-ui-primitives';
+import { HostPortalProvider } from './host-portal';
 import { HostFileIconProvider } from './host-file-icon';
 import { installScrollEdges } from './scroll-edges.mjs';
 import { createDshClient } from './client.jsx';

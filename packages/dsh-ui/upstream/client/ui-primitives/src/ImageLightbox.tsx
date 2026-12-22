@@ -1,4 +1,3 @@
-import { useHostPortalContainer } from './HostPortal.tsx'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular } from './icons/index.tsx'
@@ -31,7 +30,6 @@ export function ImageLightbox({ src, alt, labels, onClose }: {
   labels: ImageLightboxLabels
   onClose: () => void
 }) {
-  const portalContainer = useHostPortalContainer()
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
 
@@ -62,6 +60,6 @@ export function ImageLightbox({ src, alt, labels, onClose }: {
         <IconCloseOutlineRegular size={16} />
       </button>
     </div>,
-    portalContainer,
+    document.body,
   )
 }

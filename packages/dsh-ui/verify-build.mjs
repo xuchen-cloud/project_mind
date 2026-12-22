@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
-import { dshUiAliases } from './vite-aliases.mjs';
+import { dshUiPlugin } from './vite-aliases.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const manifest = JSON.parse(await fs.readFile(new URL('./provenance.json', import.meta.url), 'utf8'));
@@ -17,7 +17,7 @@ try {
     `\nexport * as preview from '${fileURLToPath(new URL('./preview/index.jsx', import.meta.url))}';\n${process.argv.includes('--source-only') ? '' : "export * as adapters from '@project-mind/dsh-ui/adapters';"}\nimport ${JSON.stringify(fileURLToPath(new URL('./styles/scoped.css', import.meta.url)))};\n`);
   let modules = 0;
   await build({
-    configFile: false, root, plugins: [react(), {
+    configFile: false, root, plugins: [dshUiPlugin(), react(), {
       name: 'verify-dsh-browser-closure',
       generateBundle(_, bundle) {
         for (const chunk of Object.values(bundle)) {
@@ -28,7 +28,7 @@ try {
         }
       },
     }],
-    resolve: { alias: dshUiAliases, dedupe: ['react', 'react-dom'] }, logLevel: 'error',
+    resolve: { dedupe: ['react', 'react-dom'] }, logLevel: 'error',
     build: { minify: false, lib: { entry, formats: ['es'] }, outDir: output, emptyOutDir: true,
       rollupOptions: { onwarn(warning) {
         if (warning.code === 'UNRESOLVED_IMPORT' || warning.code === 'MISSING_EXPORT') throw new Error(warning.message);

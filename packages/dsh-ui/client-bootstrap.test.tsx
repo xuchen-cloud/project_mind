@@ -1,7 +1,7 @@
 import { afterAll, expect, it, vi } from 'vitest';
 import { Profiler, isValidElement, createElement, type ComponentType } from 'react';
 import { act, cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
-import { HostPortalProvider } from './upstream/client/ui-primitives/src/HostPortal';
+import { HostPortalProvider } from './adapters/host-portal';
 import * as chat from './upstream/client/ui-chat/src/client/index';
 import * as trajectory from './upstream/client/ui-trajectory/src/client/index';
 import * as commands from './upstream/client/ui-commands/src/client/index';

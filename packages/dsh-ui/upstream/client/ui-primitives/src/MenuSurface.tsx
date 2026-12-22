@@ -1,4 +1,3 @@
-import { useHostPortalContainer } from './HostPortal.tsx'
 /** Shared menu material and the macOS backing that lets Chromium blur transparent windows. */
 import { forwardRef, useId, useLayoutEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
@@ -21,15 +20,14 @@ export interface MenuSurfaceProps extends ComponentPropsWithoutRef<'div'> {
 export const MenuSurface = forwardRef<HTMLDivElement, MenuSurfaceProps>(function MenuSurface({
   compact = false, className, style, children, ...props
 }, ref) {
-  const portalContainer = useHostPortalContainer()
   const id = useId()
   const backingRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     // Nested React portals can insert the backing before its anchor. CSS anchor
     // positioning requires the anchor to precede the positioned element.
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- The portal ref is attached before layout effects run.
-    portalContainer.appendChild(backingRef.current!)
-  }, [portalContainer])
+    backingRef.current!.parentElement!.appendChild(backingRef.current!)
+  }, [])
   const anchorStyle: CSSProperties & { '--dsh-menu-anchor': string } = {
     '--dsh-menu-anchor': `--dsh-menu-${id.replaceAll(':', '')}`,
   }
@@ -42,7 +40,7 @@ export const MenuSurface = forwardRef<HTMLDivElement, MenuSurfaceProps>(function
     {createPortal(
       <div ref={backingRef} aria-hidden="true" data-menu-backing="" className={clsx(css.backing, compact && css.compact)}
         style={{ ...anchorStyle, visibility: style?.visibility }} />,
-      portalContainer,
+      document.body,
     )}
   </>
 })
