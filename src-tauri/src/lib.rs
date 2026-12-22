@@ -1927,6 +1927,7 @@ pub fn run() {
             overview_commands::agent_overview_corrections_get,
             overview_commands::agent_overview_correction_upsert,
             overview_commands::agent_overview_correction_delete,
+            file_flow_commands::file_storage_preview,
             file_flow_commands::file_owner_move_baseline,
             file_flow_commands::file_owner_move,
             file_flow_commands::file_history_export,

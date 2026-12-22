@@ -93,6 +93,26 @@ async fn native_task<T: Send + 'static>(
 }
 
 #[tauri::command]
+pub(crate) async fn file_storage_preview(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    owner: Option<i64>,
+) -> AgentResult<crate::db::file_storage_preview::FileStorageReport> {
+    caller_scope(&caller, owner)?;
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        format!("storage-preview:{:032x}", rand::random::<u128>()),
+        move |db, binding, id| {
+            let request = gui_request(binding, id, &[owner], &["source.read"])?;
+            db.file_storage_preview(&request, binding, owner)
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn file_owner_move_baseline(
     caller: Webview,
     state: tauri::State<'_, AppState>,
