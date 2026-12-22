@@ -46,6 +46,38 @@ fn notice_allowed(args: &[String]) -> bool {
             .any(|pair| pair[0] == "--format" && pair[1] == "json")
 }
 
+// A consumer that closes stdout may have missed committed receipts.
+fn may_write(args: &[String]) -> bool {
+    let mut words = args.iter().map(String::as_str);
+    matches!(
+        (words.next(), words.next(), words.next()),
+        (Some("batch"), _, _)
+            | (
+                Some("todo"),
+                Some("create" | "update" | "done" | "reopen"),
+                _
+            )
+            | (
+                Some("schedule"),
+                Some("create" | "update" | "pause" | "resume" | "run" | "delete"),
+                _
+            )
+            | (Some("operation"), Some("undo" | "restore-created"), _)
+            | (Some("contact"), Some("create" | "update"), _)
+            | (
+                Some("record"),
+                Some("create" | "replace" | "append" | "edit" | "patch" | "restore"),
+                _
+            )
+            | (
+                Some("file"),
+                Some("create" | "upload" | "update" | "patch" | "restore" | "download"),
+                _
+            )
+            | (Some("file"), Some("version"), Some("restore"))
+    )
+}
+
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.get(0).is_some_and(|arg| arg == "mcp") && args.get(1).is_some_and(|arg| arg == "serve")
@@ -72,7 +104,8 @@ fn main() {
             })
     });
     notice.cancel();
-    if broken_pipe {
+    let writes = may_write(&args);
+    if broken_pipe && !writes {
         std::process::exit(0);
     }
     if !result.stdout.is_empty() {
@@ -80,7 +113,7 @@ fn main() {
             .write_all(result.stdout.as_bytes())
             .and_then(|_| stdout.flush())
         {
-            if error.kind() == io::ErrorKind::BrokenPipe {
+            if !writes && error.kind() == io::ErrorKind::BrokenPipe {
                 std::process::exit(0);
             }
             eprintln!("Cannot write stdout: {error}");
@@ -96,6 +129,30 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_closed_pipe_must_not_mask_lost_write_receipts() {
+        let writes =
+            |cmd: &str| may_write(&cmd.split_whitespace().map(String::from).collect::<Vec<_>>());
+        for cmd in [
+            "todo update",
+            "batch --",
+            "file version restore",
+            "record patch",
+            "schedule resume",
+            "operation restore-created",
+        ] {
+            assert!(writes(cmd), "{cmd}");
+        }
+        for cmd in [
+            "record query create",
+            "file versions list",
+            "grep update",
+            "operation list",
+        ] {
+            assert!(!writes(cmd), "{cmd}");
+        }
+    }
+
     #[test]
     fn quiet_protocol_and_grep_never_receive_waiting_diagnostics() {
         for words in [

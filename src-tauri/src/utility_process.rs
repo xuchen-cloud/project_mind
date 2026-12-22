@@ -5,7 +5,6 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
 };
-const NODE_VERSION_GUARD: &str = "data:text/javascript,if(process.versions.node!==%2724.21.0%27)throw%20new%20Error(%27Unsupported%20utility%20runtime%27)";
 
 pub(crate) struct UtilityLimits {
     pub timeout: Duration,
@@ -37,7 +36,7 @@ pub(crate) async fn run_utility_process(
             "--allow-fs-read={}",
             crate::node_paths::permission_path(distribution).display()
         ))
-        .arg(format!("--import={NODE_VERSION_GUARD}"))
+        .arg(crate::node_paths::version_guard())
         .arg(entry)
         .current_dir(temporary.path())
         .env_clear()

@@ -234,7 +234,7 @@ impl SourceExtractionWorker {
             ("linux", "x86_64") => "linux-x64",
             _ => return Err(unavailable()),
         };
-        if runtime["nodeVersion"] != "24.21.0" || runtime["target"] != target {
+        if runtime["nodeVersion"] != crate::node_paths::PINNED_VERSION.as_str() || runtime["target"] != target {
             return Err(unavailable());
         }
         verify(&node, &runtime["nodeChecksum"])?;

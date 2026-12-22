@@ -20,7 +20,7 @@ Record read DTOs now use `object`, matching File reads; `record` remains an inpu
 ## Read the current content
 
 - **Record:** `record get ID` defaults to canonical Markdown with a header, line numbers and automatic pagination, preserving tables. Explicit `--format text` selects line-numbered source text. `--format markdown` gives exact saved Markdown without reading headers or line numbers; `--format plain` (alias `cat`) gives raw source text. Numeric `headRevision` and the source hash are distinct: use the head revision for edits. `--offset 1 --limit 40` selects a server-side line window in any format, including JSON; the window's lines belong to the selected projection. [Reading](reading.md#formats-windows-and-completion) explains page/window completion.
-- **File:** `file get ID` reads current extracted text; plain mode is suitable for pipes. `source read` supports native source DTOs/ranges. `file source read` is the separate byte-oriented JSON API. Obtain the fixed version number and full `sha256:…` hash before changing original File bytes.
+- **File:** `file get ID` reads current extracted text; plain mode is suitable for pipes. `source read` supports native source DTOs/ranges. `file source read ID` returns original UTF-8 text for md/txt/html/htm. Obtain the fixed version number and full `sha256:…` hash before changing original File bytes.
 
 Read all evidence needed for the intended change. Streaming can fail after partial stdout: check the process result and diagnostics before using output as a complete baseline. Pending editor previews are not Committed Content; resolve actual editor-busy/pending-review errors before commit. Historical evidence uses `record versions` / File version methods; block-level tools are available for callers that need structured identity.
 
@@ -39,6 +39,8 @@ Choose the narrowest operation:
 | Command | Input and behavior |
 | --- | --- |
 | `record replace ID --old-text-file old.txt --new-text-file new.txt` | Literal replacement of one unique contiguous text occurrence. It can span text marks, but not blocks, hard breaks or inline references. A missing/ambiguous match fails; use a longer unique old text or a Markdown baseline edit. |
+| `record replace ID --old 'Mon' --new 'Tue'` | Literal alternative to the two text files. Quote both values. |
+| `record append ID --body 'Next step'` | Append short Markdown directly. Record and text File creation also accept `--body TEXT`. |
 | `record append ID --body-file additions.md` | Parse UTF-8 Markdown and append it to the same Record. |
 | `record edit ID --before-file before.md --body-file after.md` | Apply the difference from the exact saved Markdown baseline, retaining existing structure/identity where it can be mapped. Ambiguous or unsupported changes fail explicitly; narrow the diff or use a unique literal replacement. |
 
@@ -70,7 +72,17 @@ mind record create --title 'Release notes' --body-file note.md --dry-run --json
 mind record create --title 'Release notes' --body-file note.md --request-id "$CREATE_REQUEST_ID" --json
 ```
 
-The runtime's authorized default scope determines ownership; select an explicit authorized scope when needed. Native block-level `record patch --patch-file patch.json` remains available for structured patches. Read `record.blocks.get` to obtain canonical block IDs/hashes, and construct the native RecordPatch against its current base revision. Add `--dry-run` for a preview, then commit the same intended patch with its stable request ID. Use `mind schema record.patch --json` for the actual contract. Keep these details on the block-patch path rather than requiring them for ordinary reads or text edits.
+Use `--tag-ids 1,3` and optional `--code-language LANG` on creation. For a targeted change, use [block commands](blocks.md). For complex Markdown use `record edit`. Arbitrary native trees and mixed atomic block operations still accept `--patch-file PATH`.
+
+## File text patch, restore and staged status
+
+Use `mind file patch ID --old 'before' --new 'after' --expected-version N --expected-hash HASH --request-id RID` for exact original UTF-8 text edits. Repeat `--old` and `--new` for up to 100 edits: the first old pairs with the first new, and so on, applied in order. Missing or ambiguous matches fail; for a single replacement, `--occurrence N` selects a one-based occurrence. Empty new text deletes a match. Use `--old-text-file old.txt --new-text-file new.txt` for complex text instead of literal pairs.
+
+Append with `mind file patch ID --append 'more text' --expected-version N --expected-hash HASH --request-id RID`, or `--body-file additions.txt` (also `-` for stdin). Append adds exactly those bytes without inserting a newline. Replacement, replacement-file and append modes are exclusive; at most one input may consume stdin. Native patch limits still apply (100 edits, 1 MiB patch budget, supported UTF-8 File formats/storage).
+
+Restore through `mind file restore ID VERSION_ID --expected-version N --expected-hash HASH --request-id RID`. Both patch and restore require the explicit current version/hash from the actual read; they never guess the baseline. Keep the request ID and exact payload after an uncertain outcome and follow the shared recovery guide.
+
+Use `mind file content status STAGED_ID` to inspect a known upload stage during troubleshooting. For a confirmed ready upload, `mind file create --name NAME --staged-id STAGED_ID --request-id RID` or `mind file update ID --staged-id STAGED_ID --expected-version N --expected-hash HASH --request-id RID` commits that stage against its original target. Ordinary creation and full replacement use `file create` / `file update`, which already perform native staging begin/chunk/complete; a ready stage alone is not a committed File.
 
 ## File create / replace
 
@@ -105,10 +117,10 @@ A stable `request_id` identifies the original complete create payload. In a Proj
 
 `file_office_inspect` accepts exactly one of `file_path` or `source_ref`. For a native saved File, pass its complete returned SourceRef directly as `source_ref`, retaining its actual object, revision and File version. Do not reconstruct a local path or reduce the SourceRef to an ID. Inspection checks the document's semantic content; inspect headings, paragraphs and table values that establish the requested deliverable.
 
-To read back exact saved bytes for local inspection or editing, first obtain the authorized ObjectRef and fixed version/hash from the native result or version read. Build the exact `file.bytes.read` DTO from `mind schema file.bytes.read --json`, then:
+To read back exact saved bytes for local inspection or editing, first obtain the authorized ObjectRef and fixed version/hash from the native result or version read. Use the returned version number and hash.
 
 ```bash
-mind file download --input-file read.json --out downloaded.docx --json
+mind file download "$FILE_ID" --version "$FILE_VERSION" --expected-hash "$FILE_HASH" --out downloaded.docx --json
 ```
 
 The output path must be new. The CLI verifies returned byte length and SHA-256 before writing; stdout contains metadata without base64. Compare its fixed version/hash/length to the save result, then perform Office semantic inspection. After replacing the same File to create v2, reread and use v2's actual version/hash for every later edit; successful v1 verification does not establish v2 content.
@@ -118,3 +130,14 @@ The output path must be new. The CLI verifies returned byte length and SHA-256 b
 Workspace Files live under Workspace `files/`; Project Files live under their actual Project directory. Use the supplied context and native references to distinguish them. Native directory discovery can make locally written files visible, but that does not produce a CLI creation Operation Receipt or prove a native create call succeeded. Use native create for requested saved deliverables. Never manually create or maintain internal `.pm-versions` content.
 
 DOCX/XLSX/PPTX currently have unavailable text extraction, rather than empty text. In detail lists, inspect `contentError.details.reason:"unsupported_format"`, `contentError.retryable:false` and the Office inspect recovery hint. Use Office inspect for supported document inspection. Other `SOURCE_NOT_READY` errors retain their own message, reason and retryability; follow that actual error rather than treating all not-ready states as unsupported or permanently non-retryable. Content search counts remain incomplete when relevant Files cannot be extracted.
+
+## Native File history and downloads
+
+Use `mind file versions list ID [--limit N --cursor N]` and `mind file versions get ID VERSION_ID` for native version metadata. The list shows version number, ID, creation time and name. The star marks the current version. The numeric cursor excludes itself and newer versions. List limits are 1–100. Use `--json` for the full response envelope.
+
+`mind file source read ID [--version N --expected-hash HASH --cursor TOKEN --budget-chars N]` reads one bounded raw source page (default 4000 characters). Continue with its cursor and the same version/hash. Omitted version/hash are resolved through one native history page. An explicit version seeks directly to that history entry. Passing both version number and hash skips the metadata call. Use `--json` to see hashes in the version list. Missing registered hashes or changed content can prevent verified reads.
+
+`mind file download ID --out PATH [--version N --expected-hash HASH]` (also `file bytes read`) verifies the exact object, version, hash and returned bytes before publishing a new local path. Existing paths are never overwritten; output contains metadata, never raw download bytes. These commands use the same project/workspace scope and runtime defaults as other File reads.
+
+
+Use `mind file update ID --source-file PATH --expected-version N --expected-hash HASH --request-id RID` to replace the same File. Keep the original version and hash until the receipt confirms success. An editor archive and external draft may produce consecutive versions. Read back the intended version explicitly. The CLI operates on managed File IDs. Directory monitoring, reconciliation and conflict decisions belong to the application.

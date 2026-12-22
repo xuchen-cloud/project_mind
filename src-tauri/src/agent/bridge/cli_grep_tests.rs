@@ -676,3 +676,21 @@ fn native_record_inventory_survives_its_own_legacy_reads_beyond_one_page() {
     assert_eq!(b.reads, 60);
     assert!(b.pages > 1);
 }
+
+#[test]
+fn preview_excerpt_preserves_deep_unicode_hit() {
+    let text = format!("{}needle{}", "界".repeat(10000), "尾".repeat(1000));
+    let excerpt = preview_excerpt(&text, text.find("needle").unwrap());
+    assert!(excerpt.contains("needle"));
+    assert!(excerpt.chars().count() <= 240);
+    assert!(excerpt.starts_with('…'));
+    assert!(excerpt.ends_with('…'));
+}
+
+#[test]
+fn preview_caps_context_and_requires_no_value() {
+    let (grep, _) = parse(&args(&["--preview", "-C", "100", "needle"])).unwrap();
+    assert!(grep.preview);
+    assert_eq!((grep.before, grep.after), (3, 3));
+    assert!(parse(&args(&["--preview=yes", "needle"])).is_err());
+}

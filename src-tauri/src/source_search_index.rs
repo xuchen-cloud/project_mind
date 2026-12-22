@@ -44,6 +44,9 @@ pub(crate) struct SearchCandidate {
     pub object_key: String,
     pub title: String,
     pub excerpt: String,
+    /// 1-based position in the current saved Markdown projection, if matched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown_line: Option<usize>,
     pub score: f64,
     #[serde(skip)]
     pub updated_at: String,
@@ -318,7 +321,9 @@ impl<'a> SourceIndex<'a> {
                     WHERE instr(lower(s.title),lower(t.value))=0
                       AND NOT EXISTS(SELECT 1 FROM hits h WHERE h.snapshot_id=s.id AND h.term=t.key))
         ) SELECT s.object_key,s.object_json,s.revision,s.version,s.title,
-                 coalesce(c.locator_json,'null'),c.block_id,0.0,coalesce(substr(c.text,1,240),''),s.coverage_json,s.updated_at
+                 coalesce(c.locator_json,'null'),c.block_id,0.0,coalesce(substr(c.text,max(1,coalesce(
+                     (SELECT min(nullif(instr(lower(c.text),lower(t.value)),0))
+                      FROM json_each(?1) t),1)-80),240),''),s.coverage_json,s.updated_at
           FROM matching s LEFT JOIN source_index_chunks c ON c.id=s.evidence
           WHERE ?12 IS NULL OR (1-s.exact,1-s.selected)>(?13,?14)
             OR ((1-s.exact,1-s.selected)=(?13,?14) AND
@@ -399,6 +404,7 @@ impl<'a> SourceIndex<'a> {
                         object_key: key,
                         title,
                         excerpt,
+                        markdown_line: None,
                         score: -rank,
                         updated_at,
                         source_ref,
@@ -530,6 +536,20 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn source_index_centers_late_file_evidence_in_original_chunk() {
+        let conn = Connection::open_in_memory().unwrap();
+        let index = SourceIndex::prepare(&conn).unwrap();
+        let scope = Scope::Project { project_id: 1 };
+        let mut file = source(1, scope.clone(), "notes", &format!("{}命中ABC{}", "前".repeat(600), "后".repeat(500)));
+        file.object.kind = ObjectKind::File;
+        index.replace(&file).unwrap();
+        let page = index.search(&request(), &binding(), &scope, "命中abc", &[], false, 8, None).unwrap();
+        assert!(page.items[0].excerpt.contains("命中ABC"));
+        assert_eq!(page.items[0].excerpt.chars().count(), 240);
+        assert!(page.items[0].markdown_line.is_none());
+    }
+
     #[test]
     fn source_index_discovers_title_only_sources_without_fabricating_body_or_locator() {
         let conn = Connection::open_in_memory().unwrap();

@@ -1,6 +1,6 @@
 # List, count and batch-read native objects
 
-Discover `mind <record|todo|file|session> list --help` and `mind schema <kind>.list --json`. Lists default to readable text; add `--json` for the precise single-page response, counts and continuation metadata used in this guide. All four commands accept JSON input or common metadata shorthand:
+Lists default to readable text; add `--json` for the precise single-page response, counts and continuation metadata used in this guide. All four commands accept JSON input or common metadata shorthand:
 
 Examples assume [runtime defaults](binding.md#runtime-defaults); use [external binding](binding.md#external-binding) when absent. Code marked Bash uses Bash syntax; for PowerShell, follow [Shell input](shell-input.md#powershell).
 
@@ -9,11 +9,20 @@ mind file list --project "$PROJECT_ID" --limit 20 --query 'Report'
 mind record list --workspace-scope --limit 0 --json
 ```
 
-Use `--cursor "$NEXT_CURSOR"` with unchanged scope/query to continue. `--query` maps to `titleQuery`, and `--budget-chars` sets the response budget. Use JSON for detail, content queries, tags and other filters; do not combine `--input-file` with shorthand scope/query/limit/cursor/budget options. Session lists support shorthand too; JSON adds content/detail and other filters.
+Use `--all` to stream every page with unchanged filters. For shorthand, automatic traversal defaults to 50 items and 12000 characters per page. Explicit smaller limits still apply per page. Add `--format ids` for one native ID per line, either on one page or with `--all`; warnings and continuation hints go to stderr. Todo child rows emit their parent `object.id`, so every line remains usable with `todo get`; repeated parent IDs are possible. `--all` and `--format ids` cannot accompany `--json`. Enumeration stops with an error on cursor cycles or after 10000 pages; output already written remains partial on failure.
+
+```bash
+mind record list --workspace-scope --all --format ids
+mind record list --ids 44,45 --detail --budget-chars 12000
+mind todo list --parents-only --status unfinished --undated
+mind session list --content '排期' --limit 5
+```
+
+Use `--cursor "$NEXT_CURSOR"` with unchanged scope/query to continue. `--query` maps to `titleQuery`, and `--budget-chars` sets the response budget. Use `--detail` for available content, `--ids 44,45` to select up to 50 IDs, `--content TEXT` for a literal body filter and `--tag TAG` for a label (except Sessions). Results follow native sort order and page budgets. Use `--tag-ids 1,3` to require both tags on Records, Files or Todos. Do not combine `--input-file` with shorthand scope/query/limit/cursor/budget options.
 
 List `--query` is a literal title substring filter. For whitespace-separated AND terms across a source's title and body, use [Search and read](reading.md#search-and-read).
 
-Common JSON fields:
+Native response and filter fields
 
 | Field | Meaning |
 | --- | --- |
@@ -38,86 +47,20 @@ In metadata mode, Record/File/Session bodies are absent. Todo retains its existi
 
 Voice Records are Records: `record.list` includes both `recordType:"text"` and `recordType:"voice"` once each. Record detail is the committed Record body; its Transcript is a separate source of that same Voice Record. `session.list` means real DSH **chat** sessions, not recording sessions or the retired Pi metadata table.
 
-## Bash examples
+## Examples
 
-`$PROJECT_ID`, IDs and tag IDs below stand for actual authorized scope/native results. The shell inherits runtime binding defaults; populate only the task variables used in a recipe. These examples use **Bash** JSON stdin. For PowerShell binding, JSON serialization and temporary-file input, follow [Shell input](shell-input.md#powershell) with the same DTO.
-
-Count Records in one call:
-
-```bash
-mind record list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"limit":0}
-JSON
-```
-
-Batch-read two complete Record bodies (within the response budget):
-
-```bash
-mind record list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"ids":["$RECORD_ID_A","$RECORD_ID_B"],"mode":"detail","budgetChars":12000}
-JSON
-```
-
-Find Record metadata by title, body and tag together:
-
-```bash
-mind record list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"titleQuery":"复盘","contentQuery":"部署","tag":"研发","mode":"metadata","limit":10}
-JSON
-```
-
-Count unfinished parent Todos with a tag; then read matching parent/child action text:
-
-```bash
-mind todo list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"status":"unfinished","tagIds":[$TAG_ID],"includeChildren":false,"limit":0}
-JSON
-mind todo list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"ids":["$TODO_ID"],"tag":"研发","contentQuery":"验收","includeChildren":true,"mode":"detail","budgetChars":12000}
-JSON
-```
-
-Find Files by title, or by extracted content with details:
-
-```bash
-mind file list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"titleQuery":"方案","mode":"metadata"}
-JSON
-mind file list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"contentQuery":"兼容性","tagIds":[$TAG_ID],"mode":"detail","limit":5,"budgetChars":12000}
-JSON
-```
-
-Find real Workspace chats, or batch-read a chosen chat's conversation text:
-
-```bash
-mind session list --input-file - --json <<JSON
-{"scope":{"kind":"workspace"},"titleQuery":"发布","contentQuery":"回滚","mode":"metadata"}
-JSON
-mind session list --input-file - --json <<JSON
-{"scope":{"kind":"workspace"},"ids":["$SESSION_ID"],"mode":"detail","budgetChars":12000}
-JSON
-```
-
-Continue an inventory with **all the original filters** and the returned cursor:
-
-```bash
-mind record list --input-file - --json <<JSON
-{"scope":{"kind":"project","projectId":$PROJECT_ID},"tag":"研发","limit":10,"cursor":"$NEXT_CURSOR"}
-JSON
+```sh
+mind record list --tag-ids 1,3 --limit 0
+mind record list --project 7 --ids 44,45 --detail --budget-chars 8000
+mind todo list --parents-only --status unfinished --due-from 2027-01-08 --due-to 2027-01-08
+mind file list --content 'release' --limit 0 --json
+mind session list --workspace-scope --query 'planning' --limit 10
+mind record versions list 44 --limit 10
+mind file versions list 9 --limit 10
 ```
 
 ## Consistent object references and small-budget reads
 
-Record read inputs (`record.get`, `record.blocks.get`, `record.versions.list/get/compare`) use `object`, matching File reads. Legacy `record` remains accepted as an input alias; never send both. Use the exact returned ObjectRef, not a reconstructed reference:
-
-```bash
-mind record versions list --input-file - --json <<JSON
-{"object":$RECORD_OBJECT,"limit":10}
-JSON
-mind file versions list --input-file - --json <<JSON
-{"object":$FILE_OBJECT,"limit":10}
-JSON
-```
+The CLI constructs the native reference from the authorized binding, scope, kind and returned ID. Legacy Record DTOs may use `record` as an alias for `object`. Supply only one.
 
 For `record.get` / `source.read` budget accounting and recovery using `minimumBudgetChars`, follow [Read budgets](record-file.md#read-budgets). In a `source.read` budget error, the returned authorized `object` and bounded `title` already establish that source's existence/title; reuse that evidence rather than probing again just for it. List-detail budget errors still follow the list behavior above.

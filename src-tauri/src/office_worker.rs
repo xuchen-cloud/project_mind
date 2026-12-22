@@ -19,7 +19,6 @@ pub(crate) use recalculation::{
 };
 
 const FRAME_LIMIT: usize = 180 * 1024 * 1024;
-const NODE_GUARD: &str = "data:text/javascript,if(process.versions.node!==%2724.21.0%27)throw%20new%20Error(%27Unsupported%20Office%20runtime%27)";
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 // Acquire before reading retained files, not after allocating their base64 frames.
 static SOURCE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -500,7 +499,7 @@ impl OfficeUtility for OfficeWorker {
                 crate::node_paths::permission_path(&temp).display()
             ))
             .arg("--allow-child-process")
-            .arg(format!("--import={NODE_GUARD}"))
+            .arg(crate::node_paths::version_guard())
             .arg(&self.entry)
             .current_dir(&temp)
             .env_clear()
@@ -885,7 +884,7 @@ mod tests {
         assert_eq!(error.message, "Unknown paragraph");
     }
     #[tokio::test]
-    #[ignore = "requires MIND_OFFICE_TEST_NODE pointing at pinned Node 24.21.0"]
+    #[ignore = "requires MIND_OFFICE_TEST_NODE pointing at pinned Node"]
     async fn office_worker_permissions_protocol_and_timeout() {
         let node = PathBuf::from(
             std::env::var_os("MIND_OFFICE_TEST_NODE")

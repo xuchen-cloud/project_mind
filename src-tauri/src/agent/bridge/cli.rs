@@ -29,6 +29,28 @@ mod cli_syntax;
 mod cli_grep;
 #[path = "cli_contacts.rs"]
 mod cli_contacts;
+#[path = "cli_many.rs"]
+mod cli_many;
+#[path = "cli_batch.rs"]
+mod cli_batch;
+#[path = "cli_todo.rs"]
+mod cli_todo;
+#[path = "cli_files.rs"]
+mod cli_files;
+#[path = "cli_navigation.rs"]
+mod cli_navigation;
+#[path = "cli_preview.rs"]
+mod cli_preview;
+#[path = "cli_schedule.rs"]
+mod cli_schedule;
+#[path = "cli_fields.rs"]
+mod cli_fields;
+#[path = "cli_file_changes.rs"]
+mod cli_file_changes;
+#[path = "cli_todo_fields.rs"]
+mod cli_todo_fields;
+#[path = "cli_blocks.rs"]
+mod cli_blocks;
 
 const MAX_INPUT_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -38,7 +60,7 @@ pub struct CliOutput {
     pub exit_code: i32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Options {
     flags: std::collections::HashSet<String>,
     positionals: Vec<String>,
@@ -54,6 +76,10 @@ struct Options {
     out: Option<String>,
     patch_file: Option<String>,
     body_file: Option<String>,
+    body: Option<String>,
+    old: Option<String>,
+    new: Option<String>,
+    filters: serde_json::Map<String, Value>,
     name: Option<String>,
     title: Option<String>,
     priority: Option<String>,
@@ -81,6 +107,8 @@ struct Options {
     verbose: bool,
     contact_fields: serde_json::Map<String, Value>,
     notes_file: Option<String>,
+    schedule_fields: serde_json::Map<String, Value>,
+    extra: std::collections::HashMap<String,Vec<String>>,
 }
 
 fn invalid(message: &'static str) -> AgentError {
@@ -92,6 +120,10 @@ fn parse_options(args: &[String]) -> AgentResult<Options> {
 }
 
 fn parse_options_context(args: &[String], contacts: bool) -> AgentResult<Options> {
+    parse_command_options(args,contacts,"")
+}
+
+fn parse_command_options(args: &[String], contacts: bool, command: &str) -> AgentResult<Options> {
     let mut options = Options::default();
     let mut cursor = 0;
     while cursor < args.len() {
@@ -99,10 +131,18 @@ fn parse_options_context(args: &[String], contacts: bool) -> AgentResult<Options
         if raw == "--" { options.positionals.extend_from_slice(&args[cursor+1..]);break; }
         if !raw.starts_with('-') || raw == "-" { options.positionals.push(raw.to_owned());cursor+=1;continue; }
         let (flag, attached) = cli_syntax::flag(raw);
+        let flag = if !contacts && flag == "--line" { "--offset" } else { flag };
         let version_info = flag == "--version" && (raw == "-V" || attached.is_none() && args.get(cursor+1).is_none_or(|next|next.starts_with('-')));
-        if !options.flags.insert(flag.to_owned()) { return Err(AgentError::new(ErrorCode::InvalidArgument,format!("Duplicate {flag}"))); }
+        let extra = cli_fields::field(command,flag);
+        if !options.flags.insert(flag.to_owned()) && extra != Some(cli_fields::Field::Repeated) { return Err(AgentError::new(ErrorCode::InvalidArgument,format!("Duplicate {flag}"))); }
         if matches!(flag,"--json"|"--workspace-scope"|"--all"|"--help"|"--verbose"|"--dry-run"|"--cli-version") && attached.is_some() {
             return Err(AgentError::new(ErrorCode::InvalidArgument,format!("{flag} does not accept a value")));
+        }
+        if extra == Some(cli_fields::Field::Switch) {
+            if attached.is_some() { return Err(AgentError::new(ErrorCode::InvalidArgument,format!("{flag} does not accept a value"))); }
+            options.extra.insert(flag.into(),vec![String::new()]);
+            cursor+=1;
+            continue;
         }
         if version_info { options.version_info=true;cursor+=1;continue; }
         if flag == "--all" {
@@ -129,7 +169,28 @@ fn parse_options_context(args: &[String], contacts: bool) -> AgentResult<Options
             cursor += 1;
             continue;
         }
-        if !matches!(flag, "--workspace" | "--connection" | "--project" | "--query"
+        if matches!(flag, "--detail" | "--parents-only" | "--undated") {
+            if attached.is_some() {
+                return Err(AgentError::new(ErrorCode::InvalidArgument,format!("{flag} does not accept a value")));
+            }
+            let (key, value) = match flag {
+                "--detail" => ("mode", json!("detail")),
+                "--parents-only" => ("includeChildren", json!(false)),
+                _ => ("undated", json!(true)),
+            };
+            options.filters.insert(key.into(), value);
+            cursor += 1;
+            continue;
+        }
+        let schedule_field = if matches!(command,"schedule.create"|"schedule.update") {match flag {
+            "--start-date" => Some("startDate"), "--time" => Some("time"), "--repeat" => Some("repeat"),
+            "--interval" => Some("interval"), "--weekdays" => Some("weekdays"),
+            "--day-of-month" => Some("dayOfMonth"), "--session-id" => Some("sessionId"),
+            _ => None,
+        }} else { None };
+        if extra.is_none() && schedule_field.is_none() && !matches!(flag, "--workspace" | "--connection" | "--project" | "--query"
+            | "--tag" | "--content" | "--status" | "--due-from" | "--due-to" | "--ids"
+            | "--body" | "--old" | "--new"
             | "--budget-chars" | "--request-id" | "--input-file" | "--patch-file"
             | "--body-file" | "--name" | "--title" | "--priority" | "--due-date"
             | "--id" | "--version" | "--base-revision" | "--source-file"
@@ -146,9 +207,19 @@ fn parse_options_context(args: &[String], contacts: bool) -> AgentResult<Options
                 (value.as_str(),2)
             }
         };
+        if extra.is_some() {
+            options.extra.entry(flag.to_owned()).or_default().push(value.to_owned());
+            cursor += consumed;
+            continue;
+        }
+        if let Some(key) = schedule_field {
+            options.schedule_fields.insert(key.into(),json!(value));
+            cursor += consumed;
+            continue;
+        }
         match flag {
             "--format" => {
-                if !matches!(value, "text" | "markdown" | "json" | "plain" | "cat") { return Err(invalid("--format must be text, plain (cat), markdown or json")); }
+                if !matches!(value, "text" | "markdown" | "json" | "plain" | "cat" | "ids") { return Err(invalid("--format must be text, plain (cat), ids, markdown or json")); }
                 options.format = Some(if value == "cat" {"plain"} else {value}.to_owned());
             }
             "--old-text-file" => options.old_text_file = Some(value.to_owned()),
@@ -174,6 +245,23 @@ fn parse_options_context(args: &[String], contacts: bool) -> AgentResult<Options
             "--out" => options.out = Some(value.to_owned()),
             "--input-file" => options.input_file = Some(value.to_owned()),
             "--patch-file" => options.patch_file = Some(value.to_owned()),
+            "--body" => options.body = Some(value.to_owned()),
+            "--old" => options.old = Some(value.to_owned()),
+            "--new" => options.new = Some(value.to_owned()),
+            "--ids" => {
+                let ids = value.split(',').map(str::trim).collect::<Vec<_>>();
+                if ids.len() > 50 || ids.iter().any(|id| id.is_empty()) {
+                    return Err(invalid("--ids expects 1–50 comma-separated IDs"));
+                }
+                options.filters.insert("ids".into(),json!(ids));
+            }
+            "--tag" | "--content" | "--status" | "--due-from" | "--due-to" => {
+                let key = match flag {
+                    "--content" => "contentQuery", "--due-from" => "dueFrom",
+                    "--due-to" => "dueTo", _ => &flag[2..],
+                };
+                options.filters.insert(key.into(),json!(value));
+            }
             "--body-file" => options.body_file = Some(value.to_owned()),
             "--name" => options.name = Some(value.to_owned()),
             "--title" => options.title = Some(value.to_owned()),
@@ -267,6 +355,18 @@ fn read_input(path: &str) -> AgentResult<Value> {
         Box::new(std::fs::File::open(path).map_err(|_| invalid("Cannot read --input-file"))?)
     };
     parse_input(source)
+}
+
+impl Options {
+    fn has_body(&self) -> bool {
+        self.body.is_some() || self.body_file.is_some()
+    }
+    fn read_body(&self) -> AgentResult<String> {
+        match &self.body {
+            Some(text) => Ok(text.clone()),
+            None => read_text_body(self.body_file.as_deref().ok_or_else(|| invalid("--body-file is required (or use --body TEXT)"))?),
+        }
+    }
 }
 
 fn read_text_body(path: &str) -> AgentResult<String> {
@@ -365,9 +465,10 @@ fn record_create_params(options: &Options) -> AgentResult<Value> {
     let request_id = if options.dry_run { None } else {
         Some(options.request_id.as_deref().ok_or_else(|| invalid("--request-id is required for record create"))?)
     };
-    let markdown = read_text_body(options.body_file.as_deref().ok_or_else(|| invalid("--body-file is required"))?)?;
+    let markdown = options.read_body()?;
     if markdown.len() > 1024 * 1024 { return Err(invalid("Record Markdown exceeds 1 MiB")); }
-    let input = json!({"scope":scope,"title":title,"tagIds":[],"markdown":markdown,"codeLanguage":null});
+    let tags = options.field("--tag-ids").map(|raw|cli_fields::tag_ids(raw, 50)).transpose()?.unwrap_or_else(||json!([]));
+    let input = json!({"scope":scope,"title":title,"tagIds":tags,"markdown":markdown,"codeLanguage":options.field("--code-language")});
     if let Some(request_id) = request_id {
         bounded_generated_params(json!({"requestId":request_id,"input":input}))
     } else {
@@ -477,13 +578,18 @@ fn file_create_params(options: &Options) -> AgentResult<Value> {
     let project_id = crate::db::file_scope::owner(&scoped(options)?);
     let safe_name = options.name.clone().ok_or_else(|| invalid("--name is required for file create"))?;
     let request_id = options.request_id.as_deref().ok_or_else(|| invalid("--request-id is required for file create"))?;
-    let body = read_text_body(options.body_file.as_deref().ok_or_else(|| invalid("--body-file is required"))?)?;
+    let body = options.read_body()?;
     let input = AgentFileCreateInput { project_id, safe_name, utf8_content: body };
     validate_agent_file_create(&input)?;
     bounded_generated_params(json!({"requestId": request_id, "input": input}))
 }
 
 fn todo_create_params(options: &Options) -> AgentResult<Value> {
+    let request_id = stable_request_id(options)?;
+    todo_create_input(options, None, request_id)
+}
+
+fn todo_create_input(options: &Options, content: Option<&str>, request_id: &str) -> AgentResult<Value> {
     if options.name.is_some() || options.query.is_some() || options.budget_chars.is_some() {
         return Err(invalid("Todo creation accepts scope, --body-file, --priority and --due-date"));
     }
@@ -498,8 +604,11 @@ fn todo_create_params(options: &Options) -> AgentResult<Value> {
             return Err(invalid("Todo dates must be explicit valid YYYY-MM-DD values"));
         }
     }
-    let request_id = options.request_id.as_deref().ok_or_else(|| invalid("--request-id is required for todo create"))?;
-    let content = read_text_body(options.body_file.as_deref().ok_or_else(|| invalid("--body-file is required"))?)?;
+
+    let content = match content {
+        Some(literal) => literal.to_owned(),
+        None => options.read_body()?,
+    };
     bounded_generated_params(json!({"requestId": request_id, "input": {
         "scope": scope, "content": content, "priority": priority, "dueDate": options.due_date.as_deref(),
         "tagIds": [], "children": []
@@ -615,7 +724,22 @@ fn run_with_bridge(args: &[String], bridge: &mut impl CliBridge) -> CliOutput {
 }
 
 fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut output: Option<&mut dyn FnMut(&str) -> AgentResult<()>>) -> CliOutput {
-    if args.first().is_some_and(|arg| arg == "contact") {
+    if args.first().is_some_and(|arg| arg == "help") && args.len() > 1 {
+        // Only accept command words here, never treat the target as an invocation.
+        if args.len() <= 5 && args[1] != "help" && args[1..].iter().all(|word| word.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())) {
+            let mut path = args[1..].to_vec();
+            path.push("--help".into());
+            return run_with_bridge_output(&path, bridge, None);
+        }
+        return response(request_id(), Err(invalid("Use mind help COMMAND [SUBCOMMAND]")));
+    }
+    if args.first().is_some_and(|arg| arg == "batch") {
+        return cli_batch::run(&args[1..], bridge, output);
+    }
+    if args.first().is_some_and(|arg| arg == "todo") && matches!(args.get(1).map(String::as_str), Some("done" | "reopen")) {
+        return cli_todo::run(&args[1..], bridge, output);
+    }
+    if args.first().is_some_and(|arg| arg == "contact") && args.get(1).is_none_or(|arg| arg != "get") {
         return cli_contacts::run(&args[1..],bridge);
     }
     if args.first().is_some_and(|arg| arg == "grep") {
@@ -636,6 +760,10 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
         ["connection", "status", ..] => ("connection.status", &args[2..]),
         ["project", "list", ..] => ("project.list", &args[2..]),
         ["context", "get", ..] => ("context.get", &args[2..]),
+        ["record", "query" | "search", ..] => ("record.query", &args[2..]),
+        ["file", "query" | "search", ..] => ("file.query", &args[2..]),
+        ["record", "preview", ..] => ("record.preview", &args[2..]),
+        ["file", "preview", ..] => ("file.preview", &args[2..]),
         ["search", ..] => ("search", &args[1..]),
         ["context", "overview", "get", ..] => ("context.overview.get", &args[3..]),
         ["knowledge", "search", ..] => ("knowledge.search", &args[2..]),
@@ -656,6 +784,7 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
         ["record", "versions", "get", ..] => ("record.versions.get", &args[3..]),
         ["record", "versions", "compare", ..] => ("record.versions.compare", &args[3..]),
         ["record", verb @ ("replace" | "append" | "edit"), ..] => (match *verb { "replace"=>"record.replace", "append"=>"record.append", _=>"record.edit" }, &args[2..]),
+        ["contact", "get", ..] => ("contact.get", &args[2..]),
         ["file", "get", ..] => ("file.get", &args[2..]),
         ["todo", "get", ..] => ("todo.get", &args[2..]),
         ["file", "bytes", "read", ..] => ("file.bytes.read", &args[3..]),
@@ -664,6 +793,8 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
         ["session", "list", ..] => ("session.list", &args[2..]),
         ["schedule", "list", ..] => ("schedule.list", &args[2..]),
         ["schedule", "create", ..] => ("schedule.create", &args[2..]),
+        ["schedule", "pause", ..] => ("schedule.pause", &args[2..]),
+        ["schedule", "resume", ..] => ("schedule.resume", &args[2..]),
         ["schedule", "update", ..] => ("schedule.update", &args[2..]),
         ["schedule", "run", ..] => ("schedule.run", &args[2..]),
         ["schedule", "delete", ..] => ("schedule.delete", &args[2..]),
@@ -697,15 +828,110 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             return response(request_id(), Err(invalid("Unknown command; see mind --help")));
         }
     };
-    let mut options = match parse_options(option_args) {
+    let mut options = match parse_command_options(option_args, false, command) {
         Ok(options) => options,
         Err(error) => return response(request_id(), Err(error)),
     };
+    if !options.help && !options.version_info {
+        let positional = !options.positionals.is_empty();
+        if matches!(command,"knowledge.get"|"knowledge.search"|"context.overview.get") && options.input_file.is_some() && (options.version_id.is_some() || options.kind.is_some()){
+            return response(request_id(),Err(invalid("Cannot combine --input-file and shorthand knowledge or overview filters")));
+        }
+        if options.body.is_some() && options.body_file.is_some() {
+            return response(request_id(), Err(invalid("Choose --body or --body-file")));
+        }
+        let shorthand = !options.extra.is_empty() || !options.schedule_fields.is_empty();
+        if shorthand && (options.input_file.is_some() || options.patch_file.is_some()) {
+            return response(request_id(), Err(invalid("Cannot combine shorthand fields with a JSON input or patch file")));
+        }
+        if options.format.as_deref() == Some("json") {
+            options.flags.remove("--format");
+            options.json = true;
+        }
+        match command {
+            "schedule.create" | "schedule.update" | "schedule.run" | "schedule.delete" | "schedule.pause" | "schedule.resume"
+                if positional || shorthand || matches!(command, "schedule.pause" | "schedule.resume") =>
+                return cli_schedule::run(command, options, bridge, output),
+            "operation.undo" | "operation.restore_created" if positional =>
+                return cli_fields::recover(command, options, bridge, output),
+            "todo.update" if positional || shorthand =>
+                return cli_todo_fields::run("update",options,bridge,output),
+            "todo.create" if shorthand =>
+                return cli_todo_fields::run("create",options,bridge,output),
+            "record.patch" if positional || shorthand => return cli_blocks::run(options,bridge),
+            "file.create" | "file.update" if options.field("--staged-id").is_some() =>
+                return cli_file_changes::run(command,options,bridge),
+            "file.patch" | "file.version.restore" | "file.content.status" if positional || shorthand =>
+                return cli_file_changes::run(command,options,bridge),
+            "record.restore" if positional => {
+                if options.positionals.len()!=2 || options.object_id.is_some() || options.version_id.is_some() || options.input_file.is_some() {
+                    return response(request_id(),Err(invalid("Use record restore ID VERSION_ID --base-revision N --request-id RID")));
+                }
+                options.version_id=options.positionals.pop();
+                options.object_id=options.positionals.pop();
+            }
+            "record.list" | "file.list" | "todo.list" if shorthand => {
+                if let Some(raw)=options.field("--tag-ids") {
+                    match cli_fields::tag_ids(raw, 50) {
+                        Ok(tags)=>{options.filters.insert("tagIds".into(),tags);}
+                        Err(error)=>return response(request_id(),Err(error)),
+                    }
+                }
+            }
+            "record.create" if shorthand && !options.has_body() =>
+                return response(request_id(), Err(invalid("Record creation needs --body or --body-file"))),
+            "record.query" | "file.query" => {
+                if options.kind.is_some() || options.input_file.is_some() {
+                    return response(request_id(), Err(invalid("query fixes the kind; use search for --kind or source search for --input-file")));
+                }
+                options.kind = Some(if command == "record.query" { "record" } else { "file" }.into());
+                return run_single("search", options, bridge, output);
+            }
+            "record.preview" | "file.preview" if options.positionals.len() > 1 || options.positionals == ["-"] => {
+                return cli_many::get(options, output, |item, _| {
+                    let id = item.positionals[0].clone();
+                    let json = item.json || item.format.as_deref() == Some("json");
+                    let mut page = cli_preview::run(command, item, bridge);
+                    if !json && page.exit_code == 0 {
+                        let kind = if command == "record.preview" { "record" } else { "file" };
+                        page.stdout.insert_str(0, &format!("==> {kind}:{id} <==\n"));
+                        if !page.stdout.ends_with('\n') { page.stdout.push('\n'); }
+                    }
+                    page
+                });
+            }
+            "record.preview" | "file.preview" => return cli_preview::run(command, options, bridge),
+            "record.blocks.get" if positional => return cli_preview::run(command, options, bridge),
+            "file.versions.list" | "file.versions.get" | "file.source.read" | "file.bytes.read" if positional =>
+                return cli_files::run(command, options, bridge),
+            "operation.get" | "operation.list" | "knowledge.search" | "knowledge.get" | "context.overview.get"
+            | "record.versions.list" | "record.versions.get" | "record.versions.compare"
+                if positional || options.input_file.is_none() || shorthand => return cli_navigation::run(command, options, bridge),
+            "file.update" if options.positionals.len() == 1 && options.object_id.is_none() && options.input_file.is_none() => {
+                options.object_id = options.positionals.pop();
+            }
+            _ => {}
+        }
+    }
+    if !options.help && !options.version_info && matches!(command, "record.get" | "todo.get" | "file.get" | "contact.get")
+        && (options.positionals.len() > 1 || options.positionals == ["-"]) {
+        return cli_many::get(options, output, |item, write| run_single(command, item, bridge, Some(write)));
+    }
+    if command == "todo.create" && !options.positionals.is_empty() && !options.help && !options.version_info {
+        return cli_batch::create_todos(options, bridge, output);
+    }
+    run_single(command, options, bridge, output)
+}
+
+fn run_single(command: &str, mut options: Options, bridge: &mut impl CliBridge, mut output: Option<&mut dyn FnMut(&str) -> AgentResult<()>>) -> CliOutput {
+    if command == "contact.get" {
+        return cli_contacts::run_parsed("get", options, bridge);
+    }
     if options.version_info { return CliOutput{stdout:format!("mind {}\n",env!("CARGO_PKG_VERSION")),stderr:String::new(),exit_code:0}; }
-    if options.positionals.len()>1 {
+    if !options.help && options.positionals.len()>1 {
         return response(request_id(),Err(AgentError::new(ErrorCode::InvalidArgument,format!("{command} accepts at most one positional argument; quote a multiword query"))));
     }
-    if !options.positionals.is_empty() && !matches!(command,"schema"|"search"|"source.search"|"record.get"|"todo.get"|"file.get"|"record.replace"|"record.append"|"record.edit") {
+    if !options.help && !options.positionals.is_empty() && !matches!(command,"schema"|"search"|"source.search"|"record.get"|"todo.get"|"file.get"|"record.replace"|"record.append"|"record.edit") {
         return response(request_id(),Err(AgentError::new(ErrorCode::InvalidArgument,format!("{command} does not accept positional arguments"))));
     }
     if options.json && options.format.as_deref().is_some_and(|f| f != "json") {
@@ -717,11 +943,11 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             return response(request_id(), Err(error));
         }
     }
-    if matches!(command,"record.replace"|"record.append"|"record.edit") && options.format.is_none() {
+    if !cli_presentation::supports(command) && options.format.is_none() {
         options.json = true;
     }
     let positional=options.positionals.first().map(String::as_str);
-    let human = !options.json && (cli_presentation::supports(command) || matches!(command,"todo.get"|"file.get"|"source.read"));
+    let human = !options.json && cli_presentation::supports(command);
     if !options.json && !options.help && !human {
         return response(request_id(), Err(invalid("This command requires --json")));
     }
@@ -747,12 +973,16 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
     if options.input_file.is_some() && options.patch_file.is_some() {
         return response(request_id(), Err(invalid("--input-file and --patch-file cannot be combined")));
     }
-    if options.input_file.is_some() && options.body_file.is_some() && command != "file.upload" {
+    if options.body.is_some() && (options.body_file.is_some() || options.source_file.is_some()
+        || !matches!(command,"record.create" | "todo.create" | "file.create" | "record.append" | "record.edit")) {
+        return response(request_id(),Err(invalid("Use --body instead of --body-file for text create, record append or record edit")));
+    }
+    if options.input_file.is_some() && options.has_body() && command != "file.upload" {
         return response(request_id(), Err(invalid("--input-file and --body-file cannot be combined")));
     }
     let mut streamed_diagnostics = String::new();
     let text_edit = matches!(command,"record.replace"|"record.append"|"record.edit");
-    let restore_flags = options.version_id.is_some() || options.base_revision.is_some();
+    let restore_flags = (options.version_id.is_some() && !matches!(command,"source.read"|"file.get")) || options.base_revision.is_some();
     let file_update_flags = options.source_file.is_some() || options.expected_version.is_some() || options.expected_hash.is_some();
     let mut request_id = options.request_id.clone().unwrap_or_else(request_id);
     let result = (|| {
@@ -807,7 +1037,7 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             && (options.name.is_some() || options.title.is_some() || options.priority.is_some() || options.due_date.is_some()) {
             return Err(invalid("Creation options cannot accompany --input-file"));
         }
-        if matches!(command, "file.create" | "todo.create" | "record.create") && options.body_file.is_none() && options.source_file.is_none()
+        if matches!(command, "file.create" | "todo.create" | "record.create") && !options.has_body() && options.source_file.is_none()
             && (options.name.is_some() || options.title.is_some() || options.priority.is_some() || options.due_date.is_some()) {
             return Err(invalid("--body-file is required with creation options"));
         }
@@ -822,7 +1052,9 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             return bridge.call(workspace, connection, method, params, &request_id);
         }
         if matches!(command,"todo.get"|"file.get"|"source.read") && options.input_file.is_none() {
-            let id = cli_convenience::object_id(&options, positional)?;
+            let id = if command=="source.read" && options.kind.as_deref()==Some("session_summary") {
+                options.object_id.clone().filter(|s|!s.is_empty()).ok_or_else(||invalid("Use --id NODE_ID"))?
+            } else { cli_convenience::object_id(&options, positional)?.to_string() };
             let binding = bridge.binding(workspace, connection, &request_id)?;
             let params = cli_convenience::get_params(&options, command, id, &binding)?;
             let method = bridge_method(command, false);
@@ -908,7 +1140,7 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             registry::validate("reference.list", &params)?;
             return client.call(connection, &binding, "reference.list", params, &request_id);
         }
-        if options.body_file.is_some() && !matches!(command, "file.create" | "todo.create" | "record.create") {
+        if options.has_body() && !matches!(command, "file.create" | "todo.create" | "record.create") {
             return Err(invalid("--body-file is only supported by file upload, file create, todo create and record create"));
         }
         let method = bridge_method(command, options.dry_run);
@@ -931,7 +1163,10 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
             "search" | "source.search" if options.input_file.is_none() => {
                 if options.input_file.is_some() { return Err(invalid("search does not accept --input-file; use source search for a DTO")); }
                 if positional.is_some() && options.query.is_some() { return Err(invalid("Search QUERY and --query cannot be combined")); }
-                cli_convenience::search_params(&options, positional)?
+                let mut params = cli_convenience::search_params(&options, positional)?;
+                let binding = if options.field("--select").is_some() { Some(bridge.binding(workspace, connection, &request_id)?) } else { None };
+                cli_fields::search(&options,&mut params,binding.as_ref())?;
+                params
             }
             "record.get" => {
                 if options.project.is_some() || options.workspace_scope || options.revision.is_some()
@@ -960,15 +1195,18 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
                     read_input(path)?
                 } else {
                     if options.cursor.as_ref().is_some_and(|v| v.len() > 2048) { return Err(invalid("Invalid list cursor")); }
-                    let mut params = json!({"scope":scoped(&options)?,"limit":options.limit.unwrap_or(20),
-                        "cursor":options.cursor,"budgetChars":options.budget_chars.unwrap_or(4000)});
+                    // Use the full native page for automatic traversal unless the caller chose a smaller one.
+                    let (limit, budget) = if options.all { (50, 12000) } else { (20, 4000) };
+                    let mut params = json!({"scope":scoped(&options)?,"limit":options.limit.unwrap_or(limit),
+                        "cursor":options.cursor,"budgetChars":options.budget_chars.unwrap_or(budget)});
+                    params.as_object_mut().expect("list input").extend(options.filters.clone());
                     if let Some(query) = &options.query { params["titleQuery"] = json!(query); }
                     params
                 }
             }
-            "file.create" if options.body_file.is_some() => file_create_params(&options)?,
-            "todo.create" if options.body_file.is_some() => todo_create_params(&options)?,
-            "record.create" if options.body_file.is_some() => record_create_params(&options)?,
+            "file.create" if options.has_body() => file_create_params(&options)?,
+            "todo.create" if options.has_body() => todo_create_params(&options)?,
+            "record.create" if options.has_body() => record_create_params(&options)?,
             "record.restore" if options.object_id.is_some() || restore_flags => record_restore_params(&options)?,
             _ => {
                 if !registry::is_registered(method) { return Err(invalid("Unknown bridge method")); }
@@ -1028,7 +1266,9 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
                 ErrorCode::WorkspaceNotOpen, "Workspace path is unavailable"))?)
         } else { None };
         let workspace = canonical_workspace.as_deref().unwrap_or(workspace.as_path());
-        let data = if method == "source.search" && options.all {
+        let data = if inventory && (options.all || options.format.as_deref() == Some("ids")) {
+            return cli_convenience::inventory(params, command, &options, |params| bridge.call(workspace, connection, method, params, &request_id), output.take(), &mut streamed_diagnostics);
+        } else if method == "source.search" && options.all {
             return cli_convenience::search_all(params, options.format.as_deref()==Some("plain"), |params| bridge.call(workspace,connection,method,params,&request_id), output.take(), &mut streamed_diagnostics);
         } else if command == "record.get" {
             cli_convenience::read_record(&options, params, |params| {
@@ -1050,7 +1290,7 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
         Ok(data)
     })();
     if human {
-        let mut out = if options.all && result.is_ok() {
+        let mut out = if (options.all || options.format.as_deref()==Some("ids")) && result.is_ok() {
             CliOutput { stdout: result.unwrap().as_str().unwrap_or("").to_owned(), stderr:String::new(), exit_code:0 }
         } else if options.format.as_deref()==Some("plain") { cli_presentation::response_plain(command,result) } else { cli_presentation::response(command, result) };
         out.stderr.insert_str(0, &streamed_diagnostics);
@@ -1058,7 +1298,9 @@ fn run_with_bridge_output(args: &[String], bridge: &mut impl CliBridge, mut outp
     }
     let mut out = response(request_id, result);
     if command == "record.get" && out.exit_code == 2 {
-        out.stderr.push_str(&cli_help::command(command));
+        out.stderr.push_str("Usage: mind record get (ID | --id ID) or mind record get --input-file PATH|-\n");
+    } else if out.exit_code == 2 {
+        out.stderr.push_str(&format!("See mind {} --help\n", command.replace('.', " ")));
     }
     out
 }

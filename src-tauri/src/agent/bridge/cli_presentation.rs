@@ -1,5 +1,5 @@
 //! Human output for common reads; bridge JSON remains an untouched single page.
-use super::{cli_help, exit_code, CliOutput};
+use super::{exit_code, CliOutput};
 use crate::agent::{
     errors::{AgentError, AgentResult, ErrorCode},
     models::SourceRef,
@@ -472,6 +472,21 @@ fn scalar(value: &Value) -> Option<String> {
     }
 }
 
+fn evidence_location(item: &Value) -> String {
+    if let Some(line) = item.get("markdownLine").and_then(Value::as_u64) {
+        return format!("L{line}: ");
+    }
+    let locator = &item["sourceRef"]["locator"];
+    match locator["kind"].as_str() {
+        Some("page") => format!("page {}: ", locator["page"]),
+        Some("paragraph" | "line") => {
+            let kind = locator["kind"].as_str().unwrap();
+            format!("{kind} {}–{}: ", locator["start"], locator["end"])
+        }
+        _ => String::new(),
+    }
+}
+
 fn list_text(command: &str, data: &Value, search: bool) -> AgentResult<String> {
     let items = data
         .as_array()
@@ -576,7 +591,7 @@ fn list_text(command: &str, data: &Value, search: bool) -> AgentResult<String> {
                 out.push_str("  Content truncated; use todo get for the complete Todo.\n");
             }
         }
-        if matches!(command, "record.list" | "file.list") {
+        if matches!(command, "record.list" | "file.list" | "session.list") {
             if let Some(content) = item.get("content").and_then(Value::as_str) {
                 out.push_str(content);
                 if !content.ends_with('\n') {
@@ -591,7 +606,7 @@ fn list_text(command: &str, data: &Value, search: bool) -> AgentResult<String> {
             .and_then(Value::as_str)
         {
             if !excerpt.is_empty() {
-                writeln!(out, "  {}", one_line(excerpt, 240)).expect("string output");
+                writeln!(out, "  {}{}", evidence_location(item), one_line(excerpt, 240)).expect("string output");
             }
         }
     }
@@ -883,9 +898,14 @@ pub(super) fn response_plain(command: &str, result: AgentResult<Value>) -> CliOu
         }
         content_status(&mut rendered.stderr, item);
     }
+    list_diagnostics(command, &data, &mut rendered.stderr);
+    rendered.stdout = text;
+    rendered
+}
+
+pub(super) fn list_diagnostics(command: &str, data: &Value, stderr: &mut String) {
     if data.get("countComplete").and_then(Value::as_bool) == Some(false) {
-        rendered
-            .stderr
+        stderr
             .push_str("Count incomplete; unreadable files may contain additional matches.\n");
     }
     if let Some(count) = data
@@ -894,7 +914,7 @@ pub(super) fn response_plain(command: &str, result: AgentResult<Value>) -> CliOu
         .filter(|count| *count > 0)
     {
         writeln!(
-            rendered.stderr,
+            stderr,
             "Unreadable or incompletely extracted files: {count}"
         )
         .expect("string output");
@@ -902,15 +922,12 @@ pub(super) fn response_plain(command: &str, result: AgentResult<Value>) -> CliOu
     // Inventory continuations are in the decorated stdout; preserve them as diagnostics.
     if !matches!(command, "search" | "source.search" | "knowledge.search") {
         if let Some(cursor) = data.get("nextCursor").and_then(Value::as_str) {
-            writeln!(rendered.stderr, "More results: --cursor {cursor}").expect("string output");
+            writeln!(stderr, "More results: --cursor {cursor}").expect("string output");
         } else if data.get("hasMore").and_then(Value::as_bool) == Some(true) {
-            rendered
-                .stderr
+            stderr
                 .push_str("More results available; narrow the query.\n");
         }
     }
-    rendered.stdout = text;
-    rendered
 }
 
 pub(super) fn response(command: &str, result: AgentResult<Value>) -> CliOutput {
@@ -989,7 +1006,7 @@ pub(super) fn response(command: &str, result: AgentResult<Value>) -> CliOutput {
             );
             error_hints(&mut stderr, &error);
             if error.code == ErrorCode::InvalidArgument {
-                stderr.push_str(&cli_help::command(command));
+                writeln!(stderr, "See mind {} --help", command.replace('.', " ")).expect("string output");
             }
             CliOutput {
                 stdout: String::new(),

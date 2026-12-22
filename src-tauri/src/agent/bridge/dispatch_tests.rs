@@ -523,7 +523,7 @@ async fn real_local_credentials_client_roundtrip() {
             workspace_content: true,
             all_projects: true,
             project_ids: vec![],
-            write_operations: vec!["content.create".into(), "record.patch".into(), "record.restore".into(), "file.update".into(), "file.restore".into(), "operation.undo".into()],
+            write_operations: vec!["content.create".into(), "todo.update".into(), "record.patch".into(), "record.restore".into(), "file.update".into(), "file.restore".into(), "operation.undo".into()],
         },
         &grant_id,
         &token,
@@ -1132,6 +1132,57 @@ async fn real_local_credentials_client_roundtrip() {
     assert_eq!(saved_markdown.projection.text, preview_text);
     assert_eq!(handler.db.lock().unwrap()
         .project_page_get(crate::models::ProjectIdInput { project_id }).unwrap().records.len(), records_before_create + 1);
+
+    // The saved Markdown line returned by search must be directly readable
+    // through the CLI, even when the plain-text projection has different lines.
+    let expected_line = saved_markdown.projection.markdown.lines()
+        .position(|line| line.contains("附注中文")).unwrap() + 1;
+    let binary = cli_binary.clone();
+    let data_home = cli_data_home.clone();
+    let workspace = workspace_path.clone();
+    let connection = grant_id.clone();
+    let id = markdown_target.record_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        let read = |args: &[&str]| {
+            let output = std::process::Command::new(&binary).args(args)
+                .arg("--project").arg(project_id.to_string())
+                .arg("--workspace").arg(&workspace)
+                .arg("--connection").arg(&connection)
+                .env("PROJECT_MIND_APP_DATA_DIR", data_home.join(crate::APP_IDENTIFIER))
+                .env_remove("PROJECT_MIND_CLI_DISCOVERY")
+                .env_remove("PROJECT_MIND_CLI_TOKEN").output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let todo: Value = serde_json::from_str(&read(&["todo","create","检查发布","--add-child","核对",
+            "--child-progress-date","2026-12-22","--request-id","cli-native-child","--json"])).unwrap();
+        let parent = todo["data"]["result"]["object"]["id"].as_str().unwrap();
+        let before: Value = serde_json::from_str(&read(&["todo","get",parent,"--json"])).unwrap();
+        let child = before["data"]["snapshot"]["children"][0]["id"].as_i64().unwrap().to_string();
+        let receipt = read(&["todo","update",parent,"--edit-child",&child,"--child-status","finished",
+            "--request-id","cli-native-child-edit"]);
+        assert!(receipt.contains("operationId="),"{receipt}");
+        let after: Value = serde_json::from_str(&read(&["todo","get",parent,"--json"])).unwrap();
+        assert_eq!(after["data"]["snapshot"]["children"][0]["status"],"finished");
+        assert_eq!(after["data"]["snapshot"]["children"][0]["progressDate"],"2026-12-22");
+        let blocks: Value = serde_json::from_str(&read(&["record","blocks","get",&id,"--json"])).unwrap();
+        let block = blocks["data"]["items"][0]["node"]["attrs"]["blockId"].as_str().unwrap();
+        let revision = blocks["data"]["headRevision"].to_string();
+        for op in [vec!["--append-block"], vec!["--replace-block",block]] {
+            let mut args = vec!["record","patch",&id,"--base-revision",&revision,"--dry-run","--body","预览不落库","--json"];
+            args.extend(op);
+            let preview: Value = serde_json::from_str(&read(&args)).unwrap();
+            assert!(preview["data"].is_object());
+        }
+        assert!(!read(&["record","query","预览不落库"]).contains("预览不落库"));
+        let found = read(&["record", "query", "附注中文"]);
+        assert!(found.contains(&format!("L{expected_line}: ")), "{found}");
+        assert_eq!(found.matches("附注中文").count(), 1);
+        let one = read(&["record", "preview", &id, "--line", &expected_line.to_string()]);
+        assert!(one.starts_with(&format!("{expected_line}\t")), "{one}");
+        assert_eq!(one.matches("附注中文").count(), 1);
+        assert!(!read(&["record", "query", "CLI Markdown"]).contains("附注中文"));
+    }).await.unwrap();
 
     let markdown_object = json!({"workspaceId":binding.workspace_id,
         "scope":{"kind":"project","projectId":project_id},"kind":"record","id":markdown_target.record_id.to_string()});

@@ -526,4 +526,49 @@ async fn actual_cli_creates_chinese_binary_replays_identity_and_downloads_exact_
     assert!(result["data"].get("base64").is_none());
     let object = serde_json::from_value(created["data"]["result"]["object"].clone()).unwrap();
     assert_eq!(f.versions(&object).await["versions"].as_array().unwrap().len(), 1);
+    // Exercise the same File after another version is saved. A historical
+    // download must never silently follow the current version.
+    let id = created["data"]["result"]["object"]["id"].as_str().unwrap().to_owned();
+    let project = f.project_id.to_string();
+    let later = b"PK\x03\x04second version";
+    fs::write(&source, later).unwrap();
+    run(vec!["file".into(), "update".into(), id.clone(), "--project".into(), project.clone(),
+        "--expected-version".into(), "1".into(), "--expected-hash".into(), hash.clone(),
+        "--source-file".into(), source.to_string_lossy().into(), "--request-id".into(), "update-v2".into()]).await;
+    let history = run(vec!["file".into(),"versions".into(),"list".into(),id.clone(),
+        "--project".into(),project.clone()]).await;
+    assert_eq!(history["data"]["currentVersionNumber"], 2);
+    let vid = history["data"]["versions"][1]["id"].as_str().unwrap().to_owned();
+    let old = run(vec!["file".into(),"versions".into(),"get".into(),id.clone(),vid,
+        "--project".into(),project.clone()]).await;
+    assert_eq!(old["data"]["version"]["contentHash"],hash);
+    for (version,expected) in [(Some("1"),bytes.as_slice()),(None,later.as_slice())] {
+        let path = external.path().join(if version.is_some() {"old.docx"} else {"current.docx"});
+        let mut args = vec!["file".into(),"download".into(),id.clone(),"--project".into(),project.clone(),
+            "--out".into(),path.to_string_lossy().into()];
+        if let Some(v) = version { args.extend(["--version".into(),v.into()]); }
+        let saved = run(args).await;
+        assert!(saved["data"].get("base64").is_none());
+        assert_eq!(fs::read(path).unwrap(),expected);
+    }
+
+    let text = |words: &[&str]| {
+        let mut args: Vec<String> = words.iter().map(|s|s.to_string()).collect();
+        args.extend(["--project".into(),project.clone()]);
+        run(args)
+    };
+    let first = text(&["file","create","--name","example.txt","--body","alpha","--request-id","text-1"]).await;
+    let id = first["data"]["result"]["object"]["id"].as_str().unwrap();
+    let hash = first["data"]["result"]["contentHash"].as_str().unwrap();
+    let history = text(&["file","versions","list",id]).await;
+    let vid = history["data"]["versions"][0]["id"].as_str().unwrap();
+    let next = text(&["file","patch",id,"--old","alpha","--new","beta","--expected-version","1",
+        "--expected-hash",hash,"--request-id","text-2"]).await;
+    assert_eq!(f.bytes(&next["data"]),b"beta");
+    let hash = next["data"]["result"]["receipt"]["contentHash"].as_str().unwrap();
+    let restored = text(&["file","restore",id,vid,"--expected-version","2","--expected-hash",hash,"--request-id","text-3"]).await;
+    assert_eq!(f.bytes(&restored["data"]),b"alpha");
+    let op = restored["data"]["operation"]["operationId"].as_str().unwrap();
+    let undone = run(["operation","undo",op,"--base-revision","3","--request-id","text-4"].into_iter().map(String::from).collect()).await;
+    assert!(undone["data"]["operation"]["operationId"].is_string());
 }

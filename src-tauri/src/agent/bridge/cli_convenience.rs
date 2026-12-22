@@ -63,6 +63,50 @@ pub(super) fn environment(
 }
 
 pub(super) fn validate_options(options: &Options, command: &str) -> AgentResult<()> {
+    let filters = &options.filters;
+    if !filters.is_empty() {
+        if !matches!(
+            command,
+            "file.list" | "record.list" | "todo.list" | "session.list"
+        ) || options.input_file.is_some()
+        {
+            return Err(invalid(
+                "List filters require list shorthand without --input-file",
+            ));
+        }
+        if command == "session.list" && filters.contains_key("tag") {
+            return Err(invalid("Session lists have no tags"));
+        }
+        if command != "todo.list"
+            && ["status", "dueFrom", "dueTo", "undated", "includeChildren"]
+                .iter()
+                .any(|key| filters.contains_key(*key))
+        {
+            return Err(invalid("Status, date and parent filters require todo list"));
+        }
+        if filters.contains_key("undated")
+            && (filters.contains_key("dueFrom") || filters.contains_key("dueTo"))
+        {
+            return Err(invalid("--undated conflicts with --due-from or --due-to"));
+        }
+        if filters
+            .get("status")
+            .is_some_and(|s| s != "unfinished" && s != "finished")
+        {
+            return Err(invalid("--status must be unfinished or finished"));
+        }
+    }
+    if (options.old.is_some() || options.new.is_some())
+        && (command != "record.replace"
+            || options.old.is_none()
+            || options.new.is_none()
+            || options.old_text_file.is_some()
+            || options.new_text_file.is_some())
+    {
+        return Err(invalid(
+            "Use record replace with --old and --new together, or use both text files",
+        ));
+    }
     if options.body_file.is_some()
         && !matches!(
             command,
@@ -85,8 +129,28 @@ pub(super) fn validate_options(options: &Options, command: &str) -> AgentResult<
             "search does not accept --input-file; use source search for a DTO",
         ));
     }
-    if options.all && !matches!(command, "search" | "source.search") {
-        return Err(invalid("--all is supported by search and source search"));
+    if options.all
+        && !matches!(
+            command,
+            "search" | "source.search" | "record.list" | "todo.list" | "file.list" | "session.list"
+        )
+    {
+        return Err(invalid(
+            "--all is supported by search and record/todo/file/session list",
+        ));
+    }
+    if options.format.as_deref() == Some("ids") {
+        if !matches!(
+            command,
+            "record.list" | "todo.list" | "file.list" | "session.list"
+        ) {
+            return Err(invalid(
+                "--format ids is supported by record/todo/file/session list",
+            ));
+        }
+        if options.json {
+            return Err(invalid("--format ids cannot accompany JSON output"));
+        }
     }
     if options.all && options.json {
         return Err(invalid(
@@ -104,8 +168,8 @@ pub(super) fn validate_options(options: &Options, command: &str) -> AgentResult<
             "Text file options belong to record replace or record edit",
         ));
     }
-    if options.version_id.is_some() && command != "record.restore" {
-        return Err(invalid("--version is supported by record restore"));
+    if options.version_id.is_some() && (!matches!(command,"record.restore"|"source.read"|"file.get") || options.input_file.is_some()) {
+        return Err(invalid("--version requires record restore, source read or file get shorthand"));
     }
     if options.input_file.is_some()
         && matches!(
@@ -158,7 +222,7 @@ pub(super) fn object_id<'a>(options: &'a Options, positional: Option<&'a str>) -
 fn object(
     options: &Options,
     kind: &str,
-    id: i64,
+    id: impl ToString,
     binding: &WorkspaceBinding,
 ) -> AgentResult<Value> {
     Ok(
@@ -169,7 +233,7 @@ fn object(
 pub(super) fn get_params(
     options: &Options,
     command: &str,
-    id: i64,
+    id: impl ToString,
     binding: &WorkspaceBinding,
 ) -> AgentResult<Value> {
     if options.query.is_some() {
@@ -186,9 +250,9 @@ pub(super) fn get_params(
     if command == "todo.get" {
         return Ok(json!({"target":object(options,kind,id,binding)?}));
     }
-    Ok(
-        json!({"source":{"object":object(options,kind,id,binding)?,"revision":options.revision,"recordVersion":null,"fileVersion":null},"view":"full","selection":null,"cursor":options.cursor,"budgetChars":options.budget_chars}),
-    )
+    let mut params=json!({"source":{"object":object(options,kind,id,binding)?,"revision":options.revision,"recordVersion":null,"fileVersion":null},"view":"full","selection":null,"cursor":options.cursor,"budgetChars":options.budget_chars});
+    cli_fields::source(options,kind,&mut params)?;
+    Ok(params)
 }
 
 pub(super) fn search_params(options: &Options, positional: Option<&str>) -> AgentResult<Value> {
@@ -251,6 +315,9 @@ pub(super) fn text_edit_params(
         ));
     }
     let edit = match command {
+        "record.replace" if options.old.is_some() => {
+            json!({"kind":"replace","oldText":options.old,"newText":options.new})
+        }
         "record.replace" => {
             if options.body_file.is_some() {
                 return Err(invalid(
@@ -260,10 +327,10 @@ pub(super) fn text_edit_params(
             json!({"kind":"replace","oldText":read_text_body(options.old_text_file.as_deref().ok_or_else(|| invalid("--old-text-file is required"))?)?,"newText":read_text_body(options.new_text_file.as_deref().ok_or_else(|| invalid("--new-text-file is required"))?)?})
         }
         "record.append" => {
-            json!({"kind":"append","markdown":read_text_body(options.body_file.as_deref().ok_or_else(|| invalid("--body-file is required"))?)?})
+            json!({"kind":"append","markdown":options.read_body()?})
         }
         "record.edit" => {
-            json!({"kind":"markdown","beforeMarkdown":read_text_body(options.before_file.as_deref().ok_or_else(|| invalid("--before-file is required"))?)?,"afterMarkdown":read_text_body(options.body_file.as_deref().ok_or_else(|| invalid("--body-file is required"))?)?})
+            json!({"kind":"markdown","beforeMarkdown":read_text_body(options.before_file.as_deref().ok_or_else(|| invalid("--before-file is required"))?)?,"afterMarkdown":options.read_body()?})
         }
         _ => unreachable!(),
     };
@@ -412,10 +479,156 @@ pub(super) fn search_all(
     })
 }
 
+pub(super) fn inventory(
+    mut params: Value,
+    command: &str,
+    options: &Options,
+    mut call: impl FnMut(Value) -> AgentResult<Value>,
+    mut output: Option<&mut dyn FnMut(&str) -> AgentResult<()>>,
+    diagnostics: &mut String,
+) -> AgentResult<Value> {
+    let mut buffered = String::new();
+    let mut emitted = false;
+    let mut seen = std::collections::HashSet::new();
+    if let Some(cursor) = params["cursor"].as_str() {
+        seen.insert(cursor.to_owned());
+    }
+    let result = (|| {
+        for _ in 0..10000 {
+            let mut page = call(params.clone())?;
+            let more = page["hasMore"]
+                .as_bool()
+                .ok_or_else(|| invalid("Inventory response is missing hasMore"))?;
+            let next = page["nextCursor"].as_str().map(str::to_owned);
+            if options.all
+                && more
+                && next
+                    .as_ref()
+                    .is_none_or(|s| s.is_empty() || !seen.insert(s.clone()))
+            {
+                return Err(invalid(
+                    "Inventory has more results but no advancing nextCursor",
+                ));
+            }
+            if options.all {
+                page["nextCursor"] = Value::Null;
+                page["hasMore"] = json!(false);
+            }
+            let text = if options.format.as_deref() == Some("ids") {
+                cli_presentation::list_diagnostics(command, &page, diagnostics);
+                let items = page["items"]
+                    .as_array()
+                    .ok_or_else(|| invalid("Inventory response is missing items"))?;
+                let mut ids = String::new();
+                for item in items {
+                    // Child rows retain the actionable parent Todo ObjectRef.
+                    let id = if command == "session.list" {
+                        &item["id"]
+                    } else {
+                        &item["object"]["id"]
+                    };
+                    let id = match id {
+                        Value::String(s) if !s.is_empty() && !s.contains(['\n', '\r']) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        _ => return Err(invalid("Inventory item is missing its native ID")),
+                    };
+                    ids.push_str(&id);
+                    ids.push('\n');
+                }
+                ids
+            } else {
+                let rendered = if options.format.as_deref() == Some("plain") {
+                    cli_presentation::response_plain(command, Ok(page))
+                } else {
+                    cli_presentation::response(command, Ok(page))
+                };
+                diagnostics.push_str(&rendered.stderr);
+                if rendered.exit_code != 0 {
+                    return Err(AgentError::new(
+                        ErrorCode::RuntimeIncompatible,
+                        "Cannot render inventory page",
+                    ));
+                }
+                rendered.stdout
+            };
+            if let Some(write) = output.as_deref_mut() {
+                write(&text)?;
+                emitted |= !text.is_empty();
+            } else {
+                buffered.push_str(&text);
+            }
+            if !options.all || !more {
+                return Ok(json!(buffered));
+            }
+            params["cursor"] = json!(next.expect("validated continuation"));
+        }
+        Err(invalid("Inventory exceeded 10000 pages; narrow the query"))
+    })();
+    result.map_err(|mut error: AgentError| {
+        if emitted {
+            diagnostics.push_str("Inventory failed after partial output.\n");
+            if let Some(details) = error
+                .details
+                .get_or_insert_with(|| json!({}))
+                .as_object_mut()
+            {
+                details.insert("partialOutput".into(), json!(true));
+            }
+        }
+        error
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{cell::Cell, collections::HashMap};
+
+    #[test]
+    fn inventory_streams_native_ids_and_preserves_filters() {
+        let calls = Cell::new(0);
+        let written = Cell::new(false);
+        let mut text = String::new();
+        let mut output = |part: &str| {
+            written.set(true);
+            text.push_str(part);
+            Ok(())
+        };
+        let options = Options {
+            all: true,
+            format: Some("ids".into()),
+            ..Options::default()
+        };
+        let mut diagnostics = String::new();
+        inventory(json!({"titleQuery":"keep"}), "todo.list", &options, |params| {
+            let index = calls.get(); calls.set(index + 1);
+            assert_eq!(params["titleQuery"], "keep");
+            if index == 1 { assert!(written.get()); assert_eq!(params["cursor"], "next"); }
+            Ok(json!({"items":[{"object":{"id":"42"},"childId":if index == 0 {Some(7)} else {None}}],"hasMore":index == 0,"nextCursor":if index == 0 {Some("next")} else {None}}))
+        }, Some(&mut output), &mut diagnostics).unwrap();
+        assert_eq!(text, "42\n42\n");
+        assert!(!diagnostics.contains("--cursor"));
+    }
+
+    #[test]
+    fn inventory_rejects_cursor_cycles_and_reports_partial_output() {
+        let options = Options {
+            all: true,
+            format: Some("ids".into()),
+            ..Options::default()
+        };
+        let mut calls = 0;
+        let mut diagnostics = String::new();
+        let mut output = |_: &str| Ok(());
+        let error = inventory(json!({}), "file.list", &options, |_| {
+            calls += 1;
+            Ok(json!({"items":[{"object":{"id":"9"}}],"hasMore":true,"nextCursor":if calls == 2 {"b"} else {"a"},"countComplete":false,"unreadableCount":2}))
+        }, Some(&mut output), &mut diagnostics).unwrap_err();
+        assert_eq!(calls, 3);
+        assert_eq!(error.details.unwrap()["partialOutput"], true);
+        assert!(diagnostics.contains("Count incomplete"));
+        assert!(diagnostics.contains("Unreadable"));
+    }
 
     #[test]
     fn environment_only_fills_missing_binding_and_shorthand_scope() {

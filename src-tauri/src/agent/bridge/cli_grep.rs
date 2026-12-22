@@ -40,6 +40,8 @@ Matching (case-sensitive by default):
   -x, --line-regexp        Match the entire line
 
 Output:
+  --preview               Bound stdout to 4000 Unicode characters; excerpt long lines
+                          around hits (240 chars), context capped at 3 per side
   -n, --line-number        Show 1-based lines (Record lines are Markdown lines)
   -l, --files-with-matches Print matching object IDs, then skip remaining text
   -c, --count              Print matching line counts for each object
@@ -112,6 +114,7 @@ struct Grep {
     ignore_case: bool,
     invert: bool,
     entire: bool,
+    preview: bool,
     numbers: bool,
     list: bool,
     count: bool,
@@ -243,6 +246,14 @@ fn parse(args: &[String]) -> AgentResult<(Grep, Options)> {
                 index += 1;
                 continue;
             }
+            if flag == "--preview" {
+                if attached.is_some() {
+                    return Err(invalid("--preview does not take a value"));
+                }
+                grep.preview = true;
+                index += 1;
+                continue;
+            }
             let short = match flag {
                 "--basic-regexp" => 'G',
                 "--extended-regexp" => 'E',
@@ -324,6 +335,10 @@ fn parse(args: &[String]) -> AgentResult<(Grep, Options)> {
         }
         grep.targets = positional;
         cli_convenience::environment(&mut options, "grep", |key| std::env::var(key).ok())?;
+    }
+    if grep.preview {
+        grep.before = grep.before.min(3);
+        grep.after = grep.after.min(3);
     }
     Ok((grep, options))
 }
@@ -537,7 +552,7 @@ fn regular(pattern: &str, syntax: Syntax) -> AgentResult<String> {
     Ok(out)
 }
 
-struct Matcher(RegexSet);
+struct Matcher(RegexSet, Vec<regex::Regex>);
 impl Matcher {
     fn new(grep: &Grep) -> AgentResult<Self> {
         let mut patterns = Vec::with_capacity(grep.patterns.len());
@@ -554,19 +569,58 @@ impl Matcher {
             };
             patterns.push(pattern);
         }
-        let compiled = RegexSetBuilder::new(patterns)
+        let compiled = RegexSetBuilder::new(&patterns)
             .case_insensitive(grep.ignore_case)
             .size_limit(16 * 1024 * 1024)
             .build()
             .map_err(|error| invalid(format!("Invalid grep pattern: {error}")))?;
-        Ok(Self(compiled))
+        let individual = if grep.preview {
+            patterns
+                .iter()
+                .map(|pattern| {
+                    regex::RegexBuilder::new(pattern)
+                        .case_insensitive(grep.ignore_case)
+                        .size_limit(16 * 1024 * 1024)
+                        .build()
+                        .map_err(|error| invalid(format!("Invalid grep pattern: {error}")))
+                })
+                .collect::<AgentResult<Vec<_>>>()?
+        } else {
+            vec![]
+        };
+        Ok(Self(compiled, individual))
     }
     fn selected(&self, line: &str, grep: &Grep) -> bool {
         self.0.is_match(line) != grep.invert
     }
 }
 
+fn preview_excerpt(text: &str, hit: usize) -> String {
+    if text.chars().nth(240).is_none() {
+        return text.to_owned();
+    }
+    // Work from the match boundary. Do not allocate another copy of the line.
+    let after = text[hit..].chars().take(158).count();
+    let start = text[..hit]
+        .char_indices()
+        .rev()
+        .nth(238 - after)
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let end = text[start..]
+        .char_indices()
+        .nth(238)
+        .map_or(text.len(), |(i, _)| start + i);
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        &text[start..end],
+        if end < text.len() { "…" } else { "" }
+    )
+}
+
 struct Output<'a> {
+    remaining: Option<usize>,
+    stopped: bool,
     sink: Sink<'a>,
     stdout: String,
     stderr: String,
@@ -576,6 +630,25 @@ struct Output<'a> {
 }
 impl Output<'_> {
     fn emit(&mut self, text: &str) -> AgentResult<()> {
+        if self.stopped {
+            return Ok(());
+        }
+        let clipped;
+        let text = if let Some(remaining) = self.remaining.as_mut() {
+            let count = text.chars().count();
+            if count >= *remaining {
+                clipped = text.chars().take(*remaining).collect::<String>();
+                *remaining = 0;
+                self.stopped = true;
+                self.stderr.push_str("mind grep: preview output limit reached; search stopped, results may be partial\n");
+                clipped.as_str()
+            } else {
+                *remaining -= count;
+                text
+            }
+        } else {
+            text
+        };
         if let Some(sink) = self.sink.as_mut() {
             if let Err(error) = sink(text) {
                 self.sink_failed = true;
@@ -669,6 +742,26 @@ impl<'a> Lines<'a> {
             line.push_str(&number.to_string());
             line.push(separator);
         }
+        let excerpt;
+        let text = if self.grep.preview {
+            let start = if selected && !self.grep.invert {
+                self.matcher
+                    .1
+                    .iter()
+                    .filter_map(|regex| regex.find(text).map(|hit| hit.start()))
+                    .min()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            excerpt = preview_excerpt(text, start);
+            if excerpt != text && !output.stderr.contains("preview line clipped") {
+                output.stderr.push_str("mind grep: preview line clipped\n");
+            }
+            excerpt.as_str()
+        } else {
+            text
+        };
         line.push_str(text);
         line.push('\n');
         output.emit(&line)?;
@@ -722,6 +815,9 @@ impl<'a> Lines<'a> {
                     return Err(budget("grep preceding context exceeds 8 MiB; reduce -B/-C"));
                 }
             }
+        }
+        if output.stopped {
+            return Ok(true);
         }
         Ok(self
             .grep
@@ -934,7 +1030,7 @@ impl<B: CliBridge> Session<'_, B> {
                     return Ok(());
                 }
             }
-            if grep.quiet && output.matched {
+            if output.stopped || (grep.quiet && output.matched) {
                 return Ok(());
             }
         }
@@ -1050,6 +1146,8 @@ fn target(
 
 pub(super) fn run(args: &[String], bridge: &mut impl CliBridge, sink: Sink<'_>) -> CliOutput {
     let mut output = Output {
+        remaining: None,
+        stopped: false,
         sink,
         stdout: String::new(),
         stderr: String::new(),
@@ -1064,6 +1162,9 @@ pub(super) fn run(args: &[String], bridge: &mut impl CliBridge, sink: Sink<'_>) 
             return output.finish(false);
         }
     };
+    if grep.preview {
+        output.remaining = Some(4000);
+    }
     if options.help {
         return CliOutput {
             stdout: HELP.into(),
@@ -1112,7 +1213,7 @@ pub(super) fn run(args: &[String], bridge: &mut impl CliBridge, sink: Sink<'_>) 
             if let Err(error) = session.inventory(kind, &grep, &matcher, &mut output) {
                 output.error("inventory", error);
             }
-            if output.sink_failed || (grep.quiet && output.matched) {
+            if output.stopped || output.sink_failed || (grep.quiet && output.matched) {
                 break;
             }
         }
@@ -1132,7 +1233,7 @@ pub(super) fn run(args: &[String], bridge: &mut impl CliBridge, sink: Sink<'_>) 
                     error,
                 );
             }
-            if output.sink_failed || (grep.quiet && output.matched) {
+            if output.stopped || output.sink_failed || (grep.quiet && output.matched) {
                 break;
             }
         }
