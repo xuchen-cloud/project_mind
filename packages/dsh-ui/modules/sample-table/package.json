@@ -1,0 +1,30 @@
+{
+  "name": "mind-dsh-trusted-table",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Trusted isolated-host table lifecycle fixture; never a production extension",
+  "exports": {
+    ".": "./host.mjs",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-react"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "0.3.0-rc.4"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.18.4 <4"
+  }
+}
