@@ -1,6 +1,8 @@
+import { SettingsSelect } from "./SettingsSelect";
+import { useSettingsDraft } from "./useSettingsDraft";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, LoaderCircle, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, LoaderCircle, RotateCcw } from "lucide-react";
 
 import {
   buildRichTextStyleInlineCssVariables,
@@ -10,7 +12,6 @@ import {
   DEFAULT_RICH_TEXT_STYLE_SETTINGS,
   isRichTextFontPreset,
   RICH_TEXT_FONT_PRESET_OPTIONS,
-  RICH_TEXT_STYLE_PREVIEW_HTML,
 } from "../../lib/richTextStyle";
 import type { RichTextFontSelection, RichTextStyleSettings } from "../../lib/types";
 import { desktopApi } from "../../services/desktopApi";
@@ -19,16 +20,15 @@ import { useFeedbackStore } from "../../state/feedback-store";
 import {
   Button,
   EmptyState,
-  SectionHeader,
-  SurfaceCard,
   TextField,
 } from "../../ui/components";
 import {
-  settingsCardClassName,
   settingsFieldClassName,
   settingsFieldLabelClassName,
-  settingsSelectClassName,
 } from "./shared";
+
+import { EDITOR_STYLE_PRESETS } from "./style-presets";
+import "./editor-appearance.css";
 
 interface RichTextStylePanelProps {
   open: boolean;
@@ -36,6 +36,7 @@ interface RichTextStylePanelProps {
 
 export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
   const queryClient = useQueryClient();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const { pushToast, setStatus } = useFeedbackStore();
   const richTextStyleQuery = useQuery({
     queryKey: ["rich-text-style"],
@@ -46,14 +47,13 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
   const systemFontFamiliesQuery = useQuery({
     queryKey: ["desktop-system-font-families"],
     queryFn: desktopApi.listSystemFontFamilies,
-    enabled: open,
+    enabled: open && advancedOpen,
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
   });
 
   const [draft, setDraft] = useState<RichTextStyleSettings>(DEFAULT_RICH_TEXT_STYLE_SETTINGS);
   const lastSnapshotSignatureRef = useRef<string>("");
-  const lastSubmittedSignatureRef = useRef<string | null>(null);
 
   const snapshot = richTextStyleQuery.data ?? DEFAULT_RICH_TEXT_STYLE_SETTINGS;
   const snapshotSignature = useMemo(() => styleSignature(snapshot), [snapshot]);
@@ -71,6 +71,8 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
 
   useEffect(() => {
     if (!open) {
+      lastSnapshotSignatureRef.current = "";
+      setAdvancedOpen(false);
       return;
     }
 
@@ -78,41 +80,31 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
       return;
     }
 
+    const previousSignature = lastSnapshotSignatureRef.current;
     lastSnapshotSignatureRef.current = snapshotSignature;
-    setDraft(cloneRichTextStyleSettings(snapshot));
+    setDraft((current) => !previousSignature || styleSignature(current) === previousSignature
+      ? cloneRichTextStyleSettings(snapshot) : current);
   }, [open, snapshot, snapshotSignature]);
 
   const saveMutation = useMutation({
     mutationFn: projectMindApi.richTextStyleUpsert,
-    onSuccess: (nextSettings) => {
+    onSuccess: (nextSettings, submitted) => {
       queryClient.setQueryData(["rich-text-style"], nextSettings);
       lastSnapshotSignatureRef.current = styleSignature(nextSettings);
-      lastSubmittedSignatureRef.current = styleSignature(nextSettings);
       setDraft((current) =>
-        styleSignature(current) === styleSignature(nextSettings)
+        styleSignature(current) === styleSignature(submitted)
           ? cloneRichTextStyleSettings(nextSettings)
           : current,
       );
     },
     onError: (error) => {
-      lastSubmittedSignatureRef.current = null;
       setStatus({ tone: "error", label: "Error", message: "保存富文本排版设置失败" });
       pushToast({ tone: "error", title: "保存富文本排版设置失败", detail: String(error) });
     },
   });
 
-  useEffect(() => {
-    if (!open || saveMutation.isPending || !isDirty || lastSubmittedSignatureRef.current === draftSignature) {
-      return undefined;
-    }
-
-    const timer = window.setTimeout(() => {
-      lastSubmittedSignatureRef.current = draftSignature;
-      saveMutation.mutate(cloneRichTextStyleSettings(draft));
-    }, 500);
-
-    return () => window.clearTimeout(timer);
-  }, [draft, draftSignature, isDirty, open, saveMutation]);
+  useSettingsDraft(open && isDirty, saveMutation.isPending);
+  const selectedPreset = EDITOR_STYLE_PRESETS.find((preset) => styleSignature(preset.settings) === draftSignature);
 
   if (richTextStyleQuery.isLoading && !richTextStyleQuery.data) {
     return (
@@ -141,50 +133,72 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
   }
 
   return (
-    <div className="grid gap-5">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-        <div className="max-w-2xl">
-          <p className="text-caption font-medium uppercase tracking-[0.16em] text-text-soft">
-            Typography
-          </p>
-          <h2 className="mt-1 text-title font-semibold text-text">文档排版</h2>
-          <p className="mt-1.5 text-body leading-6 text-text-muted">
-            统一正文、四级标题与列表的阅读节奏。更改会自动保存，并立即应用到所有 Record 和 QuickNote。
-          </p>
+    <section className="editor-appearance grid gap-3" aria-label="笔记排版">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-body font-semibold text-text">笔记排版</h3>
+        <span className="text-ui text-text-muted" role="status">
+          {saveMutation.isPending ? "正在应用…" : isDirty ? "预览中 · 尚未应用" : "已应用"}
+          {" · "}{selectedPreset?.label ?? "自定义"}
+        </span>
+      </div>
+      <div className="editor-appearance__choices">
+        <div className="grid content-start gap-2" role="group" aria-label="排版模板">
+          {EDITOR_STYLE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={selectedPreset?.id === preset.id}
+              disabled={saveMutation.isPending}
+              className="editor-appearance__preset"
+              onClick={() => setDraft(cloneRichTextStyleSettings(preset.settings))}
+            >
+              <span className="flex items-center justify-between gap-2 text-body font-medium">
+                {preset.label}{selectedPreset?.id === preset.id ? <Check size={14} aria-hidden="true" /> : null}
+              </span>
+              <span className="text-ui text-text-soft">{preset.description}</span>
+            </button>
+          ))}
+          {!selectedPreset ? <p className="text-ui text-text-muted">自定义 · 当前已调整的排版</p> : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={saveMutation.isPending || (!isDirty && draftSignature === styleSignature(DEFAULT_RICH_TEXT_STYLE_SETTINGS))}
-            onClick={() => {
-              const defaults = cloneRichTextStyleSettings(DEFAULT_RICH_TEXT_STYLE_SETTINGS);
-              lastSubmittedSignatureRef.current = styleSignature(defaults);
-              setDraft(defaults);
-              saveMutation.mutate(defaults);
-            }}
-          >
-            <RotateCcw size={13} />
-            恢复默认
-          </Button>
+        <div className="editor-appearance__preview" aria-label="实时预览">
+          <div className="mb-2 text-ui text-text-soft">实时预览</div>
           <div
-            className="inline-flex items-center gap-2 rounded-[var(--radius-6)] bg-bg-subtle px-2.5 py-1.5 text-ui text-text-muted"
-            role="status"
+            className="rich-editor__surface min-h-0 bg-transparent"
+            style={{ ...buildRichTextStyleInlineCssVariables(draft), minHeight: 0, padding: 0 }}
           >
-            {saveMutation.isPending || isDirty ? (
-              <LoaderCircle className="spin text-warning" size={13} />
-            ) : (
-              <Check className="text-success" size={13} />
-            )}
-            {saveMutation.isPending ? "正在保存" : isDirty ? "等待保存" : "已保存"}
+            <h1>春季展览计划</h1>
+            <p>周五前确认场地，预留两天布展。</p>
+            <h2>本周安排</h2>
+            <ul><li>核对参展名单</li><li>确认灯光方案</li></ul>
+            <h3>场地记录</h3>
+            <h4>展厅入口</h4>
           </div>
         </div>
-      </header>
-
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(20rem,0.92fr)]">
-        <div className="grid gap-4">
-          <StyleSectionCard eyebrow="Reading" title="正文" description="连续阅读的排版基准">
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-ui text-text-soft">{isDirty ? "有未保存的更改，点击「应用排版」保存。" : ""}</p>
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" size="sm" disabled={!isDirty || saveMutation.isPending}
+            onClick={() => { setDraft(cloneRichTextStyleSettings(snapshot)); saveMutation.reset(); }}>
+            <RotateCcw size={13} />恢复已保存
+          </Button>
+          <Button type="button" variant="primary" size="sm" disabled={!isDirty || saveMutation.isPending}
+            onClick={() => saveMutation.mutate(cloneRichTextStyleSettings(draft))}>
+            {saveMutation.isPending ? <LoaderCircle className="spin" size={13} /> : null}应用排版
+          </Button>
+        </div>
+      </div>
+      {saveMutation.isError ? <p role="alert" className="text-ui text-danger">应用失败，已保留当前草稿，请重试。</p> : null}
+      <div className="border-t border-border pt-2">
+        <button type="button" className="editor-appearance__advanced-toggle" aria-expanded={advancedOpen}
+          aria-controls="editor-appearance-advanced" onClick={() => setAdvancedOpen((value) => !value)}>
+          <span>高级设置</span><span className="text-ui text-text-soft">字体、字号与间距</span>
+          <ChevronDown size={14} className="editor-appearance__chevron" />
+        </button>
+        <div id="editor-appearance-advanced" className="editor-appearance__advanced" data-open={advancedOpen} aria-hidden={!advancedOpen} inert={!advancedOpen}>
+          <div className="editor-appearance__advanced-inner">
+            <fieldset disabled={saveMutation.isPending} className="grid min-w-0 gap-4 pt-3">
+          <StyleSectionCard title="正文" description="连续阅读的排版基准">
             <div className="grid gap-2.5">
               <CompactFieldRow>
                 <FontSelectionField
@@ -254,7 +268,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
             </div>
           </StyleSectionCard>
 
-          <StyleSectionCard eyebrow="Hierarchy" title="标题层级" description="四级标题共用字体、行距与段距">
+          <StyleSectionCard title="标题层级" description="四级标题共用字体、行距与段距">
             <div className="grid gap-2.5">
               <CompactFieldRow className="md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                 <FontSelectionField
@@ -372,7 +386,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
             </div>
           </StyleSectionCard>
 
-          <StyleSectionCard eyebrow="Lists" title="列表" description="项目符号、有序列表与 Todo">
+          <StyleSectionCard title="列表" description="项目符号、有序列表与待办">
             <div className="grid gap-2.5">
               <CompactFieldRow>
                 <FontSelectionField
@@ -441,56 +455,28 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
               />
             </div>
           </StyleSectionCard>
-        </div>
-
-        <div className="grid content-start gap-3 xl:sticky xl:top-0">
-          <SurfaceCard className="overflow-hidden">
-            <div className={settingsCardClassName}>
-              <SectionHeader
-                eyebrow="Preview"
-                title="实时预览"
-                description="用完整内容结构检查层级与阅读密度。"
-              />
-
-              <div className="mt-4 overflow-hidden rounded-[var(--radius-8)] border border-border bg-[color-mix(in_srgb,var(--color-bg)_92%,var(--color-bg-subtle))]">
-                <div
-                  className="rich-editor__surface min-h-0 bg-transparent"
-                  style={{
-                    ...buildRichTextStyleInlineCssVariables(draft),
-                    minHeight: 0,
-                    padding: "18px 20px 22px",
-                  }}
-                  dangerouslySetInnerHTML={{ __html: RICH_TEXT_STYLE_PREVIEW_HTML }}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 border-t border-border bg-bg-subtle px-3.5 py-3 sm:px-4">
-              <p className="text-ui text-text-soft">标题默认使用加粗字重</p>
-            </div>
-          </SurfaceCard>
+            </fieldset>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
 function StyleSectionCard({
-  eyebrow,
   title,
   description,
   children,
 }: {
-  eyebrow: string;
   title: string;
   description: string;
   children: ReactNode;
 }) {
   return (
-    <SurfaceCard className={settingsCardClassName}>
-      <SectionHeader eyebrow={eyebrow} title={title} description={description} />
+    <section className="settings-section">
+      <h3>{title}</h3><p className="mt-1 text-ui text-text-muted">{description}</p>
       <div className="mt-4 border-t border-border pt-4">{children}</div>
-    </SurfaceCard>
+    </section>
   );
 }
 
@@ -527,35 +513,13 @@ function FontSelectionField({
   return (
     <label className={settingsFieldClassName}>
       <span className={settingsFieldLabelClassName}>{label}</span>
-      <select
-        value={selectionValue}
-        onChange={(event) => onChange(parseFontSelection(event.target.value))}
-        className={settingsSelectClassName}
-      >
-        <optgroup label="预设字体">
-          {RICH_TEXT_FONT_PRESET_OPTIONS.map((option) => (
-            <option
-              key={option.value}
-              value={serializeFontSelection(createPresetFontSelection(option.value))}
-            >
-              {option.label}
-            </option>
-          ))}
-        </optgroup>
-        <optgroup label="系统字体">
-          {currentSystemFontMissing ? (
-            <option value={selectionValue}>{value.value}（当前设置）</option>
-          ) : null}
-          {systemFontFamilies.map((fontFamily) => (
-            <option
-              key={fontFamily}
-              value={serializeFontSelection(createSystemFontSelection(fontFamily))}
-            >
-              {fontFamily}
-            </option>
-          ))}
-        </optgroup>
-      </select>
+      <SettingsSelect label={label} value={selectionValue}
+        onChange={next => onChange(parseFontSelection(next))}
+        options={[
+          ...RICH_TEXT_FONT_PRESET_OPTIONS.map(option => ({ value: serializeFontSelection(createPresetFontSelection(option.value)), label: option.label, group: "预设字体" })),
+          ...(currentSystemFontMissing ? [{ value: selectionValue, label: `${value.value}（当前设置）`, group: "系统字体" }] : []),
+          ...systemFontFamilies.map(fontFamily => ({ value: serializeFontSelection(createSystemFontSelection(fontFamily)), label: fontFamily, group: "系统字体" })),
+        ]} />
       {systemFontsState !== "success" || currentSystemFontMissing ? (
         <span className="text-ui text-text-soft">
           {systemFontsState === "pending"

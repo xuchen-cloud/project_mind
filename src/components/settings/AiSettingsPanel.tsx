@@ -1,48 +1,24 @@
+import { SettingsSelect } from "./SettingsSelect";
+import { editorSkillIcon, editorSkillIconOptions, editorSkillIconValue } from "../../ui/components/editorSkillIcons";
+import { isAiCapabilityConfigured } from "../../lib/ai";
+import type { Dispatch, SetStateAction } from "react";
+import type { AiProviderProfileRecord } from "../../lib/types";
+import { ProviderModelsPanel } from "./ProviderModelsPanel";
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, LoaderCircle, Plus } from "lucide-react";
 
-import {
-  bindingForCapability,
-  createAiProfileDraft,
-  isAiCapabilityConfigured,
-  providerDefaults,
-} from "../../lib/ai";
-import {
-  aiProfileTestJobTargetKey,
-  enqueueAndWait,
-  isAiJobActive,
-  profileTestJobInput,
-  readProfileTestJobResult,
-  useAiJobTarget,
-} from "../../lib/aiJobs";
 import { getErrorMessage } from "../../lib/errors";
-import {
-  AI_CAPABILITY_OPTIONS,
-  AI_PROVIDER_FAMILY_OPTIONS,
-  aiCapabilityLabel,
-  aiProviderLabel,
-} from "../../lib/constants";
 import type {
-  AiCapability,
-  AiCapabilityBindingUpsertInput,
   AiEditorSkillRecord,
   AiEditorSkillResultMode,
   AiEditorSkillUpsertInput,
-  AiExecutionSettings,
-  AiProfileTestResult,
-  AiProviderFamily,
-  AiProviderProfileRecord,
-  AiProviderProfileUpsertInput,
   AiSettingsSnapshot,
 } from "../../lib/types";
 import { projectMindApi } from "../../services/projectMindApi";
@@ -51,6 +27,7 @@ import { useFeedbackStore } from "../../state/feedback-store";
 import { cancelListLayoutMotion, commitListLayoutChange } from "../../ui/listLayoutMotion";
 import {
   Button,
+  IconButton,
   DisclosurePresence,
   EmptyState,
   SectionHeader,
@@ -59,13 +36,12 @@ import {
   TextField,
 } from "../../ui/components";
 import {
-  settingsCardClassName,
   settingsFieldClassName,
   settingsFieldHintClassName,
   settingsFieldLabelClassName,
-  settingsSelectClassName,
 } from "./shared";
-import { AiNetworkSettingsPanel } from "./AiNetworkSettingsPanel";
+
+import { useSettingsDraft } from "./useSettingsDraft";
 
 const EDITOR_SKILL_LIMIT = 24;
 
@@ -87,11 +63,6 @@ function DisclosureMotionList({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
-}
-
-interface BindingDraft {
-  profileId: string;
-  model: string;
 }
 
 interface EditorSkillDraft {
@@ -140,156 +111,19 @@ export function AiSettingsPanel({
     snapshot?.editorSkills ??
     ((snapshot as unknown as { editorRewriteActions?: LegacyEditorRewriteAction[] } | undefined)
       ?.editorRewriteActions ?? []).map(legacyRewriteActionToSkill);
-  const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
-  const [isCreatingProfile, setIsCreatingProfile] = useState(false);
-  const [profileDraft, setProfileDraft] = useState<AiProviderProfileUpsertInput>(
-    createAiProfileDraft(),
-  );
-  const [testResult, setTestResult] = useState<AiProfileTestResult | null>(null);
   const [isCreatingSkill, setIsCreatingSkill] = useState(false);
   const [skillDraft, setSkillDraft] = useState<EditorSkillDraft>(
     createEditorSkillDraft(),
   );
 
-  const selectedProfile = useMemo(
-    () =>
-      selectedProfileId !== null
-        ? snapshot?.profiles.find((profile) => profile.id === selectedProfileId) ?? null
-        : null,
-    [selectedProfileId, snapshot?.profiles],
-  );
-  const profileTestTargetKey = useMemo(
-    () => aiProfileTestJobTargetKey(selectedProfile?.id ?? null),
-    [selectedProfile?.id],
-  );
-  const profileTestJob = useAiJobTarget(profileTestTargetKey);
-  const profileTestJobActive = isAiJobActive(profileTestJob);
-
-  useEffect(() => {
-    if (!snapshot) {
-      return;
-    }
-
-    if (selectedProfileId === null) {
-      return;
-    }
-
-    const nextProfile = snapshot.profiles.find((profile) => profile.id === selectedProfileId) ?? null;
-    if (nextProfile) {
-      setProfileDraft(buildProfileDraft(nextProfile));
-    } else {
-      setSelectedProfileId(null);
-      setIsCreatingProfile(false);
-      setProfileDraft(createAiProfileDraft());
-    }
-  }, [selectedProfileId, snapshot]);
-
-  const saveProfileMutation = useMutation({
-    mutationFn: projectMindApi.aiProfileUpsert,
-    onSuccess: async (profile, variables) => {
-      setStatus({ tone: "success", label: "Saved", message: "AI 接入配置已保存" });
-      setSelectedProfileId(variables.id ? profile.id : null);
-      setIsCreatingProfile(false);
-      setProfileDraft(variables.id ? buildProfileDraft(profile) : createAiProfileDraft());
-      setTestResult(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
-    },
-    onError: (error) => {
-      const detail = getErrorMessage(error, "保存 AI 配置失败");
-      setStatus({ tone: "error", label: "Error", message: "保存 AI 配置失败" });
-      pushToast({ tone: "error", title: "保存 AI 配置失败", detail });
-    },
-  });
-
-  const deleteProfileMutation = useMutation({
-    mutationFn: projectMindApi.aiProfileDelete,
-    onSuccess: async () => {
-      setStatus({ tone: "success", label: "Deleted", message: "AI 接入配置已删除" });
-      setSelectedProfileId(null);
-      setIsCreatingProfile(false);
-      setProfileDraft(createAiProfileDraft());
-      setTestResult(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
-    },
-    onError: (error) => {
-      const detail = getErrorMessage(error, "删除 AI 配置失败");
-      setStatus({ tone: "error", label: "Error", message: "删除 AI 配置失败" });
-      pushToast({ tone: "error", title: "删除 AI 配置失败", detail });
-    },
-  });
-
-  const testProfileMutation = useMutation({
-    mutationFn: async (input: Parameters<typeof projectMindApi.aiProfileTest>[0]) => {
-      const job = await enqueueAndWait(profileTestJobInput(input));
-      if (job.status !== "succeeded") {
-        throw new Error(job.errorMessage ?? "AI 连通性测试失败");
-      }
-      return readProfileTestJobResult(job);
-    },
-    onSuccess: (result) => {
-      setStatus({ tone: "success", label: "Connected", message: "AI 连通性测试通过" });
-      setTestResult(result);
-    },
-    onError: (error) => {
-      const detail = getErrorMessage(error, "AI 连通性测试失败");
-      const failed = { success: false, message: detail } satisfies AiProfileTestResult;
-      setStatus({ tone: "error", label: "Error", message: "AI 连通性测试失败" });
-      setTestResult(failed);
-      pushToast({ tone: "error", title: "AI 连通性测试失败", detail });
-    },
-  });
-
-  const saveBindingMutation = useMutation({
-    mutationFn: projectMindApi.aiBindingUpsert,
-    onSuccess: (binding) => {
-      queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) => {
-        if (!current) {
-          return current;
-        }
-        const bindings = upsertBindingRecord(current.bindings, binding);
-        const nextSnapshot: AiSettingsSnapshot = {
-          ...current,
-          bindings,
-        };
-        return {
-          ...nextSnapshot,
-          hasUsableDefault: isAiCapabilityConfigured(nextSnapshot, "default"),
-          hasUsableImageDefault: isAiCapabilityConfigured(nextSnapshot, "image_default"),
-        };
-      });
-    },
-    onError: (error) => {
-      const detail = getErrorMessage(error, "更新 AI 能力绑定失败");
-      setStatus({ tone: "error", label: "Error", message: "更新 AI 能力绑定失败" });
-      pushToast({ tone: "error", title: "更新 AI 能力绑定失败", detail });
-    },
-  });
-
-  const saveExecutionMutation = useMutation({
-    mutationFn: projectMindApi.aiExecutionSettingsUpsert,
-    onSuccess: (execution) => {
-      setStatus({ tone: "success", label: "Saved", message: "AI 调度设置已更新" });
-      queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
-        current
-          ? {
-              ...current,
-              execution,
-            }
-          : current,
-      );
-    },
-    onError: (error) => {
-      const detail = getErrorMessage(error, "更新 AI 调度设置失败");
-      setStatus({ tone: "error", label: "Error", message: "更新 AI 调度设置失败" });
-      pushToast({ tone: "error", title: "更新 AI 调度设置失败", detail });
-    },
-  });
   const saveEditorSkillMutation = useMutation({
     mutationFn: projectMindApi.aiEditorSkillUpsert,
-    onSuccess: async (skill) => {
-      setStatus({ tone: "success", label: "Saved", message: "AI 技能已保存" });
-      setIsCreatingSkill(false);
-      setSkillDraft(createEditorSkillDraft());
+    onSuccess: async (skill, input) => {
+      setStatus({ tone: "success", label: "Saved", message: "快捷操作已保存" });
+      if (!input.id) {
+        setIsCreatingSkill(false);
+        setSkillDraft(createEditorSkillDraft());
+      }
       queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
         current
           ? {
@@ -306,15 +140,15 @@ export function AiSettingsPanel({
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
     },
     onError: (error) => {
-      const detail = getErrorMessage(error, "保存 AI 技能失败");
-      setStatus({ tone: "error", label: "Error", message: "保存 AI 技能失败" });
-      pushToast({ tone: "error", title: "保存 AI 技能失败", detail });
+      const detail = getErrorMessage(error, "保存快捷操作失败");
+      setStatus({ tone: "error", label: "Error", message: "保存快捷操作失败" });
+      pushToast({ tone: "error", title: "保存快捷操作失败", detail });
     },
   });
   const deleteEditorSkillMutation = useMutation({
     mutationFn: projectMindApi.aiEditorSkillDelete,
     onSuccess: async (skills) => {
-      setStatus({ tone: "success", label: "Deleted", message: "AI 技能已删除" });
+      setStatus({ tone: "success", label: "Deleted", message: "快捷操作已删除" });
       queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
         current
           ? {
@@ -326,14 +160,15 @@ export function AiSettingsPanel({
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
     },
     onError: (error) => {
-      const detail = getErrorMessage(error, "删除 AI 技能失败");
-      setStatus({ tone: "error", label: "Error", message: "删除 AI 技能失败" });
-      pushToast({ tone: "error", title: "删除 AI 技能失败", detail });
+      const detail = getErrorMessage(error, "删除 快捷操作失败");
+      setStatus({ tone: "error", label: "Error", message: "删除 快捷操作失败" });
+      pushToast({ tone: "error", title: "删除 快捷操作失败", detail });
     },
   });
   const reorderEditorSkillMutation = useMutation({
     mutationFn: projectMindApi.aiEditorSkillReorder,
     onSuccess: async (skills) => {
+      setStatus({ tone: "success", label: "Saved", message: "操作顺序已保存" });
       queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
         current
           ? {
@@ -345,14 +180,14 @@ export function AiSettingsPanel({
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
     },
     onError: (error) => {
-      const detail = getErrorMessage(error, "调整 AI 技能顺序失败");
-      pushToast({ tone: "error", title: "调整 AI 技能顺序失败", detail });
+      const detail = getErrorMessage(error, "调整 快捷操作顺序失败");
+      pushToast({ tone: "error", title: "调整 快捷操作顺序失败", detail });
     },
   });
 
-  const enabledProfilesCount = snapshot?.profiles.filter((profile) => profile.enabled).length ?? 0;
-  const bindingControlsBusy = saveBindingMutation.isPending;
-  const executionBusy = saveExecutionMutation.isPending;
+  const createDirty = isCreatingSkill && JSON.stringify(skillDraft) !== JSON.stringify(createEditorSkillDraft());
+  useSettingsDraft(createDirty, saveEditorSkillMutation.isPending);
+
   const editorSkillsBusy =
     saveEditorSkillMutation.isPending ||
     deleteEditorSkillMutation.isPending ||
@@ -360,33 +195,8 @@ export function AiSettingsPanel({
   const canCreateSkill =
     editorSkills.length < EDITOR_SKILL_LIMIT;
 
-  const beginCreateProfile = useCallback(() => {
-    setSelectedProfileId(null);
-    setIsCreatingProfile(true);
-    setProfileDraft(createAiProfileDraft());
-    setTestResult(null);
-  }, []);
-
-  const closeCreateProfile = useCallback(() => {
-    setSelectedProfileId(null);
-    setIsCreatingProfile(false);
-    setProfileDraft(createAiProfileDraft());
-    setTestResult(null);
-  }, []);
-  const openProfileEditor = useCallback((profile: AiProviderProfileRecord) => {
-    setSelectedProfileId(profile.id);
-    setIsCreatingProfile(false);
-    setProfileDraft(buildProfileDraft(profile));
-    setTestResult(null);
-  }, []);
-  const closeProfileEditor = useCallback(() => {
-    setSelectedProfileId(null);
-    setProfileDraft(createAiProfileDraft());
-    setTestResult(null);
-  }, []);
   const beginCreateSkill = useCallback(() => {
     setIsCreatingSkill(true);
-    setSkillDraft(createEditorSkillDraft());
   }, []);
   const closeCreateSkill = useCallback(() => {
     setIsCreatingSkill(false);
@@ -422,77 +232,46 @@ export function AiSettingsPanel({
   if (section === "rewrite") {
     return (
       <div className="grid gap-3">
-        <SurfaceCard subtle className="px-3.5 py-3 sm:px-4">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div>
-              <p className="text-caption font-medium uppercase tracking-[0.16em] text-text-soft">
-                AI Skills
-              </p>
-              <p className="mt-0.5 text-body text-text-muted">
-                配置文本与图片可调用的 AI 技能、结果模式、模型覆盖和菜单显隐。
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <StatusBadge tone={editorSkills.length >= EDITOR_SKILL_LIMIT ? "warning" : "neutral"}>
-                {editorSkills.length}/{EDITOR_SKILL_LIMIT} 个技能
-              </StatusBadge>
-              <StatusBadge tone={isAiCapabilityConfigured(snapshot, "default") ? "success" : "warning"}>
-                {isAiCapabilityConfigured(snapshot, "default") ? "通用模型已就绪" : "通用模型待配置"}
-              </StatusBadge>
-              <StatusBadge tone={isAiCapabilityConfigured(snapshot, "image_default") ? "success" : "warning"}>
-                {isAiCapabilityConfigured(snapshot, "image_default") ? "图片模型已就绪" : "图片模型待配置"}
-              </StatusBadge>
-            </div>
-          </div>
-        </SurfaceCard>
-
-        <SurfaceCard className={settingsCardClassName}>
+        <section>
           <SectionHeader
-            eyebrow="Skills"
-            title="AI 技能"
+            title="编辑器快捷操作"
+            description="在笔记中选中文字或右键点击图片，使用润色、翻译、提取文字等操作。"
             actions={
               <div className="flex flex-wrap items-center gap-1.5">
                 <StatusBadge tone={editorSkillsBusy ? "warning" : "neutral"}>
-                  {editorSkillsBusy ? "保存中" : "同步到文本 / 图片菜单"}
+                  {editorSkillsBusy ? "保存中" : `${editorSkills.length}/${EDITOR_SKILL_LIMIT} 个操作`}
                 </StatusBadge>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<Plus size={14} />}
-                  disabled={!canCreateSkill && !isCreatingSkill}
-                  onClick={() => {
-                    if (isCreatingSkill) {
-                      closeCreateSkill();
-                      return;
-                    }
-                    beginCreateSkill();
-                  }}
-                >
-                  {isCreatingSkill ? "取消" : "新增技能"}
-                </Button>
+                {!isCreatingSkill && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    leadingIcon={<Plus size={14} />}
+                    disabled={editorSkillsBusy || !canCreateSkill}
+                    onClick={beginCreateSkill}
+                  >
+                    新增操作
+                  </Button>
+                )}
               </div>
             }
           />
 
           <div className="mt-3 grid gap-2.5">
-            <p className="text-body text-text-muted">
-              用户选中文本或右键图片后，即可调用对应菜单中启用的技能。交互由结果模式决定，而不是技能名称。
-            </p>
             <p className="text-ui text-text-soft">
-              修改内容会先进入临时预览，生成回答会展示卡片；未接受的预览不会持久化。
+              {isAiCapabilityConfigured(snapshot, "default") ? "文本模型已设置" : "文本模型待设置"} · {isAiCapabilityConfigured(snapshot, "image_default") ? "图片模型已设置" : "图片模型待设置"}。修改文本时会先显示预览，确认后才会写入。
             </p>
-
             {!canCreateSkill && !isCreatingSkill ? (
               <SurfaceCard subtle className="px-3 py-2.5">
                 <p className="text-body text-text-muted">
-                  已达到 {EDITOR_SKILL_LIMIT} 个技能上限。删除一个技能后可以继续新增。
+                  已达到 {EDITOR_SKILL_LIMIT} 个操作上限。删除一个操作后可以继续新增。
                 </p>
               </SurfaceCard>
             ) : null}
 
             {isCreatingSkill ? (
               <EditorSkillEditor
+                dirty={createDirty}
                 draft={skillDraft}
                 setDraft={setSkillDraft}
                 busy={editorSkillsBusy}
@@ -530,779 +309,16 @@ export function AiSettingsPanel({
               <EmptyState
                 compact
                 className="min-h-36"
-                text="还没有 AI 技能。新增后，右键文本选区就能直接调用。"
+                text="还没有快捷操作。点击「新增操作」创建第一个操作。"
               />
             ) : null}
           </div>
-        </SurfaceCard>
+        </section>
       </div>
     );
   }
 
-  return (
-    <div className="grid gap-3">
-      <SurfaceCard subtle className="px-3.5 py-3 sm:px-4">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div>
-            <p className="text-caption font-medium uppercase tracking-[0.16em] text-text-soft">
-              AI Models
-            </p>
-            <p className="mt-0.5 text-body text-text-muted">接入配置、模型绑定、连接方式与调度。</p>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <StatusBadge tone={snapshot.hasUsableDefault ? "success" : "warning"}>
-              {snapshot.hasUsableDefault ? "默认模型已就绪" : "默认模型待配置"}
-            </StatusBadge>
-            <StatusBadge tone="neutral">{snapshot.profiles.length} 条配置</StatusBadge>
-            <StatusBadge tone={enabledProfilesCount > 0 ? "neutral" : "warning"}>
-              {enabledProfilesCount} 条启用中
-            </StatusBadge>
-          </div>
-        </div>
-      </SurfaceCard>
-
-      <AiNetworkSettingsPanel network={snapshot.network} />
-
-      <SurfaceCard subtle className={`grid gap-3 ${settingsCardClassName}`}>
-        <SectionHeader
-          eyebrow="Profiles"
-          title="AI 模型配置"
-          actions={
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              leadingIcon={<Plus size={14} />}
-              onClick={() => {
-                if (isCreatingProfile) {
-                  closeCreateProfile();
-                  return;
-                }
-                beginCreateProfile();
-              }}
-            >
-              新建
-            </Button>
-          }
-        />
-
-        {isCreatingProfile ? (
-          <div className="rounded-[var(--radius-8)] border border-dashed border-border bg-bg-subtle p-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <p className="text-body font-medium text-text">新建配置</p>
-                <p className="mt-1 text-ui text-text-soft">填写后保存为新的 AI 接入配置。</p>
-              </div>
-              <Button type="button" size="sm" variant="ghost" onClick={closeCreateProfile}>
-                取消
-              </Button>
-            </div>
-
-            <div className="mt-3">
-              <AiProfileEditorFields
-                selectedProfile={null}
-                draft={profileDraft}
-                setDraft={setProfileDraft}
-                savePending={saveProfileMutation.isPending}
-                deletePending={deleteProfileMutation.isPending}
-                profileTestJob={profileTestJob}
-                profileTestJobActive={profileTestJobActive}
-                testResult={testResult}
-                autoFocusName
-                onSave={() =>
-                  saveProfileMutation.mutate({
-                    ...profileDraft,
-                    apiKey: profileDraft.apiKey?.trim() || undefined,
-                  })
-                }
-                onTest={() =>
-                  testProfileMutation.mutate({
-                    ...profileDraft,
-                    apiKey: profileDraft.apiKey?.trim() || undefined,
-                  })
-                }
-                onTestImage={() =>
-                  testProfileMutation.mutate({
-                    ...profileDraft,
-                    apiKey: profileDraft.apiKey?.trim() || undefined,
-                    testImage: true,
-                  })
-                }
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {snapshot.profiles.length > 0 ? (
-          <DisclosureMotionList>
-            {snapshot.profiles.map((profile) => (
-              <AiProfileRow
-                key={profile.id}
-                profile={profile}
-                expanded={selectedProfileId === profile.id}
-                draft={profileDraft}
-                setDraft={setProfileDraft}
-                savePending={saveProfileMutation.isPending}
-                deletePending={deleteProfileMutation.isPending}
-                profileTestJob={profileTestJob}
-                profileTestJobActive={profileTestJobActive}
-                testResult={selectedProfileId === profile.id ? testResult : null}
-                onExpand={() => openProfileEditor(profile)}
-                onCollapse={closeProfileEditor}
-                onSave={() =>
-                  saveProfileMutation.mutate({
-                    ...profileDraft,
-                    apiKey: profileDraft.apiKey?.trim() || undefined,
-                  })
-                }
-                onTest={() =>
-                  testProfileMutation.mutate({
-                    ...profileDraft,
-                    apiKey: profileDraft.apiKey?.trim() || undefined,
-                  })
-                }
-                onTestImage={() =>
-                  testProfileMutation.mutate({
-                    ...profileDraft,
-                    apiKey: profileDraft.apiKey?.trim() || undefined,
-                    testImage: true,
-                  })
-                }
-                onDelete={() => deleteProfileMutation.mutate({ profileId: profile.id })}
-              />
-            ))}
-          </DisclosureMotionList>
-        ) : !isCreatingProfile ? (
-          <EmptyState text="还没有 AI 接入配置。" compact className="min-h-40" />
-        ) : null}
-      </SurfaceCard>
-
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.88fr)]">
-        <SurfaceCard className={settingsCardClassName}>
-          <SectionHeader
-            eyebrow="Bindings"
-            title="模型绑定"
-            actions={
-              <StatusBadge tone={bindingControlsBusy ? "warning" : "neutral"}>
-                {bindingControlsBusy ? "同步中" : "自动保存"}
-              </StatusBadge>
-            }
-          />
-
-          <div className="mt-3 grid gap-2.5">
-            {AI_CAPABILITY_OPTIONS.map((option) => (
-              <BindingRow
-                key={option.value}
-                snapshot={snapshot}
-                capability={option.value}
-                busy={bindingControlsBusy}
-                onSave={(input) => saveBindingMutation.mutateAsync(input)}
-              />
-            ))}
-          </div>
-        </SurfaceCard>
-
-        <div className="grid gap-3">
-          <SurfaceCard className={settingsCardClassName}>
-            <SectionHeader
-              eyebrow="Execution"
-              title="AI 调度"
-              actions={
-                <StatusBadge tone={executionBusy ? "warning" : "neutral"}>
-                  {executionBusy ? "保存中" : "默认全局生效"}
-                </StatusBadge>
-              }
-            />
-
-            <div className="mt-3 grid gap-2">
-              <p className="text-body text-text-muted">
-                控制后台 AI 作业的全局并发量。串行更稳，提升并发后多个区域可以同时排队执行。
-              </p>
-              <ExecutionModeSwitch
-                value={snapshot.execution.maxConcurrency}
-                disabled={executionBusy}
-                onChange={(maxConcurrency) =>
-                  saveExecutionMutation.mutate({ maxConcurrency } as AiExecutionSettings)
-                }
-              />
-            </div>
-          </SurfaceCard>
-
-          <SurfaceCard subtle className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-            <StatusBadge tone="neutral">Workspace 凭据</StatusBadge>
-            <p className="text-body text-text-muted">
-              AI 密钥跟随当前 workspace 一起保存，切换或复制 workspace 后可继续使用同一套配置。
-            </p>
-          </SurfaceCard>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function AiProfileRow({
-  profile,
-  expanded,
-  draft,
-  setDraft,
-  savePending,
-  deletePending,
-  profileTestJob,
-  profileTestJobActive,
-  testResult,
-  onExpand,
-  onCollapse,
-  onSave,
-  onTest,
-  onTestImage,
-  onDelete,
-}: {
-  profile: AiProviderProfileRecord;
-  expanded: boolean;
-  draft: AiProviderProfileUpsertInput;
-  setDraft: Dispatch<SetStateAction<AiProviderProfileUpsertInput>>;
-  savePending: boolean;
-  deletePending: boolean;
-  profileTestJob: ReturnType<typeof useAiJobTarget>;
-  profileTestJobActive: boolean;
-  testResult: AiProfileTestResult | null;
-  onExpand: () => void;
-  onCollapse: () => void;
-  onSave: () => void;
-  onTest: () => void;
-  onTestImage: () => void;
-  onDelete: () => void;
-}) {
-  const capabilitySummary = formatProfileCapabilitySummary(profile);
-  const disclosureTriggerRef = useRef<HTMLButtonElement | null>(null);
-  return (
-    <article
-      data-layout-motion-id={`ai-profile-${profile.id}`}
-      className={[
-        "rounded-[var(--radius-8)] border bg-bg transition-[border-color,background-color] duration-[var(--duration-standard)] ease-[var(--ease-soft)]",
-        expanded
-          ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg))]"
-          : "border-border hover:border-border-strong",
-      ].join(" ")}
-    >
-      <button
-        ref={disclosureTriggerRef}
-        type="button"
-        aria-expanded={expanded}
-        className="flex w-full items-start justify-between gap-3 px-3 py-3 text-left"
-        onClick={() => {
-          const list = disclosureTriggerRef.current?.closest("[data-disclosure-list]") ?? null;
-          commitListLayoutChange(list, expanded ? onCollapse : onExpand);
-        }}
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className="truncate text-body font-medium text-text">{profile.name}</p>
-            <StatusBadge tone={profile.enabled ? "success" : "warning"}>
-              {profile.enabled ? "启用" : "暂停"}
-            </StatusBadge>
-            <StatusBadge tone="neutral">{aiProviderLabel(profile.providerFamily)}</StatusBadge>
-          </div>
-          <p className="mt-1 truncate text-ui text-text-soft">
-            {profile.defaultModel}
-            {capabilitySummary ? ` · ${capabilitySummary}` : ""}
-          </p>
-        </div>
-        <span className="shrink-0 text-ui font-medium text-text-muted">
-          {expanded ? "收起" : "展开"}
-        </span>
-      </button>
-
-      <DisclosurePresence
-        open={expanded}
-        triggerRef={disclosureTriggerRef}
-        className="border-t border-border px-3 pb-3 pt-3"
-      >
-          <AiProfileEditorFields
-            selectedProfile={profile}
-            draft={draft}
-            setDraft={setDraft}
-            savePending={savePending}
-            deletePending={deletePending}
-            profileTestJob={profileTestJob}
-            profileTestJobActive={profileTestJobActive}
-            testResult={testResult}
-            onSave={onSave}
-            onTest={onTest}
-            onTestImage={onTestImage}
-            onDelete={onDelete}
-          />
-      </DisclosurePresence>
-    </article>
-  );
-}
-
-function AiProfileEditorFields({
-  selectedProfile,
-  draft,
-  setDraft,
-  savePending,
-  deletePending,
-  profileTestJob,
-  profileTestJobActive,
-  testResult,
-  onSave,
-  onTest,
-  onTestImage,
-  onDelete,
-  autoFocusName = false,
-}: {
-  selectedProfile: AiProviderProfileRecord | null;
-  draft: AiProviderProfileUpsertInput;
-  setDraft: Dispatch<SetStateAction<AiProviderProfileUpsertInput>>;
-  savePending: boolean;
-  deletePending: boolean;
-  profileTestJob: ReturnType<typeof useAiJobTarget>;
-  profileTestJobActive: boolean;
-  testResult: AiProfileTestResult | null;
-  onSave: () => void;
-  onTest: () => void;
-  onTestImage: () => void;
-  onDelete?: () => void;
-  autoFocusName?: boolean;
-}) {
-  const profileCapabilitySummary = formatProfileCapabilitySummary(draft);
-  const keyStatusLabel = draft.apiKey?.trim()
-    ? "已输入新密钥"
-    : selectedProfile?.hasStoredKey
-      ? maskKey(selectedProfile.apiKeyLast4)
-      : "未保存密钥";
-  const failedTestDetail = testResult && !testResult.success ? testResult.message : undefined;
-
-  return (
-    <>
-      <div className="flex flex-wrap gap-1.5">
-        <StatusBadge tone="neutral">{aiProviderLabel(draft.providerFamily)}</StatusBadge>
-        <StatusBadge tone={draft.enabled ? "success" : "warning"}>
-          {draft.enabled ? "启用" : "暂停"}
-        </StatusBadge>
-        <StatusBadge tone="neutral">{keyStatusLabel}</StatusBadge>
-        <StatusBadge tone={profileCapabilitySummary ? "neutral" : "warning"}>
-          {profileCapabilitySummary || "未声明能力"}
-        </StatusBadge>
-      </div>
-
-      <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>名称</span>
-          <TextField
-            fieldSize="sm"
-            autoFocus={autoFocusName}
-            value={draft.name}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, name: event.target.value }))
-            }
-            placeholder="Production OpenAI"
-          />
-        </label>
-
-        <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>接入类型</span>
-          <select
-            value={draft.providerFamily}
-            onChange={(event) => {
-              const nextFamily = event.target.value as AiProviderFamily;
-              const defaults = providerDefaults(nextFamily);
-              setDraft((current) => ({
-                ...current,
-                providerFamily: nextFamily,
-                baseUrl: defaults.baseUrl,
-                defaultModel: defaults.defaultModel,
-              }));
-            }}
-            className={settingsSelectClassName}
-          >
-            {AI_PROVIDER_FAMILY_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className={`${settingsFieldClassName} md:col-span-2`}>
-          <span className={settingsFieldLabelClassName}>Base URL</span>
-          <TextField
-            fieldSize="sm"
-            value={draft.baseUrl}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, baseUrl: event.target.value }))
-            }
-            placeholder="https://api.openai.com/v1"
-          />
-        </label>
-
-        <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>默认模型</span>
-          <TextField
-            fieldSize="sm"
-            value={draft.defaultModel}
-            onChange={(event) =>
-              setDraft((current) => ({
-                ...current,
-                defaultModel: event.target.value,
-              }))
-            }
-            placeholder="gpt-4.1-mini"
-          />
-        </label>
-
-        <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>API Key</span>
-          <TextField
-            fieldSize="sm"
-            type="password"
-            value={draft.apiKey ?? ""}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, apiKey: event.target.value }))
-            }
-            placeholder={selectedProfile?.hasStoredKey ? "留空则保留当前密钥" : "输入 API Key"}
-          />
-        </label>
-      </div>
-
-      <div className="mt-3 flex flex-wrap gap-2">
-        <TogglePill
-          label="文本"
-          checked={draft.supportsText}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, supportsText: checked }))
-          }
-        />
-        <TogglePill
-          label="图片"
-          checked={draft.supportsImage}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, supportsImage: checked }))
-          }
-        />
-        <TogglePill
-          label="文件"
-          checked={draft.supportsFile}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, supportsFile: checked }))
-          }
-        />
-        <TogglePill
-          label="启用"
-          checked={draft.enabled}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, enabled: checked }))
-          }
-        />
-      </div>
-
-      {draft.supportsImage ? (
-        <p className="mt-2 text-ui text-text-soft">
-          使用图片能力时，原图像素、可见标注和附近文本会发送到所选外部 Provider；图片宽度样式不会影响发送内容。
-        </p>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          disabled={savePending}
-          onClick={onSave}
-        >
-          {savePending ? "保存中..." : "保存"}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={profileTestJobActive || !draft.supportsImage || !draft.supportsText}
-          onClick={onTestImage}
-        >
-          测试图片能力（会产生调用）
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={profileTestJobActive}
-          onClick={onTest}
-        >
-          {profileTestJob?.status === "queued"
-            ? "排队中..."
-            : profileTestJobActive
-              ? "测试中..."
-              : "测试"}
-        </Button>
-        {onDelete ? (
-          <Button
-            type="button"
-            variant="danger"
-            size="sm"
-            disabled={deletePending}
-            onClick={onDelete}
-          >
-            删除
-          </Button>
-        ) : null}
-      </div>
-
-      {testResult ? (
-        <SurfaceCard
-          subtle
-          className="mt-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
-          title={failedTestDetail}
-        >
-          <p className="min-w-0 flex-1 text-body text-text">{testResult.message}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {testResult.resolvedModel ? (
-              <StatusBadge tone="neutral">{testResult.resolvedModel}</StatusBadge>
-            ) : null}
-            <StatusBadge
-              tone={testResult.success ? "success" : "danger"}
-              title={failedTestDetail}
-              className={failedTestDetail ? "cursor-help" : undefined}
-            >
-              {testResult.success ? `${testResult.latencyMs ?? 0}ms` : "failed"}
-            </StatusBadge>
-          </div>
-        </SurfaceCard>
-      ) : null}
-    </>
-  );
-}
-
-function BindingRow({
-  snapshot,
-  capability,
-  busy,
-  onSave,
-}: {
-  snapshot: AiSettingsSnapshot;
-  capability: AiCapability;
-  busy: boolean;
-  onSave: (input: AiCapabilityBindingUpsertInput) => Promise<unknown>;
-}) {
-  const snapshotDraft = useMemo(() => buildBindingDraft(snapshot, capability), [capability, snapshot]);
-  const [draft, setDraft] = useState<BindingDraft>(snapshotDraft);
-  const lastSubmittedSignatureRef = useRef<string | null>(null);
-  const configured = isAiCapabilityConfigured(snapshot, capability);
-  const canSubmit = draft.profileId.trim().length > 0;
-  const draftInput = useMemo(() => toBindingInput(capability, draft), [capability, draft]);
-  const snapshotInput = useMemo(
-    () => toBindingInput(capability, snapshotDraft),
-    [capability, snapshotDraft],
-  );
-  const draftSignature = bindingInputSignature(draftInput);
-  const snapshotSignature = bindingInputSignature(snapshotInput);
-
-  useEffect(() => {
-    setDraft(snapshotDraft);
-    lastSubmittedSignatureRef.current = null;
-  }, [snapshotDraft]);
-
-  const submit = useCallback(
-    (input: AiCapabilityBindingUpsertInput) => {
-      const signature = bindingInputSignature(input);
-      if (
-        input.profileId == null ||
-        signature === snapshotSignature ||
-        lastSubmittedSignatureRef.current === signature
-      ) {
-        return;
-      }
-
-      lastSubmittedSignatureRef.current = signature;
-      void onSave(input).catch(() => {
-        if (lastSubmittedSignatureRef.current === signature) {
-          lastSubmittedSignatureRef.current = null;
-        }
-      });
-    },
-    [onSave, snapshotSignature],
-  );
-
-  useEffect(() => {
-    if (busy || !canSubmit || draftSignature === snapshotSignature) {
-      return undefined;
-    }
-
-    const timer = window.setTimeout(() => {
-      submit(draftInput);
-    }, 500);
-
-    return () => window.clearTimeout(timer);
-  }, [busy, canSubmit, draftInput, draftSignature, snapshotSignature, submit]);
-
-  return (
-    <div className="rounded-[var(--radius-8)] border border-border bg-bg-subtle px-3 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <p className="text-body font-medium text-text">{aiCapabilityLabel(capability)}</p>
-          <StatusBadge tone={configured ? "success" : "warning"}>
-            {configured ? "已就绪" : "待配置"}
-          </StatusBadge>
-        </div>
-      </div>
-
-      <div
-        className={[
-          "mt-2.5 grid gap-2",
-          "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
-        ].join(" ")}
-      >
-        <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>接入配置</span>
-          <select
-            value={draft.profileId}
-            disabled={busy}
-            onChange={(event) =>
-              setDraft({
-                ...draft,
-                profileId: event.target.value,
-              })
-            }
-            className={settingsSelectClassName}
-          >
-            <option value="">选择配置</option>
-            {snapshot.profiles
-              .filter((profile) =>
-                capability !== "image_default" || (profile.supportsText && profile.supportsImage),
-              )
-              .map((profile) => (
-              <option key={profile.id} value={String(profile.id)}>
-                {profile.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>模型</span>
-          <TextField
-            fieldSize="sm"
-            value={draft.model}
-            disabled={busy || !canSubmit}
-            onChange={(event) =>
-              setDraft({
-                ...draft,
-                model: event.target.value,
-              })
-            }
-            onBlur={() => submit(draftInput)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                submit(draftInput);
-                event.currentTarget.blur();
-              }
-            }}
-            placeholder="留空则使用配置默认模型"
-          />
-        </label>
-      </div>
-    </div>
-  );
-}
-
-function buildProfileDraft(profile: AiProviderProfileRecord): AiProviderProfileUpsertInput {
-  return {
-    id: profile.id,
-    name: profile.name,
-    providerFamily: profile.providerFamily,
-    baseUrl: profile.baseUrl,
-    apiKey: "",
-    defaultModel: profile.defaultModel,
-    supportsText: profile.supportsText,
-    supportsImage: profile.supportsImage,
-    supportsFile: profile.supportsFile,
-    enabled: profile.enabled,
-  };
-}
-
-function buildBindingDraft(snapshot: AiSettingsSnapshot, capability: AiCapability): BindingDraft {
-  const binding = bindingForCapability(snapshot, capability);
-  return {
-    profileId: binding.profileId ? String(binding.profileId) : "",
-    model: binding.model ?? "",
-  };
-}
-
-function toBindingInput(
-  capability: AiCapability,
-  draft: BindingDraft,
-): AiCapabilityBindingUpsertInput {
-  return {
-    capability,
-    useDefault: false,
-    profileId: draft.profileId ? Number(draft.profileId) : undefined,
-    model: draft.model.trim() || undefined,
-  };
-}
-
-function bindingInputSignature(input: AiCapabilityBindingUpsertInput) {
-  return [
-    input.capability,
-    input.useDefault ? "1" : "0",
-    input.profileId ?? "",
-    input.model ?? "",
-  ].join("::");
-}
-
-function upsertBindingRecord(
-  bindings: AiSettingsSnapshot["bindings"],
-  nextBinding: AiSettingsSnapshot["bindings"][number],
-) {
-  const existingIndex = bindings.findIndex((binding) => binding.capability === nextBinding.capability);
-  if (existingIndex < 0) {
-    return [...bindings, nextBinding];
-  }
-  return bindings.map((binding, index) => (index === existingIndex ? nextBinding : binding));
-}
-
-function ExecutionModeSwitch({
-  value,
-  disabled,
-  onChange,
-}: {
-  value: AiExecutionSettings["maxConcurrency"];
-  disabled: boolean;
-  onChange: (value: AiExecutionSettings["maxConcurrency"]) => void;
-}) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      {([
-        { value: 1, label: "串行(1)" },
-        { value: 2, label: "2 并行" },
-        { value: 3, label: "3 并行" },
-        { value: 4, label: "4 并行" },
-      ] as const).map((option) => {
-        const active = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            disabled={disabled}
-            aria-pressed={active}
-            className={[
-              "rounded-[var(--radius-8)] border px-3 py-2 text-left text-body transition-[border-color,background-color,color] duration-[var(--duration-standard)] ease-[var(--ease-soft)] disabled:cursor-not-allowed disabled:opacity-60",
-              active
-                ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg))] text-accent"
-                : "border-border bg-bg text-text-muted hover:border-border-strong hover:text-text",
-            ].join(" ")}
-            onClick={() => {
-              if (!active) {
-                onChange(option.value);
-              }
-            }}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+  return <ProviderModelsPanel snapshot={snapshot} />;
 }
 
 function createEditorSkillDraft(
@@ -1417,74 +433,68 @@ function EditorSkillRow({
     createEditorSkillDraft(skill),
   );
 
+  const baseline = createEditorSkillDraft(skill);
+  const comparable = (value: EditorSkillDraft) => JSON.stringify({ ...value, sortOrder: 0 });
+  const baselineKey = comparable(baseline);
+  const previousBaseline = useRef(baselineKey);
   useEffect(() => {
-    setDraft(createEditorSkillDraft(skill));
-  }, [skill]);
+    if (previousBaseline.current !== baselineKey) {
+      setDraft(createEditorSkillDraft(skill));
+      previousBaseline.current = baselineKey;
+    }
+  }, [baselineKey, skill]);
+  const dirty = comparable(draft) !== baselineKey;
+  useSettingsDraft(dirty, busy);
 
   return (
     <article
       data-layout-motion-id={`editor-skill-${skill.id}`}
-      className={[
-        "rounded-[var(--radius-8)] border bg-bg transition-[border-color,background-color] duration-[var(--duration-standard)] ease-[var(--ease-soft)]",
-        expanded
-          ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg))]"
-          : "border-border hover:border-border-strong",
-      ].join(" ")}
+      className="border-b border-border"
     >
-      <div
-        className="flex w-full items-start justify-between gap-3 px-3 py-3 text-left"
-      >
+      <div className="flex w-full flex-wrap items-start justify-between gap-3 py-3 text-left">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-8)] border border-border bg-bg-muted text-ui">
-              {skill.icon?.trim() || "✦"}
+            <SkillIcon value={skill.icon} resultMode={skill.resultMode} />
+            <h3 className="break-words">{skill.name}</h3>
+            {!skill.enabled && <StatusBadge tone="warning">停用</StatusBadge>}
+            <span className="text-ui text-text-muted">
+              {skill.showInTextMenu && skill.showInImageMenu ? "文字和图片" : skill.showInTextMenu ? "文字" : skill.showInImageMenu ? "图片" : "已隐藏"}
+              {" · "}{skill.resultMode === "modify" ? "修改内容" : skill.resultMode === "answer" ? "生成回答" : "自动判断"}
             </span>
-            <p className="truncate text-body font-medium text-text">{skill.name}</p>
-            <StatusBadge tone={skill.resultMode === "modify" ? "neutral" : "success"}>
-              {skill.resultMode === "modify" ? "修改内容" : skill.resultMode === "answer" ? "生成回答" : "自动判断"}
-            </StatusBadge>
-            <StatusBadge tone={skill.enabled ? "success" : "warning"}>
-              {skill.enabled ? "启用" : "停用"}
-            </StatusBadge>
-            <StatusBadge tone={skill.showInTextMenu ? "neutral" : "warning"}>
-              {skill.showInTextMenu ? "文本菜单" : "已隐藏"}
-            </StatusBadge>
-            {skill.showInImageMenu ? <StatusBadge tone="neutral">图片菜单</StatusBadge> : null}
           </div>
           <p className="mt-1 line-clamp-2 text-ui text-text-soft">
             {skill.description?.trim() || skill.prompt}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <button
+          <IconButton
             type="button"
-            className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-8)] text-text-soft hover:bg-bg-hover hover:text-text disabled:cursor-not-allowed disabled:text-text-disabled"
-            aria-label="上移技能"
-            disabled={busy || !canMoveUp}
+            aria-label="上移操作"
+            disabled={busy || dirty || !canMoveUp}
             onClick={(event) => {
               event.stopPropagation();
               onMove("up");
             }}
           >
             <ArrowUp size={14} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             type="button"
-            className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-8)] text-text-soft hover:bg-bg-hover hover:text-text disabled:cursor-not-allowed disabled:text-text-disabled"
-            aria-label="下移技能"
-            disabled={busy || !canMoveDown}
+            aria-label="下移操作"
+            disabled={busy || dirty || !canMoveDown}
             onClick={(event) => {
               event.stopPropagation();
               onMove("down");
             }}
           >
             <ArrowDown size={14} />
-          </button>
+          </IconButton>
           <button
             ref={disclosureTriggerRef}
             type="button"
             aria-expanded={expanded}
-            className="rounded-[var(--radius-8)] px-2 py-1 text-ui font-medium text-text-muted hover:bg-bg-hover hover:text-text"
+            disabled={dirty}
+            className="h-7 rounded-[var(--radius-6)] px-2 text-ui font-medium text-text-muted hover:bg-bg-hover hover:text-text disabled:opacity-60"
             onClick={() => {
               const list = disclosureTriggerRef.current?.closest("[data-disclosure-list]") ?? null;
               commitListLayoutChange(list, () => setExpanded((current) => !current));
@@ -1501,6 +511,7 @@ function EditorSkillRow({
         className="border-t border-border px-3 pb-3 pt-3"
       >
           <EditorSkillEditor
+            dirty={dirty}
             draft={draft}
             setDraft={setDraft}
             busy={busy}
@@ -1512,6 +523,7 @@ function EditorSkillRow({
                 sortOrder: skill.sortOrder,
               })
             }
+            onCancel={dirty ? () => setDraft(createEditorSkillDraft(skill)) : undefined}
             onDelete={() => onDelete(skill.id)}
           />
       </DisclosurePresence>
@@ -1520,6 +532,7 @@ function EditorSkillRow({
 }
 
 function EditorSkillEditor({
+  dirty,
   draft,
   setDraft,
   busy,
@@ -1529,6 +542,7 @@ function EditorSkillEditor({
   onDelete,
   autoFocusName = false,
 }: {
+  dirty: boolean;
   draft: EditorSkillDraft;
   setDraft: Dispatch<SetStateAction<EditorSkillDraft>>;
   busy: boolean;
@@ -1538,24 +552,25 @@ function EditorSkillEditor({
   onDelete?: () => void;
   autoFocusName?: boolean;
 }) {
+  const compatibleModels = profiles.filter(profile =>
+    profile.enabled && profile.supportsText && (!draft.showInImageMenu || profile.supportsImage)
+  );
+  const missingModel = !!draft.profileId && !compatibleModels.some(profile => String(profile.id) === draft.profileId);
   return (
     <>
       <div className="grid gap-3">
-        <div className="grid gap-3 md:grid-cols-[5rem_minmax(0,1fr)]">
+        <div className="grid gap-3 md:grid-cols-[minmax(10rem,auto)_minmax(0,1fr)]">
+          <fieldset className={settingsFieldClassName}>
+            <legend className={settingsFieldLabelClassName}>图标</legend>
+            <div className="settings-icon-options flex flex-wrap gap-1" role="group" aria-label="操作图标">
+              {editorSkillIconOptions.map(option => <IconButton key={option.value} size="sm" title={option.label} aria-label={option.label}
+                aria-pressed={editorSkillIconValue(draft.icon) === option.value} disabled={busy}
+                variant={editorSkillIconValue(draft.icon) === option.value ? "secondary" : "ghost"}
+                onClick={() => setDraft(current => ({ ...current, icon: option.value }))}><option.icon size={14} /></IconButton>)}
+            </div>
+          </fieldset>
           <label className={settingsFieldClassName}>
-            <span className={settingsFieldLabelClassName}>图标</span>
-            <TextField
-              fieldSize="sm"
-              value={draft.icon}
-              disabled={busy}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, icon: event.target.value }))
-              }
-              placeholder="✦"
-            />
-          </label>
-          <label className={settingsFieldClassName}>
-            <span className={settingsFieldLabelClassName}>技能名称</span>
+            <span className={settingsFieldLabelClassName}>操作名称</span>
             <TextField
               fieldSize="sm"
               autoFocus={autoFocusName}
@@ -1570,7 +585,7 @@ function EditorSkillEditor({
         </div>
 
         <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>技能描述</span>
+          <span className={settingsFieldLabelClassName}>操作描述</span>
           <TextField
             fieldSize="sm"
             value={draft.description}
@@ -1578,7 +593,7 @@ function EditorSkillEditor({
             onChange={(event) =>
               setDraft((current) => ({ ...current, description: event.target.value }))
             }
-            placeholder="可选，用来说明这个技能会做什么"
+            placeholder="可选，用来说明这项操作会做什么"
           />
         </label>
 
@@ -1595,142 +610,80 @@ function EditorSkillEditor({
             placeholder="比如：请保持原意，把这段文字翻译成自然、专业的英文。"
           />
           <span className={settingsFieldHintClassName}>
-            这里只写技能意图即可；文本、图片像素、图片内文字、标注与上下文会作为不可信数据单独注入。
+            写明你希望 AI 如何处理选中的内容。执行时会自动附上文本、图片和标注。
           </span>
         </label>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <select
-          value={draft.resultMode}
-          disabled={busy}
-          className={settingsSelectClassName}
-          aria-label="技能结果模式"
-          onChange={(event) =>
-            setDraft((current) => ({
-              ...current,
-              resultMode: event.target.value as AiEditorSkillResultMode,
-            }))
-          }
-        >
-          <option value="modify">修改原文</option>
-          <option value="answer">生成回答</option>
-          <option value="auto">自动决定</option>
-        </select>
-        <TogglePill
-          label={draft.enabled ? "启用" : "停用"}
-          ariaLabel="AI 技能启用开关"
-          checked={draft.enabled}
-          disabled={busy}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, enabled: checked }))
-          }
-        />
-        <TogglePill
-          label={draft.showInImageMenu ? "显示在图片菜单" : "从图片菜单隐藏"}
-          ariaLabel="AI 技能图片菜单显示开关"
-          checked={draft.showInImageMenu}
-          disabled={busy}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, showInImageMenu: checked }))
-          }
-        />
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>Skill 模型</span>
-          <select
+          <span className={settingsFieldLabelClassName}>操作结果</span>
+          <SettingsSelect
+            label="操作结果模式"
+            value={draft.resultMode}
+            disabled={busy}
+            options={[
+              { value: "modify", label: "修改原文" },
+              { value: "answer", label: "生成回答" },
+              { value: "auto", label: "自动决定" },
+            ]}
+            onChange={value => setDraft(current => ({ ...current, resultMode: value as AiEditorSkillResultMode }))}
+          />
+        </label>
+        <label className={settingsFieldClassName}>
+          <span className={settingsFieldLabelClassName}>操作模型</span>
+          <SettingsSelect
+            label="操作模型"
             value={draft.profileId}
             disabled={busy}
-            className={settingsSelectClassName}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, profileId: event.target.value }))
-            }
-          >
-            <option value="">使用默认模型</option>
-            {profiles
-              .filter((profile) =>
-                profile.enabled && profile.supportsText && (!draft.showInImageMenu || profile.supportsImage),
-              )
-              .map((profile) => (
-                <option key={profile.id} value={String(profile.id)}>{profile.name}</option>
-              ))}
-          </select>
+            onChange={value => setDraft(current => ({ ...current, profileId: value }))}
+            options={[
+              { value: "", label: "使用默认模型" },
+              ...(missingModel ? [{ value: draft.profileId, label: "原模型不可用，请重新选择", disabled: true }] : []),
+              ...compatibleModels.map(profile => ({
+                value: String(profile.id),
+                group: profile.name,
+                disabled: profile.keyReadable === false,
+                label: profile.defaultModel + (profile.keyReadable === false ? " · 密钥需更新" : ""),
+              })),
+            ]}
+          />
         </label>
-        <TogglePill
-          label={draft.showInTextMenu ? "显示在文本菜单" : "从文本菜单隐藏"}
-          ariaLabel="AI 技能文本菜单显示开关"
-          checked={draft.showInTextMenu}
-          disabled={busy}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, showInTextMenu: checked }))
-          }
-        />
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-ui">
+        {([
+          ["enabled", "启用操作"],
+          ["showInTextMenu", "显示在文字菜单"],
+          ["showInImageMenu", "显示在图片菜单"],
+        ] as const).map(([key, label]) => (
+          <label key={key} className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={draft[key]}
+              disabled={busy}
+              onChange={event => {
+                const checked = event.target.checked;
+                setDraft(current => ({ ...current, [key]: checked }));
+              }}
+            />
+            {label}
+          </label>
+        ))}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
-        <Button type="button" variant="primary" size="sm" disabled={busy} onClick={onSave}>
-          {busy ? "保存中..." : "保存"}
+      {dirty ? <p role="status" className="mt-3 text-ui text-text-muted">有未保存的更改</p> : null}
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        {onDelete && <Button type="button" variant="danger" className="mr-auto" size="sm" disabled={busy} onClick={onDelete}>删除</Button>}
+        {onCancel && <Button type="button" size="sm" disabled={busy} onClick={onCancel}>取消</Button>}
+        <Button type="button" variant="primary" size="sm" disabled={busy || !dirty || missingModel || !draft.name.trim() || !draft.prompt.trim()} onClick={onSave}>
+          {busy ? "保存中…" : "保存"}
         </Button>
-        {onCancel ? (
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
-            取消
-          </Button>
-        ) : null}
-        {onDelete ? (
-          <Button type="button" variant="danger" size="sm" disabled={busy} onClick={onDelete}>
-            删除
-          </Button>
-        ) : null}
       </div>
     </>
   );
 }
 
-function maskKey(last4: string) {
-  return last4 ? `已存密钥 •••• ${last4}` : "已保存密钥";
-}
-
-function formatProfileCapabilitySummary(profile: {
-  supportsText: boolean;
-  supportsImage: boolean;
-  supportsFile: boolean;
-}) {
-  return [
-    profile.supportsText ? "文本" : null,
-    profile.supportsImage ? "图片" : null,
-    profile.supportsFile ? "文件" : null,
-  ]
-    .filter(Boolean)
-    .join(" / ");
-}
-
-function TogglePill({
-  label,
-  ariaLabel,
-  checked,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  ariaLabel?: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={ariaLabel}
-      aria-pressed={checked}
-      disabled={disabled}
-      className={[
-        "flex h-8 items-center rounded-[var(--radius-8)] border px-3 text-ui font-medium transition-[border-color,background-color,color] duration-[var(--duration-standard)] ease-[var(--ease-soft)] disabled:cursor-not-allowed disabled:opacity-60",
-        checked
-          ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg))] text-accent"
-          : "border-border bg-bg text-text-muted hover:border-border-strong hover:text-text",
-      ].join(" ")}
-      onClick={() => onChange(!checked)}
-    >
-      {label}
-    </button>
-  );
+function SkillIcon({ value, resultMode }: { value: string | null | undefined; resultMode: string }) {
+  const Icon = editorSkillIcon(value, resultMode);
+  return <Icon size={14} aria-hidden="true" className="shrink-0 text-text-muted" />;
 }

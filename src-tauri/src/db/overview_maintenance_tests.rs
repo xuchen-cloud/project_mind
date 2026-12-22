@@ -476,6 +476,7 @@ fn profile_resume_is_idle_without_paused_workers_and_uses_configured_secret_with
         )
         .unwrap();
     let profile_id = f.db.conn.last_insert_rowid();
+    f.db.ensure_ai_provider_groups().unwrap();
     f.db.conn
         .execute(
             "INSERT INTO ai_capability_bindings(capability,use_default,profile_id,model,updated_at)

@@ -36,7 +36,7 @@ async function launch(data, patch, sharedProvider, project, profileDirectory, so
       ...((project || workspace) ? { PROJECT_MIND_DSH_PROFILE_DIR: profileDirectory ?? path.join(path.dirname(data), 'shared-profile') } : {}),
       ...(patch ? { PROJECT_MIND_DSH_PATCH: patch } : {}), LOCAL_TEST_KEY: 'local-integration-key' },
   });
-  if (sharedProvider) child.stdin.write(JSON.stringify({ type: 'configure', ...(sharedProvider.historyOnly ? { historyOnly: true } : { provider: { ...sharedProvider, providers: undefined }, providers: sharedProvider.providers }), ...(workspace ? { workspace } : { project }), ...(cli ? { cli } : {}), ...(contexts ? { contexts } : {}) }) + '\n');
+  if (sharedProvider) child.stdin.write(JSON.stringify({ type: 'configure', ...(sharedProvider.historyOnly ? { historyOnly: true } : (Object.hasOwn(sharedProvider, 'defaultModel') ? { provider: null, providers: sharedProvider.providers, defaultModel: sharedProvider.defaultModel } : { provider: { ...sharedProvider, providers: undefined }, providers: sharedProvider.providers })), ...(workspace ? { workspace } : { project }), ...(cli ? { cli } : {}), ...(contexts ? { contexts } : {}) }) + '\n');
   let output = '';
   let ready;
   let ended;
@@ -1930,4 +1930,67 @@ test('summary latency covers first A/B, revisit, focus and rapid A/B/A on one re
   assert.equal(runtime.child.pid, pid, 'admitting another Project must retain the same host');
   assert.equal(provider.requests.length, 0, 'summary/history preparation must not contact the provider');
   t.diagnostic(JSON.stringify({ platform: process.platform, node: process.version, boundary: 'real Node HTTP metadata (frontend cache behavior tested separately)', hostReadyMs, registerBMs, measured }));
+});
+
+
+test('unconfigured runtime reads and creates sessions, rejects sends, and accepts explicit available model', async t => {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'mind-no-model-'));
+  const provider = await startLocalProvider();
+  const project = { id: 1, name: 'No model', directory: path.join(temporary, 'project') };
+  await mkdir(project.directory);
+  project.directory = await realpath(project.directory);
+  let runtime, stream;
+  t.after(async () => { await stream?.close(); await runtime?.stop(); await provider.close(); await rm(temporary, {recursive:true,force:true}); });
+  const shared = { defaultModel:null, providers:[{ id:'mind-profile-123', name:'Available model', baseUrl:provider.url, apiKey:'local-integration-key', models:[{modelId:'main-test-model',supportsImage:false}] }] };
+  runtime = await launch(path.join(temporary,'data'), undefined, shared, project);
+  const {sessionId} = await runtime.rpc('session/create', {});
+  assert.ok((await runtime.rpc('session/list', {}, '_request')).items.some(row => row.sessionId === sessionId));
+  await assert.rejects(runtime.rpc('session/prompt', { sessionId,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:'Must reject'}] }));
+  assert.equal(provider.requests.length,0);
+  await runtime.rpc('session/selectModel', {sessionId, provider:'mind-profile-123', model:'main-test-model'});
+  stream = await follow(runtime,sessionId);
+  await prompt(runtime,stream,sessionId,'Explicit available model');
+  assert.equal(provider.requests[0].model,'main-test-model');
+  await stream.close(); stream = undefined;
+  await runtime.stop();
+  runtime = await launch(path.join(temporary,'data'), undefined, {defaultModel:null,providers:[]}, project);
+  await assert.rejects(runtime.rpc('session/prompt', {sessionId,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:'Old selection is unavailable'}]}));
+  assert.equal(provider.requests.length,1);
+});
+
+test('unconfigured workspace blocks manual scheduled delivery before queueing a message', async t => {
+  const temporary=await mkdtemp(path.join(tmpdir(),'mind-no-model-schedule-'));
+  let runtime;
+  t.after(async()=>{await runtime?.stop();await rm(temporary,{recursive:true,force:true});});
+  const workspace={id:randomBytes(16).toString('hex'),name:'No model schedule',directory:await realpath(temporary)};
+  runtime=await launch(path.join(temporary,'data'),undefined,{defaultModel:null,providers:[]},undefined,undefined,undefined,workspace);
+  const {sessionId}=await runtime.rpc('session/create',{});
+  const task=await runtime.rpc('mind/schedules',{operation:'create',task:{title:'Blocked',prompt:'must not queue',sessionId,enabled:false,rule:{kind:'days',interval:1,startDate:'2026-01-01',time:'09:00'}}});
+  await assert.rejects(runtime.rpc('mind/schedules',{operation:'run',id:task.id,requestId:'blocked-run'}));
+  const stream=await follow(runtime,sessionId);
+  try { assert.equal(events(stream).filter(event=>event.type==='user/message').length,0); }
+  finally { await stream.close(); }
+});
+
+test('broken managed skill directory does not block the grouped model catalog or history', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'mind-skill-directory-'));
+  const project = { id:1, name:'Skills', directory:await realpath(temp) };
+  await writeFile(path.join(temp,'skill-management'),'invalid directory');
+  const provider = await startLocalProvider();
+  let runtime;
+  t.after(async () => { await runtime?.stop(); await provider.close(); await rm(temp, {recursive:true, force:true}); });
+  const shared = {defaultModel:{provider:'mind-profile-7',model:'second'},providers:[
+    {id:'mind-profile-7',name:'Team',apiKey:'local-integration-key',baseUrl:provider.url,
+      models:[{modelId:'first',supportsImage:false},{modelId:'second',supportsImage:true}]}
+  ]};
+  runtime = await launch(path.join(temp,'data'), undefined, shared, project);
+  const catalog = await runtime.rpc('session/modelCatalog');
+  assert.equal(catalog.groups.length,1);
+  assert.deepEqual(catalog.groups[0].models.map(m=>m.id),['first','second']);
+  assert.deepEqual(catalog.default,shared.defaultModel);
+  assert.ok(catalog.failures.some(f=>f.id==='builtin-skills'));
+  assert.ok(!JSON.stringify(catalog).includes('local-integration-key'));
+  const {sessionId} = await runtime.rpc('session/create',{});
+  assert.ok((await runtime.rpc('session/list', {}, '_request')).items.some(row => row.sessionId===sessionId));
+  assert.equal(provider.requests.length,0);
 });

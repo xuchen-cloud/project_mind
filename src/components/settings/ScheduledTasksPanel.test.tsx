@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { queryKeys } from "../../lib/queryKeys";
@@ -120,7 +121,9 @@ it("creates a scheduled prompt bound to an existing Workspace conversation with 
   fireEvent.change(screen.getByLabelText("任务内容"), { target: { value: "整理工作区所有项目的进展" } });
   fireEvent.change(screen.getByLabelText("首次日期"), { target: { value: "2026-10-25" } });
   fireEvent.change(screen.getByLabelText("执行时间"), { target: { value: "09:00" } });
-  fireEvent.change(screen.getByLabelText("重复方式"), { target: { value: "weekdays" } });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("combobox", {name:"重复方式"}));
+  await user.click(screen.getByRole("option", {name:"周一至周五"}));
   fireEvent.click(screen.getByRole("button", { name: "保存任务" }));
   await waitFor(() => expect(api.create).toHaveBeenCalledWith({ title: "晨间整理", prompt: "整理工作区所有项目的进展", sessionId: "real-session", enabled: true, rule: { kind: "weekdays", startDate: "2026-10-25", time: "09:00" } }, expect.any(String)));
   expect(api.start).not.toHaveBeenCalled();
@@ -223,6 +226,8 @@ it("allows task creation, editing and pause while optional session names remain 
   fireEvent.click(screen.getByRole("button", { name: "编辑" }));
   expect(screen.getByLabelText("绑定会话")).toHaveValue(savedTask.sessionId);
   expect(screen.getByLabelText("绑定会话")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存任务" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("任务名称"), {target: {value: "修改后的任务"}});
   expect(screen.getByRole("button", { name: "保存任务" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   fireEvent.click(screen.getByRole("button", { name: "暂停" }));
@@ -280,4 +285,15 @@ it("discards a stale Session-name completion across Workspace A-B-A", async () =
   expect(screen.getByText(savedTask.title)).toBeVisible();
   await act(async () => pending[2]([{ id: savedTask.sessionId, title: "当前会话名" }]));
   expect(await screen.findByText("会话：当前会话名")).toBeVisible();
+});
+
+it("preserves a changed task when dismissing its editor by mistake", async () => {
+  api.list.mockResolvedValue([savedTask]);
+  render(<ScheduledTasksPanel open />);
+  fireEvent.click(await screen.findByRole("button", {name:"编辑"}));
+  fireEvent.change(screen.getByLabelText("任务名称"), {target: {value: "未保存的标题"}});
+  fireEvent.click(screen.getByRole("button", {name:"关闭对话框"}));
+  fireEvent.click(await screen.findByRole("button", {name:"继续编辑"}));
+  expect(screen.getByLabelText("任务名称")).toHaveValue("未保存的标题");
+  expect(api.update).not.toHaveBeenCalled();
 });

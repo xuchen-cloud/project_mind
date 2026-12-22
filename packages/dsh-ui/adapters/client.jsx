@@ -203,6 +203,7 @@ export async function createDshClient(projectId) {
         if (!result.ok) throw new Error(result.error.message);
         return result.value;
       },
+      setModelBlock: reason => ctx.conversation.blocks.set(sessionId, reason ? { reason } : undefined),
       selectModel: selection => ctx.remote.session.selectModel(selection),
       openModelSettings: () => notify('modelSettings', sessionId),
     }) }, ModelPicker);

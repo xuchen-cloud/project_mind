@@ -139,11 +139,7 @@ pub(super) async fn launch(app: &tauri::AppHandle, config: &Configuration, targe
     let mut message = config.message();
     message["cli"] = registry.register(app, &config.identity).await?;
     let home = workspace_runtime_home(&config.identity.workspace_id)?;
-    let mut contexts = vec![config.identity.context_message()];
-    if target.project_id() != config.identity.project_id() {
-        contexts.push(target.context_message());
-    }
-    message["contexts"] = serde_json::json!(contexts);
+    message["contexts"] = serde_json::json!(config.identity.startup_contexts(target));
     let handler = source_handler(app.clone(), config.identity.clone(), session_rpc_id());
     let handler = with_registry(app.clone(), config.identity.clone(), lifetime, handler);
     let mut process = AssistantProcess::launch_with_registry(runtime_command(app, config)?, &message, Some(handler), Some(registry.clone())).await?;

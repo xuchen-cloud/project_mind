@@ -18,7 +18,7 @@ export function SectionHeader({
   className,
 }: SectionHeaderProps) {
   return (
-    <div className={cn("flex items-end justify-between gap-4", className)}>
+    <div data-section-header="" className={cn("flex items-end justify-between gap-4", className)}>
       <div className="min-w-0">
         {eyebrow ? (
           <p className="text-caption font-medium uppercase tracking-[0.16em] text-text-soft">

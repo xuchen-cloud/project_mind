@@ -13,7 +13,10 @@ function setup(path = "/projects/2") {
   const shell = (open: boolean) => <QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/projects/:projectId" element={<DshSettingsPanel open={open} />} /><Route path="*" element={<DshSettingsPanel open={open} />} />
   </Routes></MemoryRouter></QueryClientProvider>;
-  const view = render(shell(true)); return { ...view, update: (open: boolean) => view.rerender(shell(open)) };
+  const view = render(shell(true));
+  expect(mocks.command).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "管理插件" }));
+  return { ...view, update: (open: boolean) => view.rerender(shell(open)) };
 }
 beforeEach(() => { mocks.command.mockReset().mockResolvedValue(undefined); mocks.hosts = []; useAgentPanelStore.getState().clearWorkspace(); });
 describe("React DSH settings", () => {
@@ -21,7 +24,7 @@ describe("React DSH settings", () => {
     useAgentPanelStore.getState().openPanel("/workspace", { kind: "project", projectId: 1 }); const view = setup();
     expect(await screen.findByTestId("settings-host")).toHaveTextContent("2:plugins");
     expect(mocks.command).toHaveBeenCalledWith("dsh_assistant_start", { projectId: 2 });
-    fireEvent.click(screen.getByRole("button", { name: "设置", exact: true })); expect(screen.getByTestId("settings-host")).toHaveTextContent("2:settings"); expect(mocks.command).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "查看状态", exact: true })); expect(screen.getByTestId("settings-host")).toHaveTextContent("2:settings"); expect(mocks.command).toHaveBeenCalledTimes(1);
     const old = mocks.hosts.at(-1)!; view.update(false); expect(screen.queryByTestId("settings-host")).toBeNull(); act(() => old.onError?.("stale closed error")); expect(screen.queryByRole("alert")).toBeNull(); view.unmount(); act(() => old.onError?.("stale"));
   });
   it("opens shared Workspace settings without a project", async () => {

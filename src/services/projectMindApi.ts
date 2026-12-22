@@ -222,6 +222,10 @@ export const projectMindApi = {
     desktopApi.command<RichTextStyleSettings>("rich_text_style_upsert", {
       input,
     }),
+  aiProviderModels: (input: {profileId?:number;providerFamily: import("../lib/types").AiProviderFamily;baseUrl:string;apiKey?:string}) =>
+    desktopApi.command<string[]>("ai_provider_models", { input }),
+  aiProviderSave: (input: import("../lib/types").AiProviderSaveInput) =>
+    desktopApi.command<AiSettingsSnapshot>("ai_provider_save", { input }),
   aiProfileUpsert: (input: AiProviderProfileUpsertInput) =>
     desktopApi.command<AiProviderProfileRecord>("ai_profile_upsert", { input }),
   aiProfileDelete: (input: AiProviderProfileDeleteInput) =>

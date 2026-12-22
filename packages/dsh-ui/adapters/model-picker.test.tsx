@@ -9,13 +9,13 @@ const catalog = { default: { provider: 'mind-main', model: 'alpha' }, groups: [
 function props(sessionId = 'one', running = false) {
   return { sessionId, locked: false, useSession: (selector: (v: { running: boolean }) => unknown) => selector({ running }),
     useProjection: () => ({ next: catalog.default, lastUsed: catalog.default }),
-    loadCatalog: vi.fn().mockResolvedValue(catalog), selectModel: vi.fn().mockResolvedValue({ ok: true }), openModelSettings: vi.fn() };
+    loadCatalog: vi.fn().mockResolvedValue(catalog), selectModel: vi.fn().mockResolvedValue({ ok: true }), openModelSettings: vi.fn(), setModelBlock: vi.fn() };
 }
 it('places the selection in the composer seat and submits the complete model to the addressed Session', async () => {
   const input = props(); render(<ModelPicker {...input} />);
   await screen.findByRole('button', { name: '选择模型：Alpha' });
   fireEvent.click(screen.getByRole('button', { name: '选择模型：Alpha' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Beta' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '备用配置 / Beta' }));
   await waitFor(() => expect(input.selectModel).toHaveBeenCalledWith({ sessionId: 'one', provider: 'mind-profile-2', model: 'beta' }));
   expect(input.openModelSettings).not.toHaveBeenCalled();
 });
@@ -28,13 +28,13 @@ it('allows switching during a run and shows only the selected model without timi
   fireEvent.click(trigger);
   expect(screen.queryByText('切换后用于下一次模型调用')).toBeNull();
   expect(screen.queryByText('下一次')).toBeNull();
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Alpha' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '默认配置 / Alpha' }));
   await waitFor(() => expect(input.selectModel).toHaveBeenCalledWith({ sessionId: 'running-session', provider: 'mind-main', model: 'alpha' }));
 });
 it('surfaces rejected changes and retains the confirmed selection', async () => {
   const input = props(); input.selectModel.mockResolvedValue({ ok: false, error: { message: '模型已停用' } });
   render(<ModelPicker {...input} />); await screen.findByRole('button', { name: '选择模型：Alpha' });
-  fireEvent.click(screen.getByRole('button', { name: '选择模型：Alpha' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Beta' }));
+  fireEvent.click(screen.getByRole('button', { name: '选择模型：Alpha' })); fireEvent.click(screen.getByRole('menuitem', { name: '备用配置 / Beta' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('模型已停用');
   expect(screen.getByRole('button', { name: '选择模型：Alpha' })).toBeEnabled();
 });
@@ -43,7 +43,7 @@ it('keeps the model menu scoped to each Session and offers shared configuration 
   const view = render(<ModelPicker {...first} />); await screen.findByRole('button', { name: '选择模型：Alpha' });
   view.rerender(<ModelPicker {...second} />);
   await screen.findByRole('button', { name: '选择模型：Alpha' });
-  fireEvent.click(screen.getByRole('button', { name: '选择模型：Alpha' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Beta' }));
+  fireEvent.click(screen.getByRole('button', { name: '选择模型：Alpha' })); fireEvent.click(screen.getByRole('menuitem', { name: '备用配置 / Beta' }));
   await waitFor(() => expect(second.selectModel).toHaveBeenCalledWith({ sessionId: 'two', provider: 'mind-profile-2', model: 'beta' }));
   expect(first.selectModel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '选择模型：Alpha' })); fireEvent.click(screen.getByRole('menuitem', { name: '管理模型…' }));
@@ -88,6 +88,42 @@ it('keeps a removed model visible and lets the user select a replacement in the 
   render(<ModelPicker {...input} />);
   const trigger = await screen.findByRole('button', { name: '选择模型：old-model' }); fireEvent.click(trigger);
   expect(screen.getByRole('alert')).toHaveTextContent('当前模型已不可用');
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Beta' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '备用配置 / Beta' }));
   await waitFor(() => expect(input.selectModel).toHaveBeenCalledWith({ sessionId: 'one', provider: 'mind-profile-2', model: 'beta' }));
+});
+
+it('blocks sending without a default while keeping model settings accessible and ignoring history-only selections', async () => {
+ const input = props();
+ input.useProjection = () => ({next:null,lastUsed:catalog.default}) as never;
+ input.loadCatalog.mockResolvedValue({...catalog,default:null,groups:[]});
+ render(<ModelPicker {...input}/>);
+ const trigger=await screen.findByRole('button',{name:'选择模型：未选择模型'});
+ await waitFor(()=>expect(input.setModelBlock).toHaveBeenLastCalledWith('没有可用模型，请先管理模型'));
+ expect(input.selectModel).not.toHaveBeenCalled();
+ fireEvent.click(trigger);
+ fireEvent.click(screen.getByRole('menuitem',{name:'管理模型…'}));
+ expect(input.openModelSettings).toHaveBeenCalledWith('one');
+});
+it('blocks invalid explicit selection instead of substituting a valid default', async () => {
+ const input=props();input.useProjection=()=>({next:{provider:'missing',model:'old'},lastUsed:catalog.default});
+ render(<ModelPicker {...input}/>);
+ await screen.findByRole('button',{name:'选择模型：old'});
+ await waitFor(()=>expect(input.setModelBlock).toHaveBeenLastCalledWith('当前模型已不可用，请重新选择'));
+ expect(input.selectModel).not.toHaveBeenCalled();
+});
+it('explains loading, placeholder defaults, and pending saves without losing the recovery seat', async () => {
+ const input=props();
+ let resolve!: (value:unknown)=>void;
+ input.loadCatalog.mockImplementation(()=>new Promise(done=>{resolve=done;}));
+ input.useProjection=()=>({next:null,lastUsed:null}) as never;
+ render(<ModelPicker {...input}/>);
+ await waitFor(()=>expect(input.setModelBlock).toHaveBeenLastCalledWith('正在读取模型，可先编写草稿'));
+ await act(async()=>resolve({...catalog,default:{provider:'mind-unconfigured',model:'未选择模型'}}));
+ const trigger=await screen.findByRole('button',{name:'选择模型：未选择模型'});
+ expect(input.setModelBlock).toHaveBeenLastCalledWith('尚未选择默认模型，请选择本次会话的模型');
+ let finish!: (value:unknown)=>void;
+ input.selectModel.mockImplementation(()=>new Promise(done=>{finish=done;}));
+ fireEvent.click(trigger);fireEvent.click(screen.getByRole('menuitem',{name:'备用配置 / Beta'}));
+ await waitFor(()=>expect(input.setModelBlock).toHaveBeenLastCalledWith('正在保存模型选择，请稍候'));
+ await act(async()=>finish({ok:true}));
 });

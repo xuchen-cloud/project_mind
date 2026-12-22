@@ -114,3 +114,17 @@ for (const { label, mainName, alternativeName } of catalogLabelCases) {
     assert.ok(keys.every(key => !JSON.stringify(patches).includes(key)), 'public patches must not contain any configured key');
   });
 }
+
+
+test('multi-model frame keeps identities and omits credentialless routes with an unconfigured default', () => {
+  const parsed = readSharedModel(JSON.stringify({type:'configure',provider:null,defaultModel:null,providers:[
+    {id:'mind-profile-123',name:'Provider',baseUrl:'https://example.test/v1',apiKey:'secret',models:[{modelId:'one',supportsImage:false},{modelId:'two',supportsImage:true}]},
+    {id:'mind-profile-124',name:'No key',baseUrl:'https://example.test/v1',apiKey:'',models:[{modelId:'three',supportsImage:false}]}
+  ]}));
+  const patches=sharedModelPatches(parsed);
+  assert.deepEqual(patches.find(p=>p.id==='agent-default-model').config,{provider:'mind-unconfigured',model:'未选择模型'});
+  const routes=patches.find(p=>p.id==='llm-pi-ai').config.providers;
+  assert.deepEqual(Object.keys(routes),['mind-profile-123']);
+  assert.deepEqual(routes['mind-profile-123'].models.map(model=>model.id),['one','two']);
+  assert.equal(patches.find(p=>p.id==='session-title-llm').disabled,true);
+});

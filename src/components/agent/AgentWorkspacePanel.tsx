@@ -22,8 +22,8 @@ export function AgentWorkspacePanel({ workspaceRoot, currentProjectId }: { works
   if (!binding || !current) return null;
   const projectId = binding.scope.kind === "project" ? binding.scope.projectId : null;
   const visible = open && projectId === currentProjectId;
-  return <aside className="agent-workspace-panel" hidden={!visible} aria-label="DSH 助手">
-    <Suspense fallback={<p role="status">正在加载 DSH 助手…</p>}>
+  return <aside className="agent-workspace-panel" hidden={!visible} aria-label="对话助手">
+    <Suspense fallback={<p role="status">正在加载 对话助手…</p>}>
     <DshAssistantPanel key={`${binding.workspaceRoot}:${projectId}`} projectId={projectId} open={visible} expanded={expanded} workspaceRoot={workspaceRoot}
       onToggleExpanded={toggleExpanded} onClose={closePanel} onOpenSession={(sessionId, title) => {
         sessionOpen.current?.abort();

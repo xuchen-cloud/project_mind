@@ -9,3 +9,14 @@
 .skills-scroll--directories {
   max-height: 12rem;
 }
+.skills-item-actions { display: flex; align-items: start; flex-wrap: wrap; gap: 12px; }
+.skills-item-details { min-width: 0; flex: 1; }
+.skills-item-details > div { padding-block: 12px; }
+.settings-layout .skills-item-details { border: 0; flex: 0 1 auto; }
+.settings-layout .skills-item-details > summary:not(.rich-editor__surface *, .dsh-ui-host *) {
+  padding-block: 2px;
+  font-size: var(--type-caption-size);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
+}
+.skills-scroll li > div > div > p { max-width: 65ch; }

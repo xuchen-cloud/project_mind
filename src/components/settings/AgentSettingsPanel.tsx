@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { assistantModel } from "../../lib/agent-model";
@@ -11,11 +12,10 @@ import { useUiStore } from "../../state/ui-store";
 import { Button, SectionHeader } from "../../ui/components";
 import { AgentScheduleSettings } from "../agent/AgentScheduleSettings";
 import { agentFailureMessage } from "../../lib/agent-errors";
-import "../agent/agent.css";
 
 type SettingsPatch = Partial<Pick<AgentScopeSettings, "enabled" | "executionMode" | "overviewIntervalHours" | "overviewLocalTime" | "overviewTimezone">>;
 
-export function AgentSettingsPanel({ open }: { open: boolean }) {
+export function AgentSettingsPanel({ open, onModels }: { open: boolean; onModels?: () => void }) {
   const client = useQueryClient();
   const openSettings = useUiStore(state => state.openSettings);
   const status = useQuery({ queryKey: agentQueryKeys.status, queryFn: () => agentApi.statusGet(), enabled: open, retry: false });
@@ -24,7 +24,8 @@ export function AgentSettingsPanel({ open }: { open: boolean }) {
   const settingsQuery = useQuery({ queryKey: key, queryFn: () => agentApi.settingsGet(binding!, WORKSPACE_AGENT_SCOPE), enabled: open && !!binding, retry: false });
   const ai = useQuery({ queryKey: queryKeys.aiSettings, queryFn: projectMindApi.aiSettingsGet, enabled: open });
   const settings = settingsQuery.data ?? null;
-  const model = assistantModel(ai.data);
+  const model = assistantModel(ai.data, null, "default");
+  const [savedField, setSavedField] = useState<"enabled" | "executionMode" | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +33,7 @@ export function AgentSettingsPanel({ open }: { open: boolean }) {
 
   async function save(patch: SettingsPatch): Promise<boolean> {
     if (!loaded || !binding || !settings || savingRef.current) return false;
+    setSavedField(null);
     savingRef.current = true; setSaving(true); setError(null);
     try {
       const firstEnable = patch.enabled === true && !settings.enabled && settings.revision === 0;
@@ -39,41 +41,56 @@ export function AgentSettingsPanel({ open }: { open: boolean }) {
       const saved = await agentApi.settingsUpdate(binding, { settings: next, expectedRevision: settings.revision });
       client.setQueryData(key, saved);
       publishAgentSettings(binding, saved);
+      setSavedField(patch.enabled !== undefined ? "enabled" : patch.executionMode ? "executionMode" : null);
       return true;
     } catch (failure) { setError(agentFailureMessage(failure)); return false; }
     finally { savingRef.current = false; setSaving(false); }
   }
   const loadError = status.error || settingsQuery.error || ai.error;
-  return <div className="space-y-5">
-    <SectionHeader title="助手" description="配置工作区知识维护与命令行助手；项目聊天的访问权限在会话内设置。" />
-    {status.isPending || settingsQuery.isLoading ? <p role="status" className="text-body text-text-muted">正在读取助手设置…</p> : null}
+  return <div className="settings-stack">
+    <SectionHeader title="资料自动整理" description="让助手定期整理工作区里有变化的资料。关闭后仍可正常使用聊天。" />
+    {status.isPending || settingsQuery.isLoading ? <p role="status">正在读取设置…</p> : null}
     {!status.isPending && !binding && !status.error ? <p role="status">请先打开工作区。</p> : null}
-    {loadError || error ? <div role="alert" className="space-y-2 text-body text-danger">
+    {loadError || error ? <div role="alert" className="settings-block text-danger">
       <p>{error || agentFailureMessage(loadError)}</p>
-      <Button size="sm" variant="ghost" onClick={() => { setError(null); void status.refetch(); void settingsQuery.refetch(); void ai.refetch(); }}>刷新设置</Button>
+      <div><Button size="sm" onClick={() => { setError(null); void status.refetch(); if (binding) void settingsQuery.refetch(); void ai.refetch(); }}>刷新设置</Button></div>
     </div> : null}
-    <section className="space-y-3 border-b border-border pb-5" aria-label="助手行为">
-      <label className="flex items-center gap-2 text-body text-text">
-        <input type="checkbox" checked={settings?.enabled ?? false} disabled={!loaded || saving}
-          onChange={event => void save({ enabled: event.target.checked })} />启用工作区助手
-      </label>
-      <label className="grid max-w-sm gap-1.5 text-body text-text">执行模式
-        <select aria-label="执行模式" value={settings?.executionMode ?? "review"} disabled={!loaded || saving}
-          className="rounded-[var(--radius-8)] border border-border bg-bg px-3 py-2"
-          onChange={event => void save({ executionMode: event.target.value as AgentScopeSettings["executionMode"] })}>
-          <option value="read_only">仅讨论</option><option value="review">确认后执行</option><option value="collaborate">自动执行</option>
-        </select>
-      </label>
-      <p className="text-caption text-text-muted">仅讨论不会修改内容；确认后执行需要你批准；自动执行允许助手直接修改内容。正在运行的任务沿用启动时的模式。</p>
-    </section>
-    <section className="space-y-3 border-b border-border pb-5" aria-label="助手模型">
-      <h3 className="text-ui font-medium text-text">助手模型</h3>
-      <p className="text-body text-text">通用模型：{model.label}</p>
-      <Button size="sm" variant="secondary" onClick={() => openSettings("ai-models")}>模型设置</Button>
-      {ai.isPending ? <p role="status" className="text-caption text-text-muted">正在读取模型配置…</p>
-        : model.reason ? <p role="status" className="text-caption text-text-muted">{model.reason}</p> : null}
-      {!status.isPending && binding && !status.data?.runtimeAvailable ? <p role="status" className="text-caption text-text-muted">内置助手运行资源不可用，请检查应用安装。</p> : null}
+    <section className="settings-block" aria-label="自动整理">
+      <div className="settings-row">
+        <div>
+          <h3>自动整理资料</h3>
+          <p className="mt-1 text-ui text-text-muted">应用运行时按计划整理，错过的任务会在下次运行时合并处理。</p>
+        </div>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" aria-label="启用资料自动整理" checked={settings?.enabled ?? false} disabled={!loaded || saving}
+            onChange={event => void save({ enabled: event.target.checked })} />
+          {settings?.enabled ? "已开启" : "已关闭"}
+          <span role="status" className="text-ui text-text-muted">{savedField === "enabled" ? "已自动保存" : "自动保存"}</span>
+        </label>
+      </div>
+      <div className="settings-row">
+        <div>
+          <h3>通用默认模型</h3>
+          <p className="mt-1 text-ui text-text-muted">{ai.isPending ? "正在读取模型配置…" : model.label}</p>
+          {ai.data && model.reason && ai.data.profiles.length > 0 ? <p role="status" className="text-ui text-danger">{model.reason}</p> : null}
+        </div>
+        <Button size="sm" onClick={onModels ?? (() => openSettings("ai-models"))}>模型设置</Button>
+      </div>
+      {!status.isPending && binding && !status.data?.runtimeAvailable ? <p role="status" className="text-ui text-danger">内置助手运行资源不可用，请检查应用安装。</p> : null}
     </section>
     <AgentScheduleSettings settings={settings} disabled={!loaded} saving={saving} onSave={save} />
+    <details className="settings-disclosure">
+      <summary>高级设置 · 命令行执行权限</summary>
+      <div className="settings-row">
+        <div>
+          <h3>执行模式</h3>
+          <p className="mt-1 text-ui text-text-muted">仅影响新启动的命令行任务。聊天权限在对话中单独设置。</p>
+          <span role="status" className="text-ui text-text-muted">{savedField === "executionMode" ? "已自动保存" : "自动保存"}</span>
+        </div>
+        <SettingsSelect label="执行模式" value={settings?.executionMode ?? "review"} disabled={!loaded || saving}
+          options={[{value: "read_only", label: "仅讨论，不修改内容"}, {value: "review", label: "修改前需要确认"}, {value: "collaborate", label: "允许直接修改"}]}
+          onChange={value => void save({ executionMode: value as AgentScopeSettings["executionMode"] })} />
+      </div>
+    </details>
   </div>;
 }

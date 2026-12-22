@@ -903,11 +903,11 @@ describe("WorkspaceLayout", () => {
     await user.click(screen.getByRole("button", { name: "设置" }));
     expect(await screen.findByRole("dialog", { name: "设置" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Workspace 标签/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /AI 模型配置/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /AI 技能/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /AI 模型配置/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /编辑器快捷操作/ })).toBeInTheDocument();
   });
 
-  it("opens rich text settings from the route bridge", async () => {
+  it.each(["rich-text","page-width","editor-appearance"])("opens combined editor appearance from %s", async (section) => {
     const router = createMemoryRouter(
       [
         {
@@ -920,7 +920,7 @@ describe("WorkspaceLayout", () => {
           ],
         },
       ],
-      { initialEntries: ["/settings/rich-text"] },
+      { initialEntries: [`/settings/${section}`] },
     );
 
     render(
@@ -930,8 +930,8 @@ describe("WorkspaceLayout", () => {
     );
 
     expect(await screen.findByRole("dialog", { name: "设置" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /富文本样式/ })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "富文本样式" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /编辑器外观/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "编辑器外观" })).toBeInTheDocument();
   });
 
   it("redirects the retired tag settings route to workspace settings", async () => {
@@ -958,7 +958,7 @@ describe("WorkspaceLayout", () => {
 
     expect(await screen.findByRole("dialog", { name: "设置" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Workspace 标签/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "页面宽度" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "编辑器外观" })).toBeInTheDocument();
   });
 
   it("returns to the remembered project route when switching back by top tabs", async () => {
@@ -2043,7 +2043,7 @@ describe("WorkspaceLayout", () => {
     await waitFor(() => expect(launcher).toBeEnabled());
     await userEvent.click(launcher);
     expect(useAgentPanelStore.getState().open).toBe(true);
-    const assistant = await screen.findByRole("heading", { name: "DSH 助手" });
+    const assistant = await screen.findByRole("heading", { name: "对话助手" });
     const panel = within(assistant.closest(".agent-workspace-panel")! as HTMLElement);
     const main = document.querySelector(".workspace-content-main")!;
     await waitFor(() => expect(panel.getByRole("button", { name: "新建会话" })).toBeEnabled());
@@ -2070,7 +2070,7 @@ describe("WorkspaceLayout", () => {
     const { router } = await renderResidentProjectFixture();
     await act(() => router.navigate("/workspace"));
     act(() => useAgentPanelStore.getState().openPanel("/tmp/workspace", { kind: "workspace" }));
-    const heading = await screen.findByRole("heading", { name: "DSH 助手" });
+    const heading = await screen.findByRole("heading", { name: "对话助手" });
     const directory = within(heading.closest(".agent-workspace-panel")! as HTMLElement);
     await userEvent.click(await directory.findByRole("button", { name: "工作区历史" }));
     await waitFor(() => expect(useAgentPanelStore.getState().open).toBe(false));

@@ -288,3 +288,11 @@ child.stdin.write(JSON.stringify({cwd:process.argv[2],userData:process.argv[3]})
   }
   assert.equal(alive,false,'the real --serve process must not survive its parent');
 });
+
+test('CLI runs through a filesystem alias without relying on argv path equality', async t => {
+  const f = await fixture(t);
+  const alias = path.join(path.dirname(f.cwd), 'skills-alias.mjs');
+  await symlink(fileURLToPath(new URL('../scripts/skills.mjs', import.meta.url)), alias);
+  const { stdout } = await promisify(execFile)(process.execPath, [alias, '--cwd', f.cwd], { env: { ...process.env, DSH_HOME: f.dshHome } });
+  assert.ok(Array.isArray(JSON.parse(stdout).skills));
+});

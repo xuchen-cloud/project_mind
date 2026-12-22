@@ -214,7 +214,7 @@ textarea {
     cursor: pointer;
   }
 
-  *:focus-visible {
+  html:not([data-input-modality="pointer"]) *:focus-visible {
     outline: none;
     box-shadow: 0 0 0 2px var(--color-accent-ring);
   }
@@ -5212,3 +5212,27 @@ input:is([type="search"],[placeholder*="搜索"],[aria-label*="搜索"]):is(:foc
   .workspace-content-shell--agent .workspace-content-main { flex:0 1 0%; visibility:hidden; }
 }
 @media (prefers-reduced-motion:reduce) { .workspace-content-main { transition:none; } }
+
+/* Pointer focus stays quiet. Keyboard navigation retains component focus rings. */
+html[data-input-modality="pointer"] :focus,
+html[data-input-modality="pointer"] :focus-visible {
+  outline: none !important;
+}
+html[data-input-modality="pointer"] :is(input, textarea, select, button, a, summary, [role="button"], [contenteditable="true"], .internal-reference-chip, .contact-mention-chip):focus {
+  box-shadow: none !important;
+}
+html[data-input-modality="pointer"] :is(input, textarea, select):focus {
+  border-color: var(--color-border) !important;
+}
+html[data-input-modality="pointer"] :is(input, textarea, select):focus:hover {
+  border-color: var(--color-border-strong) !important;
+}
+html[data-input-modality="pointer"] :is(.home-quick-note__panel, .todo-rail__ownership-select--open) {
+  border-color: var(--color-border-strong);
+}
+html[data-input-modality="pointer"] .todo-rail__ownership-select--open,
+html[data-input-modality="pointer"] :is(.rich-editor--toolbar, .search-field, .todo-editor-field, .todo-rail__ownership-search, .home-record-filters > label):focus-within {
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: var(--color-border) !important;
+}

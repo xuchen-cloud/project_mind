@@ -1,3 +1,4 @@
+import { editorSkillIcon } from "../../ui/components/editorSkillIcons";
 import { flushPendingEditorDom, setEditablePreservingPendingDom } from "./pending-editor-dom";
 import { buildEditorTextContextMenuActions, buildTableContextMenuActions, buildTableToolbarGroups } from "./editorContextMenu";
 import { validateInternalReferenceSourceRef } from "../../lib/internalReferences";
@@ -38,7 +39,6 @@ import {
   ListOrdered,
   ListTodo,
   LoaderCircle,
-  Lightbulb,
   Maximize2,
   MoreHorizontal,
   Paperclip,
@@ -46,7 +46,6 @@ import {
   Pilcrow,
   Quote,
   Settings2,
-  Sparkles,
   Star,
   Strikethrough,
   Table2,
@@ -5876,7 +5875,7 @@ function buildAiContextMenuActions({
     {
       type: "section-label",
       key: "ai-skills-label",
-      label: "技能",
+      label: "快捷操作",
       trailingIcon: Settings2,
       trailingLabel: "打开 AI 设置",
       trailingDisabled: !onOpenAiSettings,
@@ -5885,14 +5884,14 @@ function buildAiContextMenuActions({
     {
       type: "scroll-actions",
       key: "ai-skills-scroll",
-      ariaLabel: "AI 技能列表",
+      ariaLabel: "快捷操作列表",
       maxVisibleItems: 3,
       actions:
         visibleSkills.length > 0
           ? visibleSkills.map((skill) => ({
               key: `ai-skill-${skill.id}`,
-              label: `${skill.icon?.trim() ? `${skill.icon.trim()} ` : ""}${skill.name}`,
-              icon: skill.resultMode === "answer" ? Lightbulb : Sparkles,
+              label: skill.name,
+              icon: editorSkillIcon(skill.icon, skill.resultMode),
               disabled: Boolean(rewriteUnavailableReason) || !onRunEditorSkill,
               onSelect: () => {
                 if (!onRunEditorSkill) {
@@ -6553,7 +6552,7 @@ function buildImageContextMenuActions({
     {
       type: "section-label",
       key: "image-ai-skills-label",
-      label: "技能",
+      label: "快捷操作",
       trailingIcon: Settings2,
       trailingLabel: "打开 AI 设置",
       trailingDisabled: !onOpenAiSettings,
@@ -6562,14 +6561,14 @@ function buildImageContextMenuActions({
     {
       type: "scroll-actions",
       key: "image-ai-skills-scroll",
-      ariaLabel: "图片 AI 技能列表",
+      ariaLabel: "图片 快捷操作列表",
       maxVisibleItems: 3,
       actions:
         editorSkills.length > 0
           ? editorSkills.map((skill) => ({
           key: `image-ai-skill-${skill.id}`,
-          label: `${skill.icon?.trim() ? `${skill.icon.trim()} ` : ""}${skill.name}`,
-          icon: skill.resultMode === "answer" ? Lightbulb : Sparkles,
+          label: skill.name,
+          icon: editorSkillIcon(skill.icon, skill.resultMode),
           disabled: Boolean(unavailableReason),
           onSelect: () => onRunEditorSkill(skill),
         }))

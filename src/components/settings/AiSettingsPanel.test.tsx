@@ -3,12 +3,19 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+function choose(trigger: HTMLElement, name: string) {
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("option", { name }));
+}
+
 const buildMode = vi.hoisted(() => ({ debug: true }));
 vi.mock("../../lib/build-mode", () => ({ get isDebugBuild() { return buildMode.debug; } }));
 
 import type { AiSettingsSnapshot } from "../../lib/types";
 
 const {
+  mockAiProviderModels,
+  mockAiProviderSave,
   mockAiSettingsGet,
   mockAiBindingUpsert,
   mockAiExecutionSettingsUpsert,
@@ -24,6 +31,8 @@ const {
   mockSetStatus,
   mockPushToast,
 } = vi.hoisted(() => ({
+  mockAiProviderModels: vi.fn(),
+  mockAiProviderSave: vi.fn(),
   mockAiSettingsGet: vi.fn(),
   mockAiBindingUpsert: vi.fn(),
   mockAiExecutionSettingsUpsert: vi.fn(),
@@ -42,6 +51,8 @@ const {
 
 vi.mock("../../services/projectMindApi", () => ({
   projectMindApi: {
+    aiProviderModels: mockAiProviderModels,
+    aiProviderSave: mockAiProviderSave,
     aiSettingsGet: mockAiSettingsGet,
     aiBindingUpsert: mockAiBindingUpsert,
     aiExecutionSettingsUpsert: mockAiExecutionSettingsUpsert,
@@ -84,6 +95,8 @@ describe("AiSettingsPanel", () => {
   afterEach(() => { buildMode.debug = true; vi.useRealTimers(); vi.unstubAllEnvs(); });
 
   beforeEach(() => {
+    mockAiProviderModels.mockReset();
+    mockAiProviderSave.mockReset();
     mockAiSettingsGet.mockReset();
     mockAiBindingUpsert.mockReset();
     mockAiExecutionSettingsUpsert.mockReset();
@@ -271,115 +284,84 @@ describe("AiSettingsPanel", () => {
     });
   });
 
-  it("reveals the create form only after clicking the card-level create button", async () => {
-    const user = userEvent.setup();
-
+  it("appends discovered and pasted models without duplicating credentials or names", async () => {
+    mockAiProviderModels.mockResolvedValue(["gpt-5.4-mini","vision"]);
+    mockAiProviderSave.mockResolvedValue(aiSettingsSnapshot);
     renderPanel();
-
-    await screen.findByRole("button", { name: "新建" });
-    expect(screen.queryByLabelText("名称")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "新建" }));
-
-    await user.type(await screen.findByLabelText("名称"), "New Profile");
-    await user.type(screen.getByLabelText("API Key"), "sk-test-1234");
-    await user.click(screen.getByRole("button", { name: "保存" }));
-
-    await waitFor(() => expect(mockAiProfileUpsert).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getAllByText("New Profile").length).toBeGreaterThan(0));
+    fireEvent.click((await screen.findAllByRole("button",{name:"编辑连接与模型"}))[0]);
+    fireEvent.click(screen.getByRole("button",{name:"从服务商获取模型列表"}));
+    fireEvent.click(await screen.findByLabelText("vision"));
+    fireEvent.click(screen.getByRole("button",{name:"添加所选模型"}));
+    fireEvent.change(screen.getByLabelText("批量添加模型（每行一个 ID）"), {target:{value:"vision\nfast\nfast"}});
+    fireEvent.click(screen.getByRole("button",{name:"添加到模型列表"}));
+    fireEvent.click(screen.getByRole("button",{name:"保存连接"}));
+    await waitFor(()=>expect(mockAiProviderSave).toHaveBeenCalledTimes(1));
+    const request=mockAiProviderSave.mock.calls[0][0];
+    expect(request.apiKey).toBeUndefined();
+    expect(request.models.map((model:{defaultModel:string})=>model.defaultModel)).toEqual(["gpt-5.4-mini","vision","fast"]);
+    expect(request.models.some((model:object)=>"apiKey" in model)).toBe(false);
   });
 
-  it("allows configuring AI without a workspace unlock gate", async () => {
-    aiSettingsSnapshot.aiSecretsUnlocked = false;
+  it("deletes the default model without taking down its siblings", async () => {
+    aiSettingsSnapshot.profiles.push({...aiSettingsSnapshot.profiles[0], id:3, providerId:1, defaultModel:"sibling"});
+    mockAiProviderSave.mockResolvedValue({...aiSettingsSnapshot,profiles:aiSettingsSnapshot.profiles.slice(1),bindings:[]});
     renderPanel();
-    const create = await screen.findByRole("button", { name: "新建" });
-    expect(create).toBeEnabled();
-    expect(screen.queryByText(/解锁|密码/u)).toBeNull();
-    fireEvent.click(create);
-    expect(screen.getByLabelText("API Key")).toBeEnabled();
-    expect(screen.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "测试", exact: true })).toBeEnabled();
+    fireEvent.click(await screen.findByRole("button",{name:"删除模型 gpt-5.4-mini"}));
+    const dialog=await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("gpt-5.4-mini");
+    expect(dialog).toHaveTextContent("助手对话");
+    expect(dialog).not.toHaveTextContent("sibling");
+    fireEvent.click(screen.getByRole("button",{name:"确认并保存"}));
+    await waitFor(()=>expect(mockAiProviderSave).toHaveBeenCalledWith(expect.objectContaining({providerId:1,models:[expect.objectContaining({id:3})]})));
+    await waitFor(()=>expect(screen.getByLabelText("通用默认模型")).toHaveValue(""));
   });
 
-  it("expands an existing profile inline within the same panel", async () => {
-    const user = userEvent.setup();
-
+  it("allows deleting a bound provider after showing affected uses", async () => {
     renderPanel();
-
-    await screen.findByRole("heading", { name: "AI 模型配置" });
-    expect(screen.queryByLabelText("名称")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /OpenAI Prod/ }));
-
-    expect(await screen.findByLabelText("名称")).toHaveValue("OpenAI Prod");
-
-    await user.click(screen.getByRole("button", { name: /OpenAI Prod/ }));
-
-    await waitFor(() => expect(screen.queryByLabelText("名称")).not.toBeInTheDocument());
+    await screen.findByRole("button", {name:"添加服务商"});
+    fireEvent.click(screen.getAllByRole("button", {name:"编辑连接与模型"})[0]);
+    fireEvent.click(screen.getByRole("button", {name:"删除服务商"}));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("通用默认模型");
+    expect(mockAiProviderSave).not.toHaveBeenCalled();
+    mockAiProviderSave.mockResolvedValue({...aiSettingsSnapshot, profiles:[]});
+    fireEvent.click(screen.getByRole("button", {name:"确认并保存"}));
+    await waitFor(()=>expect(mockAiProviderSave).toHaveBeenCalledWith(expect.objectContaining({models:[],expectedModels:[expect.objectContaining({id:1})]})));
   });
 
-  it("restores profile disclosure focus and cancels a closing exit when reopened", async () => {
-    const user = userEvent.setup();
+  it("selects a complete model and persists explicit clearing", async () => {
     renderPanel();
-
-    await screen.findByRole("heading", { name: "AI 模型配置" });
-    const trigger = screen.getByRole("button", { name: /OpenAI Prod/u });
-    await user.click(trigger);
-    const nameInput = await screen.findByLabelText("名称");
-    nameInput.focus();
-    vi.useFakeTimers();
-
-    fireEvent.click(trigger);
-    const closingPanel = document.querySelector(".disclosure-presence") as HTMLElement;
-    expect(trigger).toHaveFocus();
-    expect(closingPanel).toHaveAttribute("data-state", "closing");
-    expect(closingPanel).toHaveAttribute("aria-hidden", "true");
-    expect(closingPanel).toHaveAttribute("inert");
-
-    fireEvent.click(trigger);
-    act(() => vi.advanceTimersByTime(160));
-
-    expect(screen.getByLabelText("名称")).toBeInTheDocument();
-    expect(document.querySelectorAll(".disclosure-presence")).toHaveLength(1);
+    const select = await screen.findByLabelText("通用默认模型");
+    choose(select, "Gemini / gemini-2.5-flash");
+    await waitFor(()=>expect(mockAiBindingUpsert).toHaveBeenCalledWith({capability:"default",useDefault:false,profileId:2}));
+    await waitFor(()=>expect(select).not.toBeDisabled());
+    choose(select, "关闭");
+    await waitFor(()=>expect(mockAiBindingUpsert).toHaveBeenLastCalledWith({capability:"default",useDefault:false,profileId:null}));
   });
 
-  it("renders only general and image default model bindings", async () => {
-    const user = userEvent.setup();
-
+  it("keeps connection drafts while saving another use and clears credentials after address changes", async () => {
     renderPanel();
-
-    await screen.findByText("模型绑定");
-    expect(screen.queryByText("继承默认")).not.toBeInTheDocument();
-    expect(screen.getAllByLabelText("接入配置")).toHaveLength(2);
-
-    await user.selectOptions(screen.getAllByLabelText("接入配置")[1], "2");
-
-    await waitFor(
-      () =>
-        expect(mockAiBindingUpsert.mock.calls[0]?.[0]).toEqual({
-          capability: "image_default",
-          useDefault: false,
-          profileId: 2,
-          model: undefined,
-        }),
-      { timeout: 1500 },
-    );
+    await screen.findByRole("button", {name:"添加服务商"});
+    fireEvent.click(screen.getAllByRole("button", {name:"编辑连接与模型"})[0]);
+    fireEvent.change(screen.getByLabelText("连接名称"), {target:{value:"未保存名称"}});
+    choose(screen.getByLabelText("图片默认模型"), "Gemini / gemini-2.5-flash");
+    await waitFor(()=>expect(mockAiBindingUpsert).toHaveBeenCalled());
+    expect(screen.getByLabelText("连接名称")).toHaveValue("未保存名称");
+    fireEvent.change(screen.getByLabelText("服务地址"), {target:{value:"https://other.test/v1"}});
+    expect(screen.getByRole("button", {name:"保存连接"})).toBeDisabled();
   });
 
-  it("updates AI execution concurrency from the scheduling card", async () => {
-    const user = userEvent.setup();
-
+  it("offers assistant following and explicit closing without model overrides", async () => {
     renderPanel();
+    expect(await screen.findByLabelText("助手对话")).toHaveValue("follow");
+    expect(screen.queryByPlaceholderText("留空则使用配置默认模型")).toBeNull();
+    choose(screen.getByLabelText("助手对话"), "关闭");
+    await waitFor(()=>expect(mockAiBindingUpsert).toHaveBeenCalledWith({capability:"assistant_default",useDefault:false,profileId:null}));
+  });
 
-    await screen.findByText("AI 调度");
-    await user.click(screen.getByRole("button", { name: "3 并行" }));
-
-    await waitFor(() =>
-      expect(mockAiExecutionSettingsUpsert).toHaveBeenCalledWith(
-        { maxConcurrency: 3 },
-        expect.anything(),
-      ),
-    );
+  it("updates concurrency in advanced settings", async () => {
+    renderPanel();
+    choose(await screen.findByLabelText("并发任务"), "3 个任务");
+    await waitFor(()=>expect(mockAiExecutionSettingsUpsert).toHaveBeenCalledWith({maxConcurrency:3}));
   });
 
   it("saves a custom proxy and refreshes the displayed setting", async () => {
@@ -388,7 +370,7 @@ describe("AiSettingsPanel", () => {
 
     const mode = await screen.findByLabelText("连接方式");
     expect(mode).toHaveValue("system");
-    await user.selectOptions(mode, "custom");
+    choose(mode, "自定义代理");
     await user.type(screen.getByLabelText("代理地址"), "http://127.0.0.1:7890");
     await user.click(screen.getByRole("button", { name: "保存连接方式" }));
 
@@ -408,7 +390,7 @@ describe("AiSettingsPanel", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await user.selectOptions(await screen.findByLabelText("连接方式"), "custom");
+    choose(await screen.findByLabelText("连接方式"), "自定义代理");
     await user.type(screen.getByLabelText("代理地址"), "http://127.0.0.1:7890");
     await user.type(screen.getByLabelText("代理用户名（可选）"), "proxy-user");
     await user.type(screen.getByLabelText("代理密码（可选）"), "proxy-secret");
@@ -493,7 +475,7 @@ describe("AiSettingsPanel", () => {
     });
     renderPanel();
 
-    await user.selectOptions(await screen.findByLabelText("连接方式"), "custom");
+    choose(await screen.findByLabelText("连接方式"), "自定义代理");
     await user.type(screen.getByLabelText("代理地址"), "http://proxy-user:proxy-secret@127.0.0.1:7890");
     await user.click(screen.getByRole("button", { name: "保存连接方式" }));
 
@@ -515,14 +497,14 @@ describe("AiSettingsPanel", () => {
 
     const mode = await screen.findByLabelText("连接方式");
     expect(screen.getByLabelText("代理地址")).toHaveValue("http://127.0.0.1:7890");
-    await user.selectOptions(mode, "system");
+    choose(mode, "系统代理（默认）");
     expect(screen.queryByLabelText("代理地址")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "保存连接方式" }));
     await waitFor(() => expect(mockAiNetworkSettingsUpsert).toHaveBeenCalledWith(
       { mode: "system", proxyUrl: null },
     ));
     await waitFor(() => expect(screen.getByRole("button", { name: "保存连接方式" })).toBeDisabled());
-    await user.selectOptions(mode, "direct");
+    choose(mode, "直连");
     expect(screen.queryByLabelText("代理地址")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "保存连接方式" }));
     await waitFor(() => expect(mockAiNetworkSettingsUpsert).toHaveBeenLastCalledWith(
@@ -535,7 +517,7 @@ describe("AiSettingsPanel", () => {
     mockAiNetworkSettingsUpsert.mockRejectedValueOnce(new Error("代理地址无效"));
     renderPanel();
 
-    await user.selectOptions(await screen.findByLabelText("连接方式"), "custom");
+    choose(await screen.findByLabelText("连接方式"), "自定义代理");
     await user.type(screen.getByLabelText("代理地址"), "socks5://127.0.0.1:7890");
     await user.click(screen.getByRole("button", { name: "保存连接方式" }));
 
@@ -553,9 +535,15 @@ describe("AiSettingsPanel", () => {
 
     renderPanel("rewrite");
 
-    await screen.findByText("AI 技能");
-    await user.click(screen.getByRole("button", { name: "新增技能" }));
-    await user.type(await screen.findByLabelText("技能名称"), "翻译成英文");
+    await screen.findByText("编辑器快捷操作");
+    await user.click(screen.getByRole("button", { name: "新增操作" }));
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "自动", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "翻译", exact: true }));
+    expect(screen.getByRole("button", { name: "翻译", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await user.type(await screen.findByLabelText("操作名称"), "翻译成英文");
+    expect(screen.getByText("有未保存的更改")).toBeVisible();
+    expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
     await user.type(
       screen.getByPlaceholderText("比如：请保持原意，把这段文字翻译成自然、专业的英文。"),
       "请翻译成自然英文",
@@ -567,7 +555,7 @@ describe("AiSettingsPanel", () => {
         {
           id: undefined,
           name: "翻译成英文",
-          icon: "",
+          icon: "trans",
           description: "",
           prompt: "请翻译成自然英文",
           resultMode: "modify",
@@ -582,21 +570,21 @@ describe("AiSettingsPanel", () => {
     );
   });
 
-  it("shows the failed test detail on the hoverable error badge", async () => {
+  it("keeps the only fallback selectable when image actions invalidate a text-only model", async () => {
     const user = userEvent.setup();
-    mockEnqueueAndWait.mockResolvedValueOnce({
-      status: "failed",
-      errorMessage: "上游服务返回 401",
-    });
-
-    renderPanel();
-
-    await screen.findByRole("heading", { name: "AI 模型配置" });
-    await user.click(screen.getByRole("button", { name: /OpenAI Prod/ }));
-    await user.click(await screen.findByRole("button", { name: "测试" }));
-
-    const failedBadge = await screen.findByText("failed");
-    await waitFor(() => expect(failedBadge).toHaveAttribute("title", "上游服务返回 401"));
+    aiSettingsSnapshot.profiles = [{ ...aiSettingsSnapshot.profiles[0], supportsImage: false }];
+    renderPanel("rewrite");
+    await user.click(await screen.findByRole("button", { name: "新增操作" }));
+    await user.type(screen.getByLabelText("操作名称"), "提取要点");
+    await user.type(screen.getByPlaceholderText(/比如：请保持原意/), "总结");
+    const model = screen.getByRole("combobox", { name: "操作模型" });
+    choose(model, "OpenAI Prod / gpt-5.4-mini");
+    await user.click(screen.getByLabelText("显示在图片菜单"));
+    expect(model).toHaveTextContent("原模型不可用");
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    choose(model, "使用默认模型");
+    expect(model).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
   });
 
   it("disables new AI skills after the saved skill limit", async () => {
@@ -619,9 +607,9 @@ describe("AiSettingsPanel", () => {
 
     renderPanel("rewrite");
 
-    await screen.findByText("24/24 个技能");
-    expect(screen.getByRole("button", { name: "新增技能" })).toBeDisabled();
-    expect(screen.getByText(/已达到 24 个技能上限/)).toBeInTheDocument();
+    await screen.findByText("24/24 个操作");
+    expect(screen.getByRole("button", { name: "新增操作" })).toBeDisabled();
+    expect(screen.getByText(/已达到 24 个操作上限/)).toBeInTheDocument();
   });
 
   it("keeps an Editor Skill disclosure inert while closing and restores trigger focus", async () => {
@@ -651,7 +639,7 @@ describe("AiSettingsPanel", () => {
     await screen.findByText("提炼摘要");
     const trigger = screen.getByRole("button", { name: "展开" });
     await user.click(trigger);
-    const nameInput = await screen.findByLabelText("技能名称");
+    const nameInput = await screen.findByLabelText("操作名称");
     nameInput.focus();
     vi.useFakeTimers();
 

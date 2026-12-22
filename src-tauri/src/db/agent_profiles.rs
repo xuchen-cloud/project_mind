@@ -230,7 +230,9 @@ mod tests {
             supports_text, supports_image, supports_file, enabled, created_at, updated_at)
             VALUES (?1,'openai_compatible','https://fixture.invalid/v1',?2,?3,?4,?5,?6,1,0,0,1,'created','updated')",
             params![name,key.ciphertext_b64,key.nonce_b64,key.salt_b64,key.last4,format!("model-{name}")]).unwrap();
-        db.conn.last_insert_rowid()
+        let id=db.conn.last_insert_rowid();
+        db.ensure_ai_provider_groups().unwrap();
+        id
     }
 
     fn default_profile(db: &Database, id: i64, model: Option<&str>) {
@@ -276,11 +278,11 @@ mod tests {
         for (sql, code) in [
             ("UPDATE ai_provider_profiles SET enabled=0", ErrorCode::ProfileUnavailable),
             ("UPDATE ai_provider_profiles SET enabled=1,supports_text=0", ErrorCode::ToolCallUnsupported),
-            ("UPDATE ai_provider_profiles SET supports_text=1,provider_family='gemini_compatible'", ErrorCode::ToolCallUnsupported),
-            ("UPDATE ai_provider_profiles SET provider_family='openai_compatible',default_model=''", ErrorCode::ProfileUnavailable),
-            ("UPDATE ai_provider_profiles SET default_model='model',api_key_ciphertext=''", ErrorCode::ProfileUnavailable),
+            ("UPDATE ai_provider_profiles SET supports_text=1; UPDATE ai_providers SET provider_family='gemini_compatible'", ErrorCode::ToolCallUnsupported),
+            ("UPDATE ai_provider_profiles SET default_model=''; UPDATE ai_providers SET provider_family='openai_compatible'", ErrorCode::ProfileUnavailable),
+            ("UPDATE ai_providers SET api_key_ciphertext=''", ErrorCode::ProfileUnavailable),
         ] {
-            db.conn.execute(sql, []).unwrap();
+            db.conn.execute_batch(sql).unwrap();
             assert_eq!(error_code(&db, Some(id)), code);
             assert_eq!(error_code(&db, None), code);
         }
@@ -320,11 +322,11 @@ mod tests {
         );
         let mut previous = original;
         for sql in [
-            "UPDATE ai_provider_profiles SET base_url='https://changed.invalid/v1'",
+            "UPDATE ai_providers SET base_url='https://changed.invalid/v1'",
             "UPDATE ai_provider_profiles SET default_model='changed-model'",
             "UPDATE ai_capability_bindings SET model='new-binding-model'",
         ] {
-            db.conn.execute(sql, []).unwrap();
+            db.conn.execute_batch(sql).unwrap();
             let next = db.agent_resolve_profile(None).unwrap().fingerprint;
             assert_ne!(next, previous);
             assert!(!db.agent_profile_verified(&next).unwrap());
@@ -332,7 +334,7 @@ mod tests {
             previous = next;
         }
         let key = secret_crypto::encrypt_secret("replacement-key", "fixture-password").unwrap();
-        db.conn.execute("UPDATE ai_provider_profiles SET api_key_ciphertext=?1,api_key_nonce=?2,api_key_salt=?3", params![key.ciphertext_b64,key.nonce_b64,key.salt_b64]).unwrap();
+        db.conn.execute("UPDATE ai_providers SET api_key_ciphertext=?1,api_key_nonce=?2,api_key_salt=?3", params![key.ciphertext_b64,key.nonce_b64,key.salt_b64]).unwrap();
         let changed = db.agent_resolve_profile(None).unwrap().fingerprint;
         assert_ne!(changed, previous);
         assert!(!db.agent_profile_verified(&changed).unwrap());

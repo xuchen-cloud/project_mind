@@ -4,7 +4,6 @@ import os from 'node:os';
 import { access, lstat, realpath, readdir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { Context } from '@deepseek-ai/cordis';
 import SkillRegistry from '@deepseek-ai/dsh-skill';
 import * as filesystem from '@deepseek-ai/dsh-skill-filesystem';
@@ -292,7 +291,7 @@ async function serveCatalog() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export async function runSkillsCli() {
   try {
     const args = process.argv.slice(2);
     if (args.length === 1 && args[0] === '--serve') { await serveCatalog(); }
@@ -311,3 +310,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 1;
   }
 }
+
+if (import.meta.main) await runSkillsCli();

@@ -8,7 +8,7 @@ import {
   type AppUpdate,
   type AppUpdaterClient,
 } from "../../services/appUpdater";
-import { Button } from "../../ui/components";
+import { Button, SectionHeader } from "../../ui/components";
 
 interface UpdateSettingsPanelProps {
   updater?: AppUpdaterClient;
@@ -88,16 +88,10 @@ export function UpdateSettingsPanel({ updater = tauriAppUpdater }: UpdateSetting
   };
 
   return (
-    <div className="grid gap-5" data-testid="update-settings-panel">
-      <div className="grid gap-1">
-        <h2 className="text-title font-semibold text-text">应用更新</h2>
-        <p className="text-body leading-6 text-text-soft">
-          从 ProjectMind 的 Beta 发布通道获取经过签名的桌面更新。
-        </p>
-      </div>
-
-      <div className="grid gap-3 rounded-[var(--radius-8)] border border-border bg-bg p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="settings-stack" data-testid="update-settings-panel">
+      <SectionHeader title="应用更新" description="检查并安装 ProjectMind 测试版更新。安装后应用会重新启动。" />
+      <div className="settings-block">
+        <div className="settings-row">
           <div className="grid gap-1">
             <p className="text-body font-medium text-text">
               {currentVersion
@@ -106,11 +100,12 @@ export function UpdateSettingsPanel({ updater = tauriAppUpdater }: UpdateSetting
                   ? "当前版本读取失败"
                   : "正在读取当前版本…"}
             </p>
-            <p className="text-ui text-text-soft">更新不会删除或移动现有 Workspace。</p>
+            <p className="text-ui text-text-soft">更新会保留现有工作区和文件。</p>
           </div>
           <Button
             type="button"
             size="sm"
+            variant="secondary"
             leadingIcon={<RefreshCw size={14} />}
             disabled={checking}
             onClick={() => void handleCheck()}
@@ -140,7 +135,7 @@ export function UpdateSettingsPanel({ updater = tauriAppUpdater }: UpdateSetting
             <div>
               <Button
                 type="button"
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 leadingIcon={<Download size={14} />}
                 disabled={installing || installed}

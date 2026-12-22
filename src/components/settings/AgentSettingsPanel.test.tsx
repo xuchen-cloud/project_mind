@@ -26,7 +26,7 @@ beforeEach(() => {
 async function ready() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><AgentSettingsPanel open /></QueryClientProvider>);
-  await waitFor(() => expect(screen.getByRole("checkbox", { name: "启用工作区助手" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "启用资料自动整理" })).toBeEnabled());
   return view;
 }
 
@@ -40,10 +40,12 @@ it("saves workspace controls with a revision baseline and publishes them to open
     await ready();
     expect(api.settingsGet).toHaveBeenCalledWith(binding, { kind: "workspace" });
     expect(screen.queryByRole("button", { name: "验证工具能力" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("checkbox", { name: "启用工作区助手" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "启用资料自动整理" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(binding, { ...settings, enabled: true, overviewTimezone: "Asia/Shanghai", revision: 1 }));
     expect(api.settingsUpdate).toHaveBeenCalledWith(binding, { settings: { ...settings, enabled: true, overviewTimezone: "Asia/Shanghai" }, expectedRevision: 0 });
-    fireEvent.change(screen.getByRole("combobox", { name: "执行模式" }), { target: { value: "read_only" } });
+    await userEvent.click(screen.getByText("高级设置 · 命令行执行权限"));
+    await userEvent.click(screen.getByRole("combobox", { name: "执行模式" }));
+    await userEvent.click(screen.getByRole("option", { name: "仅讨论，不修改内容" }));
     await waitFor(() => expect(api.settingsUpdate).toHaveBeenLastCalledWith(binding, { settings: { ...settings, enabled: true, overviewTimezone: "Asia/Shanghai", executionMode: "read_only", revision: 1 }, expectedRevision: 1 }));
   } finally { stop(); timezone.mockRestore(); }
 });
@@ -54,7 +56,9 @@ it("keeps a rejected settings change out of other conversations and retains the 
   const onSaved = vi.fn(); const stop = subscribeAgentSettings(onSaved);
   try {
     await ready();
-    fireEvent.change(screen.getByRole("combobox", { name: "执行模式" }), { target: { value: "collaborate" } });
+    await userEvent.click(screen.getByText("高级设置 · 命令行执行权限"));
+    await userEvent.click(screen.getByRole("combobox", { name: "执行模式" }));
+    await userEvent.click(screen.getByRole("option", { name: "允许直接修改" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("助手设置已变化");
     expect(screen.getByRole("combobox", { name: "执行模式" })).toHaveValue("review");
     expect(onSaved).not.toHaveBeenCalled();
@@ -64,10 +68,26 @@ it("keeps a rejected settings change out of other conversations and retains the 
 it("moves schedule persistence to workspace settings and keeps an existing UTC choice", async () => {
   api.settingsGet.mockResolvedValue({ ...settings, revision: 2 });
   await ready();
-  fireEvent.change(screen.getByRole("combobox", { name: "维护频率" }), { target: { value: "48" } });
-  await userEvent.click(screen.getByRole("button", { name: "保存维护设置" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "维护频率" }));
+    await userEvent.click(screen.getByRole("option", { name: "每 48 小时" }));
+  await userEvent.click(screen.getByRole("button", { name: "保存时间" }));
   expect(api.settingsUpdate).toHaveBeenCalledWith(binding, { settings: { ...settings, revision: 2, overviewIntervalHours: 48 }, expectedRevision: 2 });
-  expect(await screen.findByText("维护设置已保存")).toBeInTheDocument();
+  expect(await screen.findByText("整理时间已保存")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "模型设置" }));
   expect(api.openSettings).toHaveBeenCalledWith("ai-models");
+});
+
+it("keeps a time draft separate from the immediate workspace switch", async () => {
+  await ready();
+  fireEvent.change(screen.getByLabelText("维护时刻"), { target: { value: "09:30" } });
+  await userEvent.click(screen.getByRole("checkbox", { name: "启用资料自动整理" }));
+  expect(await screen.findByText("已自动保存")).toBeInTheDocument();
+  expect(api.settingsUpdate.mock.calls[0][1].settings.overviewLocalTime).toBe("03:00");
+  expect(screen.getByLabelText("维护时刻")).toHaveValue("09:30");
+  expect(screen.getByText("有未保存的更改")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "保存时间" }));
+  await screen.findByText("整理时间已保存");
+  expect(api.settingsUpdate.mock.calls[1][1]).toMatchObject({
+    expectedRevision: 1, settings: { enabled: true, overviewLocalTime: "09:30" },
+  });
 });

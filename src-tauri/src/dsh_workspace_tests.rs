@@ -44,7 +44,7 @@ fn uncached_passwordless_migration_reopens_with_repaired_default_and_skips_locke
         api_key: Some("legacy-candidate-key".into()),
         ..default_input.clone()
     };
-    let candidate = db.ai_profile_upsert(candidate_input.clone()).unwrap();
+    let mut candidate = db.ai_profile_upsert(candidate_input.clone()).unwrap();
     candidate_input.id = Some(candidate.id);
     db.ai_binding_upsert(AiCapabilityBindingUpsertInput {
         capability: "default".into(),
@@ -164,6 +164,8 @@ fn uncached_passwordless_migration_reopens_with_repaired_default_and_skips_locke
         .iter()
         .find(|p| p.id == candidate.id)
         .unwrap();
+    assert!(candidate.key_readable && !retained.key_readable);
+    candidate.key_readable = false;
     assert_eq!(
         serde_json::to_value(retained).unwrap(),
         serde_json::to_value(&candidate).unwrap(),
@@ -239,6 +241,20 @@ fn workspace_identity_uses_workspace_directory_and_registered_project_file_owner
     let project = db.project_create(crate::models::ProjectCreateInput {
         name: "Registered".into(), summary: None, status: None,
     }).unwrap();
+    assert_eq!(identity.startup_contexts(&identity).len(), 1);
+    let mut target = identity.clone();
+    target.context = AssistantContext::Project(ProjectContext {
+        id: project.id, name: project.name.clone(), directory: project.root_path.clone().into(),
+    });
+    assert_eq!(identity.startup_contexts(&target), vec![identity.context_message(), target.context_message()]);
+    let message = Configuration::from_database(identity.clone(), &db).unwrap().message();
+    assert!(message["defaultModel"].is_null());
+    assert_eq!(message["providers"], serde_json::json!([]));
+    let state = DshAssistantState::default();
+    assert!(state.authorize_catalog(0, "session/prompt").is_ok());
+    state.catalog_changed();
+    assert!(state.authorize_catalog(0, "session/prompt").is_err());
+    assert!(state.authorize_catalog(0, "session/list").is_ok());
     let file = std::path::Path::new(&project.root_path).join("file.txt");
     std::fs::write(&file, "registered Project content").unwrap();
     let binding = crate::agent::models::WorkspaceBinding {

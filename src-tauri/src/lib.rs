@@ -1,3 +1,4 @@
+mod provider_models;
 mod file_working_commands;
 mod file_working;
 pub mod agent;
@@ -1468,8 +1469,8 @@ fn document_delete(
 }
 
 #[tauri::command]
-fn ai_settings_get(state: State<'_, AppState>) -> CommandResult<AiSettingsSnapshot> {
-    with_db(state, |db| db.ai_settings_get())
+async fn ai_settings_get(state: State<'_, AppState>) -> CommandResult<AiSettingsSnapshot> {
+    with_db_async(state.app_handle.clone(), Database::ai_settings_get).await
 }
 
 #[tauri::command]
@@ -1485,24 +1486,44 @@ fn rich_text_style_upsert(
     with_db(state, |db| db.rich_text_style_upsert(input))
 }
 
-#[tauri::command]
-fn ai_profile_upsert(
+async fn update_ai_catalog<T: Send + 'static>(
     state: State<'_, AppState>,
-    input: AiProviderProfileUpsertInput,
-) -> CommandResult<AiProviderProfileRecord> {
-    let result = with_db(state, |db| db.ai_profile_upsert(input));
-    if result.is_ok() { overview_maintenance::wake(); }
-    result
+    save: impl FnOnce(&mut Database) -> Result<T> + Send + 'static,
+) -> CommandResult<T> {
+    let app = state.app_handle.clone();
+    let value = with_db_async(app.clone(), move |db| {
+        let value = save(db)?;
+        // Publish under the DB lock so a concurrent host boot cannot miss the write.
+        app.state::<dsh_assistant::DshAssistantState>().catalog_changed();
+        Ok(value)
+    })
+    .await?;
+    overview_maintenance::wake();
+    Ok(value)
 }
 
 #[tauri::command]
-fn ai_profile_delete(
+async fn ai_profile_upsert(
+    state: State<'_, AppState>,
+    input: AiProviderProfileUpsertInput,
+) -> CommandResult<AiProviderProfileRecord> {
+    update_ai_catalog(state, move |db| db.ai_profile_upsert(input)).await
+}
+
+#[tauri::command]
+async fn ai_provider_save(
+    state: State<'_, AppState>,
+    input: models::AiProviderSaveInput,
+) -> CommandResult<AiSettingsSnapshot> {
+    update_ai_catalog(state, move |db| db.ai_provider_save(input)).await
+}
+
+#[tauri::command]
+async fn ai_profile_delete(
     state: State<'_, AppState>,
     input: AiProviderProfileDeleteInput,
 ) -> CommandResult<AiSettingsSnapshot> {
-    let result = with_db(state, |db| db.ai_profile_delete(input));
-    if result.is_ok() { overview_maintenance::wake(); }
-    result
+    update_ai_catalog(state, move |db| db.ai_profile_delete(input)).await
 }
 
 #[tauri::command]
@@ -1514,13 +1535,11 @@ fn ai_profile_test(
 }
 
 #[tauri::command]
-fn ai_binding_upsert(
+async fn ai_binding_upsert(
     state: State<'_, AppState>,
     input: AiCapabilityBindingUpsertInput,
 ) -> CommandResult<AiCapabilityBindingRecord> {
-    let result = with_db(state, |db| db.ai_binding_upsert(input));
-    if result.is_ok() { overview_maintenance::wake(); }
-    result
+    update_ai_catalog(state, move |db| db.ai_binding_upsert(input)).await
 }
 
 #[tauri::command]
@@ -1605,11 +1624,11 @@ fn ai_jobs_list_active(
 }
 
 #[tauri::command]
-fn ai_network_settings_upsert(
+async fn ai_network_settings_upsert(
     state: State<'_, AppState>,
     input: models::AiNetworkSettingsUpsertInput,
 ) -> CommandResult<models::AiNetworkSettings> {
-    with_db(state, |db| db.ai_network_settings_upsert(input))
+    update_ai_catalog(state, move |db| db.ai_network_settings_upsert(input)).await
 }
 
 #[tauri::command]
@@ -2103,6 +2122,8 @@ pub fn run() {
             rich_text_style_get,
             rich_text_style_upsert,
             ai_profile_upsert,
+            ai_provider_save,
+            provider_models::ai_provider_models,
             ai_profile_delete,
             ai_profile_test,
             ai_binding_upsert,

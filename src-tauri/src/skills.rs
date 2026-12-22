@@ -175,7 +175,7 @@ async fn run_catalog(
     management: Option<(&str, SkillAction)>,
 ) -> Result<SkillCatalog, String> {
     let context = CatalogContext::resolve(app, project_id)?;
-    let mut command = assistant_script_command(app, "skills.mjs")?;
+    let mut command = assistant_script_command(app, "skills-entry.mjs")?;
     configure_catalog_command(&mut command, &context, management);
     context.verify(&CatalogContext::resolve(app, project_id)?)?;
     let result = read_catalog(command).await;
@@ -192,13 +192,14 @@ struct CatalogWorker {
     last_used: tokio::time::Instant,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+    stderr_task: tokio::task::JoinHandle<Vec<u8>>,
 }
 impl CatalogWorker {
     fn spawn(mut command: Command) -> Result<Self, String> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(0x08000000);
@@ -207,7 +208,21 @@ impl CatalogWorker {
             .map_err(|error| format!("无法启动 Skills 目录进程: {error}"))?;
         let input = child.stdin.take().ok_or("Skills 输入不可用")?;
         let output = BufReader::new(child.stdout.take().ok_or("Skills 输出不可用")?);
+        let mut stderr = child.stderr.take().ok_or("Skills 错误输出不可用")?;
+        let stderr_task = tokio::spawn(async move {
+            let mut retained = Vec::new();
+            let mut chunk = [0u8; 2048];
+            while let Ok(count) = stderr.read(&mut chunk).await {
+                if count == 0 {
+                    break;
+                }
+                let remaining = 8192usize.saturating_sub(retained.len());
+                retained.extend_from_slice(&chunk[..count.min(remaining)]);
+            }
+            retained
+        });
         Ok(Self {
+            stderr_task,
             child,
             epoch: catalog_epoch().load(std::sync::atomic::Ordering::SeqCst),
             last_used: tokio::time::Instant::now(),
@@ -227,11 +242,14 @@ impl CatalogWorker {
             .map_err(|e| format!("无法回收 Skills 目录进程: {e}"))?;
         Ok(())
     }
+
     async fn read(
         &mut self,
         context: &CatalogContext,
         refresh: bool,
     ) -> Result<SkillCatalog, String> {
+        let started = std::time::Instant::now();
+        let request = format!("{:016x}", rand::random::<u64>());
         let mut frame = serde_json::to_vec(&serde_json::json!({
             "cwd":context.cwd, "userData":context.user_data, "refresh":refresh
         }))
@@ -251,7 +269,18 @@ impl CatalogWorker {
             .map_err(|error| error.to_string())?
             == 0
         {
-            return Err("Skills 目录进程已退出".into());
+            let status = self.child.wait().await.map_err(|_| "Skills 目录退出状态不可用")?;
+            let stderr = (&mut self.stderr_task).await.unwrap_or_default();
+            let diagnostic = String::from_utf8_lossy(&stderr);
+            let category = if diagnostic.contains("ERR_MODULE_NOT_FOUND") || diagnostic.contains("MODULE_NOT_FOUND") {
+                "运行资源缺失"
+            } else if diagnostic.contains("SyntaxError") { "脚本语法错误" }
+            else if diagnostic.contains("EACCES") || diagnostic.contains("EPERM") { "访问被拒绝" }
+            else if stderr.is_empty() { "空响应" } else { "运行时错误" };
+            let code = status.code().map(|code| code.to_string()).unwrap_or_else(|| "signal".into());
+            let classification = match category { "运行资源缺失" => "RESOURCE_MISSING", "脚本语法错误" => "SCRIPT_SYNTAX", "访问被拒绝" => "ACCESS_DENIED", "空响应" => "EMPTY_RESPONSE", _ => "RUNTIME_ERROR" };
+            let metadata = serde_json::json!({"category":classification,"stage":"await-response","appVersion":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"processStatus":code,"elapsedMs":started.elapsed().as_millis(),"requestId":request});
+            return Err(format!("助手技能包目录进程提前退出：{category}（退出码：{code}）\nMIND_SKILLS_DIAGNOSTIC:{metadata}"));
         }
         if line.len() > LIMIT {
             return Err("Skills 目录超过响应预算".into());
@@ -444,7 +473,7 @@ async fn shared_catalog(
         stop_worker(&mut worker).await?;
     }
     if worker.is_none() {
-        let mut command = assistant_script_command(app, "skills.mjs")?;
+        let mut command = assistant_script_command(app, "skills-entry.mjs")?;
         command.arg("--serve");
         *worker = Some(CatalogWorker::spawn(command)?);
         start_idle_reaper();
@@ -514,7 +543,7 @@ pub(crate) async fn skills_import(
     archive_path: String,
 ) -> Result<SkillCatalog, String> {
     let context = CatalogContext::resolve(&app, project_id)?;
-    let mut command = assistant_script_command(&app, "skills.mjs")?;
+    let mut command = assistant_script_command(&app, "skills-entry.mjs")?;
     configure_catalog_command(&mut command, &context, None);
     command.arg("--import").arg(archive_path);
     context.verify(&CatalogContext::resolve(&app, project_id)?)?;
@@ -532,6 +561,24 @@ mod tests {
     fn lifecycle_test_lock() -> &'static tokio::sync::Mutex<()> {
         static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
+    #[tokio::test]
+    async fn shared_worker_drains_large_stderr_and_redacts_exit() {
+        let node = crate::dsh_assistant::development_node(if cfg!(windows) { "node.exe" } else { "node" }).unwrap();
+        let mut command = Command::new(node);
+        command.args(["--eval", "process.stdin.once('data',()=>{process.stderr.write('ERR_MODULE_NOT_FOUND secret-token /private/sensitive '+ 'x'.repeat(128*1024),()=>process.exit(17));})"]);
+        let mut worker = CatalogWorker::spawn(command).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let context = CatalogContext { workspace:None, cwd:root.path().into(), user_data:root.path().into() };
+        let error = tokio::time::timeout(Duration::from_secs(5), worker.read(&context,false)).await.unwrap().unwrap_err();
+        assert!(error.contains("运行资源缺失"));
+        assert!(error.contains("17"));
+        assert!(error.contains("RESOURCE_MISSING"));
+        assert!(!error.contains("secret-token"));
+        assert!(!error.contains("/private/sensitive"));
+        assert!(!error.contains("ERR_MODULE_NOT_FOUND"));
+        assert!(error.len()<1024);
     }
 
     #[tokio::test]
@@ -696,7 +743,6 @@ mod tests {
         #[cfg(unix)]
         assert!(!std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
-            .stderr(Stdio::null())
             .status()
             .unwrap()
             .success());
@@ -715,7 +761,6 @@ mod tests {
         #[cfg(unix)]
         assert!(!std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
-            .stderr(Stdio::null())
             .status()
             .unwrap()
             .success());
@@ -734,7 +779,6 @@ mod tests {
         #[cfg(unix)]
         assert!(!std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
-            .stderr(Stdio::null())
             .status()
             .unwrap()
             .success());
@@ -770,7 +814,6 @@ mod tests {
         #[cfg(unix)]
         assert!(!std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
-            .stderr(Stdio::null())
             .status()
             .unwrap()
             .success());

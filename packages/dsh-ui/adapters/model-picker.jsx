@@ -5,7 +5,7 @@ import { installScrollEdges } from './scroll-edges.mjs';
 const selectionId = selection => selection ? JSON.stringify([selection.provider, selection.model]) : undefined;
 
 /** Occupies the original composer's model seat; all mutations address its Session. */
-export function ModelPicker({ sessionId, locked, useProjection, loadCatalog, selectModel, openModelSettings }) {
+export function ModelPicker({ sessionId, locked, useProjection, loadCatalog, selectModel, openModelSettings, setModelBlock }) {
   const projection = useProjection('modelSelection');
   const [catalog, setCatalog] = useState(null);
   const [open, setOpen] = useState(false);
@@ -14,6 +14,8 @@ export function ModelPicker({ sessionId, locked, useProjection, loadCatalog, sel
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const lifetime = useRef(null);
+  const blockSetter = useRef(setModelBlock);
+  blockSetter.current = setModelBlock;
   const menuClass = `mind-model-menu-${useId().replace(/:/g, "")}`;
 
   useEffect(() => {
@@ -38,19 +40,26 @@ export function ModelPicker({ sessionId, locked, useProjection, loadCatalog, sel
     if (viewport) return installScrollEdges(viewport);
   }, [open, menuClass, catalog, error, loading]);
 
-  const current = projection?.next ?? catalog?.default ?? projection?.lastUsed;
+  const current = projection?.next ?? catalog?.default;
   const group = catalog?.groups.find(value => value.id === current?.provider);
   const model = group?.models.find(value => value.id === current?.model);
-  const label = model?.name || current?.model || (loading ? '读取模型…' : '选择模型');
+  const hasDefault = catalog?.default && catalog.default.provider !== 'mind-unconfigured';
+  const unconfigured = !current || current.provider === 'mind-unconfigured';
+  const label = loading ? '读取模型…' : unconfigured ? '未选择模型' : model?.name || current?.model;
+  const hasModels = catalog?.groups.some(provider => provider.models.length);
+  const blockReason = loading ? '正在读取模型，可先编写草稿' : saving ? '正在保存模型选择，请稍候' : error ? `模型读取或切换失败：${error}` : !hasModels ? '没有可用模型，请先管理模型' : !model ? unconfigured ? '尚未选择默认模型，请选择本次会话的模型' : '当前模型已不可用，请重新选择' : null;
+  useEffect(() => { blockSetter.current?.(blockReason); }, [blockReason, sessionId]);
+  useEffect(() => { const clear = blockSetter.current; return () => clear?.(null); }, [sessionId]);
   const title = `${group?.name ? `${group.name} · ` : ''}${label}`;
   const unavailable = catalog && current && !model;
   const items = [];
-  if (unavailable) items.push({ id: 'unavailable', label: <span role="alert">当前模型已不可用，请选择其他模型</span>, disabled: true });
+  if (!loading && !hasDefault) items.push({ type: 'label', id: 'no-default', text: '未指定助手默认模型，可为本会话选择模型' });
+  if (unavailable && !unconfigured) items.push({ id: 'unavailable', label: <span role="alert">当前模型已不可用，请选择其他模型</span>, disabled: true });
   if (loading) items.push({ type: 'label', id: 'loading', text: '正在读取可用模型…' });
   for (const provider of catalog?.groups ?? []) {
     if (!provider.models.length) continue;
     items.push({ type: 'label', id: provider.id, text: provider.name });
-    for (const option of provider.models) items.push({ id: selectionId({ provider: provider.id, model: option.id }), label: option.name || option.id, disabled: saving });
+    for (const option of provider.models) items.push({ id: selectionId({ provider: provider.id, model: option.id }), label: `${provider.name} / ${option.name || option.id}`, disabled: saving });
   }
   if (!loading && !catalog?.groups.some(provider => provider.models.length) && !error)
     items.push({ type: 'label', id: 'empty', text: '请先在模型设置中添加可用模型' });
@@ -79,7 +88,7 @@ export function ModelPicker({ sessionId, locked, useProjection, loadCatalog, sel
     onClose={() => setOpen(false)} side="top" align="end" portal
     listClassName={`mind-model-menu ${menuClass}`} footer={[{ id: 'settings', label: '管理模型…' }]}
     anchor={<button type="button" className="mind-model-trigger" aria-label={`选择模型：${label}`}
-      aria-haspopup="menu" aria-expanded={open} title={title} disabled={locked || saving}
+      aria-haspopup="menu" aria-expanded={open} title={blockReason ? `${title} · ${blockReason}` : title} disabled={locked || saving}
       onClick={() => setOpen(value => !value)}>
       <span className="mind-model-trigger__label">{saving ? '切换中…' : label}</span>
       <span className="mind-model-trigger__chevron" data-open={open} aria-hidden><IconChevronDownOutlineRegular /></span>

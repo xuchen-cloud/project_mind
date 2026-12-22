@@ -46,6 +46,7 @@ export async function installScheduledTasks(ctx, context, home) {
    try{
     await owner(task.sessionId);
     const resolved=await ctx.sessionController.resolveAgent(task.sessionId);if('error'in resolved)throw resolved.error;
+    ctx.mindModelAvailability?.(resolved.agent);
     await owner(task.sessionId);
     if(closed)break;
     if(!task.pending){task.pending={at,message:createUserMessage({content:[{type:'text',text:`定时任务：${task.title}\n计划时间：${at}\n\n${task.prompt}`}],source:{kind:'schedule'}})};await save();}
@@ -72,6 +73,7 @@ export async function installScheduledTasks(ctx, context, home) {
    await ctx.agents.withoutInitiator(async()=>{
     await owner(task.sessionId);
     const resolved=await ctx.sessionController.resolveAgent(task.sessionId);if('error'in resolved)throw resolved.error;
+    ctx.mindModelAvailability?.(resolved.agent);
     await owner(task.sessionId);if(closed)throw new Error('Scheduled tasks are stopping');
     const inspection=await ctx.sessionController.inspect(task.sessionId);
     if(!inspection.events.some(event=>event.type==='user/message'&&event.data.id===messageId)){

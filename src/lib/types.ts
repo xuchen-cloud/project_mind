@@ -713,9 +713,12 @@ export type AiProviderFamily =
 
 export type AiCapability =
   | "default"
-  | "image_default";
+  | "image_default"
+  | "assistant_default";
 
 export interface AiProviderProfileRecord {
+  providerId?: number;
+  keyReadable?: boolean;
   id: number;
   name: string;
   providerFamily: AiProviderFamily;
@@ -870,7 +873,7 @@ export interface AiProfileTestResult {
 export interface AiCapabilityBindingUpsertInput {
   capability: AiCapability;
   useDefault: boolean;
-  profileId?: number;
+  profileId?: number | null;
   model?: string;
 }
 
@@ -903,4 +906,11 @@ export interface AiEditorSkillDeleteInput {
 
 export interface AiEditorSkillReorderInput {
   skillIds: string[];
+}
+
+export interface AiProviderSaveInput {
+ providerId?: number;
+ expectedModels?: Array<{id:number;updatedAt:string}>;
+ name: string; providerFamily: AiProviderFamily; baseUrl: string; apiKey?: string;
+ models: Array<{id?: number;defaultModel:string;supportsText:boolean;supportsImage:boolean;supportsFile:boolean;enabled:boolean}>;
 }

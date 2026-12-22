@@ -210,6 +210,8 @@ pub struct ContactRecord {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiProviderProfileRecord {
+    pub provider_id: i64,
+    pub key_readable: bool,
     pub id: i64,
     pub name: String,
     pub provider_family: String,
@@ -1134,4 +1136,25 @@ mod tests {
             other => panic!("expected answer question payload, got {other:?}"),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderSaveInput {
+    pub provider_id: Option<i64>,
+    pub name: String,
+    pub provider_family: String,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub models: Vec<AiProviderModelInput>,
+    pub expected_models: Option<Vec<AiProviderExpectedModel>>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderExpectedModel { pub id: i64, pub updated_at: String }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProviderModelInput {
+    pub id: Option<i64>, pub default_model: String,
+    pub supports_text: bool, pub supports_image: bool, pub supports_file: bool, pub enabled: bool,
 }

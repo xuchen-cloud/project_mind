@@ -138,7 +138,7 @@ fn initialize(
         capability: "default".into(),
         use_default: false,
         profile_id: Some(profile.id),
-        model: Some(resolved.model.clone()),
+        model: None,
     })?;
     // Resolved custom URLs may contain proxy credentials. The production write
     // API splits and encrypts those credentials using the new Workspace key.
@@ -199,23 +199,32 @@ fn fixture_copies_profile_from_readonly_snapshot_and_preserves_original() -> Res
     let qa_app_data = temporary.path().join("qa-app-data");
     let (metadata, paths) = create_passwordless_workspace(&source_root)?;
     let mut db = Database::open(&paths.db_path, &source_root, metadata.local_secret_key)?;
-    let profile = db.ai_profile_upsert(AiProviderProfileUpsertInput {
-        id: None,
+    let catalog = db.ai_provider_save(crate::models::AiProviderSaveInput {
+        provider_id: None,
+        expected_models: None,
         name: "fixture".into(),
         provider_family: "openai_compatible".into(),
         base_url: "http://localhost:12345/v1".into(),
         api_key: Some("fixture-credential".into()),
-        default_model: "profile-default".into(),
-        supports_text: true,
-        supports_image: false,
-        supports_file: true,
-        enabled: true,
+        models: ["profile-default", "general-binding-model"]
+            .into_iter()
+            .map(|model| crate::models::AiProviderModelInput {
+                id: None,
+                default_model: model.into(),
+                supports_text: true,
+                supports_image: false,
+                supports_file: true,
+                enabled: true,
+            })
+            .collect(),
     })?;
+    let selected = catalog.profiles.iter()
+        .find(|p| p.default_model == "general-binding-model").unwrap();
     db.ai_binding_upsert(AiCapabilityBindingUpsertInput {
         capability: "default".into(),
         use_default: false,
-        profile_id: Some(profile.id),
-        model: Some("general-binding-model".into()),
+        profile_id: Some(selected.id),
+        model: None,
     })?;
     db.ai_network_settings_upsert(AiNetworkSettingsUpsertInput {
         mode: crate::models::AiProxyMode::Direct,

@@ -39,7 +39,7 @@ export function bindingForCapability(
   return (
     snapshot.bindings.find((binding) => binding.capability === capability) ?? {
       capability,
-      useDefault: false,
+      useDefault: capability === "assistant_default",
       profileId: null,
       model: null,
       updatedAt: "",
@@ -61,11 +61,14 @@ export function isAiCapabilityConfigured(
 ) {
   if (!snapshot) return false;
   const binding = bindingForCapability(snapshot, capability);
-  const profile = findAiProfile(snapshot.profiles, binding.profileId);
+  const effectiveBinding = binding.useDefault ? bindingForCapability(snapshot, "default") : binding;
+  const profile = findAiProfile(snapshot.profiles, effectiveBinding.profileId);
   return Boolean(
     profile &&
       profile.enabled &&
       profile.hasStoredKey &&
+      profile.keyReadable !== false &&
+      (capability !== "assistant_default" || profile.providerFamily === "openai_compatible") &&
       profile.supportsText &&
       (capability !== "image_default" || profile.supportsImage),
   );

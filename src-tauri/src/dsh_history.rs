@@ -26,7 +26,7 @@ impl Drop for Preparing<'_> {
 
 const HISTORY_FINGERPRINT: &str = "history-only";
 
-fn resolve(app: &tauri::AppHandle, project_id: Option<i64>) -> Result<Identity, String> {
+pub(super) fn resolve(app: &tauri::AppHandle, project_id: Option<i64>) -> Result<Identity, String> {
     let state = app.state::<crate::AppState>();
     let current = crate::lock_mutex(&state.current_workspace);
     let runtime = current.as_ref().ok_or("请先打开工作区")?;
@@ -108,7 +108,7 @@ impl ScopedRuntimes {
             } else {
                 "workspace"
             };
-            let mut message = serde_json::json!({"type":"configure","historyOnly":true,"contexts":[host.context_message(),target.context_message()]});
+            let mut message = serde_json::json!({"type":"configure","historyOnly":true,"contexts":host.startup_contexts(&target)});
             message[scope_key] = host.context_message();
             let state = app.state::<DshAssistantState>();
             let mut process = state

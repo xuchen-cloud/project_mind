@@ -112,7 +112,8 @@ it("keeps a conflicting draft while explicitly re-reading the latest contact, ne
   await user.click(await screen.findByRole("button", { name: "编辑" }));
   expect(screen.getByRole("textbox", { name: "昵称" })).toHaveValue("CLI新昵称");
   await user.click(screen.getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(mocks.upsert.mock.calls[2][0].baseRevision).toBe(4));
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  expect(mocks.upsert).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the editor when a CLI change removes the contact from the active backend search", async () => {
