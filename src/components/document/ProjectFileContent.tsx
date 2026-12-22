@@ -616,6 +616,33 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       else publishWorkingSource(next);
     }
   }
+  async function archiveNow(signal: AbortSignal) {
+    const context = editorContext.current;
+    if (!context?.working || !editorFlush.current || editorReady.current !== editorIdentity(context)) {
+      throw new Error("编辑器尚未就绪，请稍后重试。");
+    }
+    await editorFlush.current();
+    if (signal.aborted) return;
+    const saved = latestLoaded.current;
+    if (!saved?.working || !isCurrentRenderer(context) || selectionRef.current !== undefined
+      || saved.working.sessionId !== context.working.sessionId || editorDirty.current) {
+      throw new Error("文件正在变化，请保存后重新核对。");
+    }
+    const status = await fileWorkingApi.archive(saved.binding, saved.object);
+    if (!isCurrentRenderer(saved) || selectionRef.current !== undefined) return;
+    if (!sameObject(status.object, saved.object) || status.pendingArchive
+      || status.revision !== saved.working.revision || status.contentHash !== saved.working.contentHash
+      || status.archivedVersionNumber < saved.working.archivedVersionNumber) {
+      throw new Error("返回的版本与已保存内容不符，请刷新后重新核对。");
+    }
+    acknowledgeWorkingStatus(saved, status);
+    if (!signal.aborted) {
+      const version = status.archivedVersionNumber;
+      useFeedbackStore.getState().pushToast(version === saved.working.archivedVersionNumber
+        ? { tone:"info", title:`内容未变化，保留 v${version}` }
+        : { tone:"success", title:`已保留 v${version}`, detail:saved.name });
+    }
+  }
   async function refresh() {
     setReading(true); setError(undefined);
     try {
@@ -662,7 +689,8 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       <FileVersionMenu label="文件查看版本" triggerLabel={selection === undefined ? (valid?.working ? "当前内容" : valid ? `v${valid.version}` : "版本") : `v${selection}`}
         versions={availableVersions.some(item => item.versionNumber === selection) || selection === undefined ? availableVersions : [...availableVersions, { id: String(selection), versionNumber: selection }]}
         selectedVersion={selection} includeLatest latestLabel={valid?.kind === "office" || valid?.kind === "markdown" ? "当前内容" : undefined} latestVersion={selection === undefined ? valid?.version : availableVersions.find(item => item.isCurrent)?.versionNumber}
-        visible={visible} onSelect={choose} />
+        visible={visible} onSelect={choose}
+        onArchive={selection === undefined && valid?.working && sameBinding(registeredBinding, editorBinding) ? archiveNow : undefined} />
       {valid?.kind === "html" ? <button type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</button> : null}
       {(valid?.kind === "office" || valid?.kind === "markdown") ? <span ref={setEditorToolbar} inert={!sameBinding(registeredBinding, editorBinding)} className="project-file-content__office-actions" /> : null}
       <button type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></button>
