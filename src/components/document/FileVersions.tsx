@@ -23,6 +23,10 @@ function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function versionLabel(version: FileVersionMetadata) {
+  return `v${version.versionNumber} · ${version.displayName || version.name}${version.isImportant ? " · 重要版本" : ""}`;
+}
+
 /** Source pages replace each other; comparison reads one bounded complete snapshot per side. */
 export default function FileVersions({ binding, object, title, mimeType, onClose, onRestored, onRegisterCurrent, onPreviewVersion }: {
   binding: AgentWorkspaceBinding; object: AgentObjectRef; title: string; mimeType?: string;
@@ -105,9 +109,11 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
     if (!selected || !page || !page.currentContentHash || !selected.contentHash) return;
     const captured = identity;
     const input = { object, versionId: selected.id, expectedVersionNumber: page.currentVersionNumber, expectedContentHash: page.currentContentHash };
+    const currentArchive = page.versions.find(version => version.versionNumber === page.currentVersionNumber);
+    const currentLabel = currentArchive ? versionLabel(currentArchive) : `v${page.currentVersionNumber}`;
     const requestId = crypto.randomUUID();
     await action(async () => {
-      if (!await desktopApi.confirm(`将 v${selected.versionNumber} 恢复为新版本？当前 v${input.expectedVersionNumber} 和历史版本都会保留。`, "恢复文件版本")) return;
+      if (!await desktopApi.confirm(`将 ${versionLabel(selected)} 恢复为新版本？最新归档 ${currentLabel} 和历史版本都会保留。`, "恢复文件版本")) return;
       if (!stillCurrent(captured)) return;
       const result = await fileDocumentApi.restore(binding, input, requestId);
       if (!stillCurrent(captured)) return;
@@ -117,8 +123,9 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       setNotice(result.receipt.noChange ? `内容未变化，保留 v${result.receipt.versionNumber}。` : `已恢复为 v${result.receipt.versionNumber}。`);
     });
   }
+  const latestArchive = page?.versions.find(version => version.versionNumber === comparison?.after.versionNumber);
   const differences = useMemo(() => comparison ? diffLines(comparison.before.text, comparison.after.text) : null, [comparison]);
-  return <Dialog open title={`版本历史 · ${title}`} description="查看固定版本原文；恢复会保存为新版本，历史版本仍保留。" onClose={() => { if (!busy) onClose(); }} widthClassName="max-w-5xl" bodyClassName="overflow-hidden" layerClassName="z-40 file-versions"
+  return <Dialog open title={`版本历史 · ${title}`} description="查看固定归档版本原文；最新归档版本不代表正在编辑的工作内容。恢复会保存为新版本，历史版本仍保留。" onClose={() => { if (!busy) onClose(); }} widthClassName="max-w-5xl" bodyClassName="overflow-hidden" layerClassName="z-40 file-versions"
     footer={<><Button type="button" variant="ghost" disabled={busy} onClick={onClose}>关闭</Button>{onPreviewVersion ? <Button type="button" variant="ghost" disabled={busy || !selected || !selected.contentHash} onClick={() => void action(async () => { if (selected) await onPreviewVersion(selected); })}>查看此版本</Button> : null}<Button type="button" variant="primary" disabled={busy || !selected || selected.isCurrent || !selected.contentHash || !page?.currentContentHash} onClick={() => void restore()}>{busy ? "处理中…" : "恢复此版本"}</Button></>}>
     {error ? <p role="alert" className="mb-2 text-ui text-danger">{error}</p> : null}
     {notice ? <p role="status" className="mb-2 text-ui text-text-muted">{notice}</p> : null}
@@ -131,25 +138,25 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       <div className="file-versions__versions"><HomeSidebarList label="文件版本">
         {!page && !error ? <p role="status" className="text-ui text-text-soft">正在读取历史…</p> : null}
         {page?.versions.length === 0 ? <p className="text-ui text-text-soft">没有可读版本。</p> : null}
-        {page?.versions.map(version => <button type="button" key={version.id} disabled={busy} aria-label={`查看 v${version.versionNumber} · ${version.name}`} aria-pressed={version.id === selected?.id} className="file-versions__version" onClick={() => void read(version)}>
-          <span>v{version.versionNumber}{version.isCurrent ? " · 当前" : ""}</span><span className="text-ui text-text-soft">{formatDateTime(version.createdAt)}</span><span className="break-words text-ui">{version.name}</span>{!version.contentHash ? <span className="text-ui text-text-soft">未经核验</span> : null}
+        {page?.versions.map(version => <button type="button" key={version.id} disabled={busy} aria-label={`查看 ${versionLabel(version)}${version.isCurrent ? " · 最新归档" : ""}`} aria-pressed={version.id === selected?.id} className="file-versions__version" onClick={() => void read(version)}>
+          <span className="break-words">{versionLabel(version)}{version.isCurrent ? " · 最新归档" : ""}</span><span className="text-ui text-text-soft">{formatDateTime(version.createdAt)}</span>{version.displayName ? <span className="break-words text-ui">{version.name}</span> : null}{!version.contentHash ? <span className="text-ui text-text-soft">未经核验</span> : null}
         </button>)}
         {page?.nextCursor != null ? <Button type="button" size="sm" disabled={busy} onClick={() => void older()}>加载更早版本</Button> : null}
       </HomeSidebarList></div>
       <div className="file-versions__preview"><HomeSidebarList label="文件版本原文">
         {!selected ? <p className="text-ui text-text-soft">选择一个版本查看元数据与原文。</p> : <>
-          <p className="text-ui font-medium">v{selected.versionNumber} · {selected.name}</p>
+          <p className="break-words text-ui font-medium">{versionLabel(selected)}</p>
           {selected.contentHash ? <details className="text-ui text-text-soft"><summary>文件校验信息</summary><p className="break-all">{selected.contentHash}</p></details>
             : <p className="text-ui text-text-soft">此版本尚未登记校验信息。</p>}
-          {!textFile(selected) ? <p className="text-ui text-text-muted">{mimeType || "二进制文件"} · 此格式仅查看版本元数据，请使用原版本菜单外部打开。</p> : null}
+          {!textFile(selected) ? <p className="text-ui text-text-muted">{mimeType || "二进制文件"} · 此处仅查看归档版本元数据，不提供该版本原件的外部打开。</p> : null}
           {source ? <>
             <p className="text-ui text-text-soft">{source.byteLength} 字节 · 原文 {source.startChar}–{source.endChar} / {source.totalChars} 字符</p>
             <pre className="file-versions__text">{source.text}</pre>
             <div className="flex flex-wrap gap-2">{source.nextCursor ? <Button type="button" size="sm" disabled={busy} onClick={() => void read(selected, source.nextCursor)}>下一页原文</Button> : null}
-              {!selected.isCurrent ? <Button type="button" size="sm" disabled={busy || !selected.contentHash || !page?.currentContentHash} onClick={() => void compare()}>与当前版本比较</Button> : null}</div>
+              {!selected.isCurrent ? <Button type="button" size="sm" disabled={busy || !selected.contentHash || !page?.currentContentHash} onClick={() => void compare()}>与最新归档版本比较</Button> : null}</div>
           </> : null}
           {comparison && differences ? <div className="mt-3">
-            <p className="mb-2 text-ui font-medium">v{comparison.before.versionNumber} → 当前 v{comparison.after.versionNumber} · 完整文本行差异</p>
+            <p className="mb-2 text-ui font-medium">{versionLabel(selected)} → 最新归档 {latestArchive ? versionLabel(latestArchive) : `v${comparison.after.versionNumber}`} · 完整文本行差异</p>
             {comparison.before.text === comparison.after.text ? <p className="text-ui text-text-muted">文本内容相同。</p> : null}
             {differences.map((part, index) => <div key={index}>{part.added || part.removed ? <p className="text-ui text-text-soft">{part.added ? "新增" : "删除"} {part.count} 行</p> : null}<pre className="file-versions__text" data-change={part.added ? "added" : part.removed ? "removed" : "context"} aria-label={part.added ? "新增行" : part.removed ? "删除行" : "未变化行"}>{part.value}</pre></div>)}
           </div> : null}

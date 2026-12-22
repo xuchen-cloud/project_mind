@@ -137,7 +137,7 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
   }
   const row = (name: string, version: number | undefined, createdAt?: string, current?: boolean, item?: MenuVersion) => <button type="button" className="file-version-menu__row" role="menuitemradio" aria-label={`${name}${item?.isImportant ? "，重要版本" : ""}`} aria-checked={selectedVersion === version} disabled={pending || loading} onClick={() => void choose(version)}
     style={item && editable(item) ? { flex: 1, minWidth: 0, width: "auto" } : undefined} title={name}>
-    <span className="file-version-menu__text"><span>{item ? `V${item.versionNumber}${item.displayName ? `（${item.displayName}）` : ""}` : name}{current ? <small>（当前）</small> : null}</span>{createdAt ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : null}</span>
+    <span className="file-version-menu__text"><span>{item ? `V${item.versionNumber}${item.displayName ? `（${item.displayName}）` : ""}` : name}{current ? <small>（最新归档）</small> : null}</span>{createdAt ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : null}</span>
     {item?.isImportant ? <Star size={13} aria-hidden="true" fill="currentColor" className="shrink-0" /> : null}
   </button>;
   return <>
