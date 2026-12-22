@@ -12,6 +12,8 @@
 
 ## 验证
 
-- 首次 TDD 执行 `node --test packages/dsh-ui/modules/admission.test.mjs` 因模块不存在失败，然后实现通过。最终 8 项通过，覆盖实际 combo 引用格式、精确版本、摘要、MIME、大小预算、重定向、路径与 URL、未知资源、各作用域失效、显式撤权、延迟资源读取、审批快照及失败清理恢复。运行 Node v26.8.1，未启动应用。
+- 首次 TDD 执行 `node --test packages/dsh-ui/modules/admission.test.mjs` 因模块不存在失败，然后实现通过。8 项通过；随后新增脚本在审批后被篡改且恢复原字节可重试的用例，定向运行 `node --test --test-name-pattern='script changed' packages/dsh-ui/modules/admission.test.mjs` 通过，合计 9 项，覆盖实际 combo 引用格式、精确版本、摘要、MIME、大小预算、重定向、路径与 URL、未知资源、各作用域失效、显式撤权、延迟资源读取、审批快照及失败清理恢复。运行 Node v26.8.1，未启动应用。
 - 修改前检查运行进程，仅见 `tauri dev --no-watch`，未发现开启文件自动重启的 Tauri 进程。
-- D 真实官方入口联合结果待其集中验证；本记录的单测结果不等同于生产插件开放或最终 Issue 验收。
+- D 集中运行 `node --test packages/dsh-ui/modules/client.test.mjs packages/dsh-ui/modules/admission.test.mjs packages/dsh-ui/modules/lifecycle.integration.mjs`，11/11 通过（9 个 E 单测、客户端入口测试、真实生命周期测试）。复用其结果，不重复运行全量。官方 Host 实际安装可信样例，通过官方模块图和 React 单例激活，脚本经本模块检查后在独立 JSDOM Window 执行。联合测试先冻结受信资源摘要，再独立请求校验；私有读取禁重定向并限制流式读取 8 MiB。Window 不提供 fetch、XHR、WebSocket、Worker、EventSource、Node 或 Tauri。
+- 联合样例真实按钮覆盖草稿插入、表格工具、排序、官方设置持久化及固定页面意图到宿主回调；Project 标识和代次变化拒绝旧回调，停用先撤权再移除 Slot/样式，重新启用创建新授权。缺少样例服务与资源摘要损坏均使客户端明确失败，随后重新 mount 可恢复；重连与 Host 重启恢复配置，卸载清理样例图。
+- **验收边界**：联合测试的项目变化为可信作用域标识变化后的回调拒绝，不代表两个真实项目业务归属验收；Session/Workspace/Project/代次分别变化由 E 单测覆盖。页面意图到宿主回调已有真实按钮接入，但生产 Mind Tab/右栏映射未接线。可信隔离样例授权范围已实现；生产插件开放、恶意 JS 安全沙箱、两真实项目和原生导航联合验收仍需后续工作包，不能把本结果等同于完整阶段 E 产品交付。

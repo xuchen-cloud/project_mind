@@ -128,3 +128,14 @@ test('unsafe paths cannot enter an otherwise trusted resource inventory', async 
     assert.deepEqual(f.reads, [])
   }
 })
+
+test('a script changed after approval never executes; original bytes can retry', async () => {
+  let corrupted = true
+  const f = fixture({ resources: [bundle], readResource: async () => ({ bytes: corrupted ? new Uint8Array(script.length) : script, mimeType: bundle.mimeType }) })
+  const access = await createPluginAdmission(f.options)
+  await assert.rejects(access.loadBundle(bundle.reference), /digest/)
+  assert.deepEqual(f.executed, [])
+  corrupted = false
+  await access.loadBundle(bundle.reference)
+  assert.equal(f.executed.length, 1)
+})
