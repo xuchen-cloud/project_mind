@@ -95,6 +95,23 @@
 
 ## 4. Foundations
 
+### 两套布局共用组件
+
+默认使用经典版。在「设置 → 编辑器外观 → 界面布局」选择新版，偏好保存在本机。两套布局复用同一份编辑器、文件、项目和待办状态。以下各节原有的暖色与顶层项目标签规则适用于经典版。
+
+新版颜色模式默认为跟随系统，也可在编辑器外观中选浅色或深色。应用壳将解析后的 light 或 dark 写入根节点 data-theme，切回经典版时恢复原状态。新版优先使用系统字体栈，缺字时按需加载包内的 [Noto Sans CJK SC](../src/assets/fonts/NotoSansCJK-LICENSE.txt)。新版由文档根节点的 `.mind-modern` 启用 [tokens.css](../src/styles/tokens.css)，弹窗和菜单也从根节点继承。页面只组合组件和分配空间。新增文字、颜色、间距、尺寸、焦点与动效先查 [公共组件](../src/ui/components/index.ts) 和令牌。缺少变体时在公共组件补属性、键盘测试和本规范。
+
+|新版用途|令牌|默认尺寸与字重|
+|---|---|---|
+|页面标题|type-page-title、weight-heading|24 px，650|
+|记录标题|type-record-title、weight-heading|25 px，650|
+|正文、列表行|type-body、type-label|13 px，400 至 510|
+|内容与目录标签|type-tab、weight-semibold|12.5 px，400，选中 600|
+|类型、时间、辅助信息|type-caption、color-text-tertiary|12 px，行高 18 px|
+|记录阅读区|layout-record-width、type-record-line|自适应宽度 670 px，正文行高 1.9|
+
+记录编辑器优先使用工作区已保存的自定义排版。后端返回完整默认值时才在新版使用阅读预设，切换布局不会写回工作区设置。文字使用 primary、secondary、tertiary 三档。选择态用 bg-active，次级悬停用 bg-hover。指针点击不显示焦点环，键盘操作只标示当前控件。
+
 ### 4.1 色彩
 
 当前核心色彩语义：
@@ -190,6 +207,12 @@ CSS 分别使用 `--duration-fast`、`--duration-standard`、`--duration-deliber
 
 ### 5.2 Top Bar 与页签
 
+新版左上角小熊固定返回工作区首页，列表按全部、已打开、未打开筛选。项目窄栏独立滚动，底部「项目」可查找、切换、关闭或移到新窗口。隐藏侧栏后，标题栏保留工作区和项目选择入口。目录只在记录和文件间切换。点击会话进入当前会话或发起会话，历史单独查询。
+
+新版项目内容栏高 52 px，标签按标题取宽，最大宽度 184 px。选中标签常显关闭键，其他标签在悬停或键盘聚焦时显示，长标题用省略号。多标签时，宽屏可查看全部标签，窄屏通过加号和数量选择其余标签。两栏共用一行，各自保留选中项和滚动范围。仅无打开标签的工作区首页压缩顶栏。搜索使用可切换范围的居中模态框，快捷键为 ⌘K 或 Ctrl+K。
+
+#### 经典版
+
 顶栏是工作区级控制带。
 
 要求：
@@ -231,12 +254,17 @@ CSS 分别使用 `--duration-fast`、`--duration-standard`、`--duration-deliber
 - Workspace、Project 首页和内容页共用右侧栏，内容范围跟随当前 Workspace / Project。
 - 默认以悬浮模式打开，覆盖在内容右上方，不压缩正文；点击页面其他内容或键盘焦点移出后自动收起。面板内的菜单与 Portal 浮层属于同一交互区域。
 - 固定后占用右侧布局空间，点击外部不收起；可手动收起或取消固定。悬浮 / 固定偏好与宽度一同保存，跨页面和重新启动后沿用。
-- 显示 / 隐藏入口统一放在上层工具栏；右栏内部不重复提供收起按钮，只保留固定 / 悬浮切换及待办操作。
+- 经典版通过上层工具栏显示或隐藏右栏。新版将关闭按钮放在待办标题行的操作组内，与排序、固定、添加共用一行。
 - 收起时保留待办草稿，沿用待办现有的点击外部提交行为；隐藏内容退出键盘导航，也不响应正文的点击与 Escape。Escape 未被内部编辑器处理时收起悬浮栏，并将焦点返回右栏入口。
 - 打开 / 关闭使用位移与淡入淡出，切换模式时同一面板连续移动和缩放；遵循动效 token 与 reduced-motion，不动画布局属性。固定栏保留分隔线，悬浮栏使用轻边框、圆角与浮层阴影。
 - Todo 列表继续复用统一滚动边缘遮罩，固定标题和操作按钮不受遮罩覆盖。
 
 ## 6. 组件语义
+
+- `SidebarTabs appearance="directory"` 使用 [Radix Tabs](https://www.radix-ui.com/primitives/docs/components/tabs) 连接目录和面板，方向键切换。项目和工作区共用 `DirectoryFilter`。
+- `SingleChoice` 使用 [Radix Toggle Group](https://www.radix-ui.com/primitives/docs/components/toggle-group) 的单选模式。项目筛选用下划线，搜索范围用分段按钮，所选值不可清空。
+- 搜索复用 `Dialog` 和 `SearchField variant="finder"`。滚动列表按本页边缘遮罩规范处理。
+- [DSH 客户端](../packages/dsh-ui/README.md) 的会话、输入框、菜单及设置保留官方 `ui-primitives` 和 `ui-theme`。主题适配由 DSH 宿主在 `.dsh-ui-host` 内映射应用令牌到 `--dsw-*`，包含挂载到文档的弹层。避免直接覆盖上游组件或生成的样式。插件接入沿用现有宿主注册与准入流程。
 
 ### 6.1 `SurfaceCard`
 

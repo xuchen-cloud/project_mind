@@ -18,6 +18,8 @@ interface DialogProps {
   description?: string;
   onClose: () => void;
   footer?: ReactNode;
+  headerActions?: ReactNode;
+  headerClassName?: string;
   children: ReactNode;
   widthClassName?: string;
   bodyClassName?: string;
@@ -68,6 +70,8 @@ export function Dialog({
   description,
   onClose,
   footer,
+  headerActions,
+  headerClassName,
   children,
   widthClassName,
   bodyClassName,
@@ -196,7 +200,7 @@ export function Dialog({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+        <div className={cn("flex items-start justify-between gap-4 border-b border-border px-5 py-4", headerClassName)}>
           <div className="min-w-0">
             <h2 id={titleId} className="text-title font-medium text-text">
               {title}
@@ -207,6 +211,7 @@ export function Dialog({
               </p>
             ) : null}
           </div>
+          {headerActions}
           <IconButton
             aria-label="关闭对话框"
             size="sm"

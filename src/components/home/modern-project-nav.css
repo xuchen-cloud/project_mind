@@ -1,0 +1,51 @@
+.mind-modern .project-navigation[hidden],
+.mind-modern .project-navigation__section[hidden] { display: none; }
+.mind-modern .project-navigation__modules { display: flex; flex-direction: column; gap: 0; }
+.mind-modern .project-navigation__section { flex: 1; }
+.mind-modern .project-navigation button:focus:not(:focus-visible) { outline: none; }
+.mind-modern .project-navigation button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.mind-modern .project-navigation .home-side__identity-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.mind-modern .project-navigation .home-side__brand{order:0;min-height:var(--control-search);padding:var(--space-12) var(--space-8);gap:var(--space-4);border:0}
+.mind-modern .project-navigation .home-side__brand>button:last-child{margin-left:auto}
+.mind-modern .project-navigation .home-side__brand .home-side__identity-title{flex:0 1 auto;font-size:var(--type-search-size);font-weight:var(--weight-brand);color:var(--color-text-primary)}
+.mind-modern .modern-project-nav__actions{order:2;display:flex;align-items:center;justify-content:space-between;padding:var(--space-4) var(--space-16);min-height:var(--space-32);color:var(--color-text-secondary)}
+.mind-modern .modern-project-nav__actions button,.mind-modern .modern-project-nav__actions>div{display:flex;align-items:center;gap:var(--space-4)}
+.mind-modern .modern-project-nav__actions button{min-height:var(--control-sm);padding:var(--space-4);font-size:var(--text-caption);color:var(--color-text-primary)}
+.mind-modern .modern-project-nav__actions i{height:5px;width:5px;border-radius:50%;background:var(--color-text-primary)}
+.mind-modern .project-navigation__search{order:3}
+.mind-modern .project-navigation__tags{order:4}
+.mind-modern .project-navigation__search[hidden],.mind-modern .project-navigation__tags[hidden],.mind-modern .project-navigation .home-side__heading[hidden]{display:none}
+.mind-modern .project-navigation__modules{order:5;flex:1;min-height:0}
+.mind-modern :is(.project-navigation, .workspace-navigation) .home-side__item{height:var(--control-directory-item);min-height:var(--control-directory-item);padding:0 var(--space-16);gap:var(--space-8);font-size:var(--text-ui);color:var(--color-text-primary);border-radius:var(--radius-row)}
+.mind-modern .project-navigation .home-side__item>svg{color:var(--color-text-secondary);flex:none}
+
+
+.mind-modern .project-navigation .home-side__item.is-active > svg { color: currentColor; }
+
+.mind-modern .modern-project-nav__tabs{order:1;margin:0 var(--space-4) var(--space-4);}
+
+.mind-modern :is(.project-navigation, .workspace-navigation) .home-side__list { scrollbar-gutter: auto; scrollbar-width: thin; }
+.mind-modern :is(.project-navigation, .workspace-navigation) .home-side__item { text-align: left; }
+.mind-modern :is(.project-navigation, .workspace-navigation) .home-side__item.is-active {
+  --color-accent-ring: var(--color-bg-active);
+  color: var(--color-accent);
+  background: var(--color-bg-active);
+  font-weight: var(--weight-selected);
+}
+
+.mind-modern .workspace-navigation[data-section] .home-side__brand .home-side__identity-subtitle,
+.mind-modern .workspace-navigation[data-section] .home-side__top,
+.mind-modern .workspace-navigation[data-section] .workspace-navigation__panel > [hidden] { display: none; }
+.mind-modern .workspace-navigation[data-section] .home-side__brand {
+  min-height: var(--control-search);
+  height: var(--control-search);
+}
+.mind-modern .workspace-navigation[data-section] .home-side__brand .home-side__identity-title {
+  font-size: var(--type-search-size);
+  font-weight: var(--weight-brand);
+  line-height: 1.5;
+}
+.mind-modern .workspace-navigation__panel .modern-project-nav__actions { order: 0; padding-inline: var(--space-8); }
+.mind-modern .workspace-navigation__panel :is(.project-navigation__search, .project-navigation__tags) { order: 0; }
+.mind-modern .project-navigation .home-side__brand .home-side__identity-title { line-height: 1.5; }
+.mind-modern .project-navigation .project-navigation__section:not(.project-navigation__files) { border: 0; }

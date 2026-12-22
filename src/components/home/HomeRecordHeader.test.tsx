@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { HomeRecordHeader } from "./HomeRecordHeader";
+import { useLayoutMode } from "../../state/layout-mode";
+import { HomeRecordHeader, RecordPageActions } from "./HomeRecordHeader";
 
 vi.mock("./HomeCover", () => ({
   HomeCover: ({ title }: { title: ReactNode }) => <header className="home-cover"><div className="home-cover__identity"><div className="home-cover__title">{title}</div></div></header>,
@@ -37,4 +38,25 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: `返回${scopeName}主页` }));
   expect(onOpenHome).toHaveBeenCalledTimes(3);
   rect.mockRestore();
+});
+
+it("reveals record tools without removing their state and restores focus on Escape", () => {
+  useLayoutMode.setState({mode: "modern"});
+  try {
+    const run = vi.fn();
+    render(<RecordPageActions><button onClick={run}>版本历史</button></RecordPageActions>);
+    const tools = screen.getByRole("button", {name: "记录操作"});
+    expect(screen.queryByRole("button", {name: "版本历史"})).toBeNull();
+    fireEvent.click(tools);
+    const history = screen.getByRole("button", {name: "版本历史"});
+    fireEvent.keyDown(history, {key: "Escape"});
+    expect(tools).toHaveFocus();
+    fireEvent.click(tools);
+    expect(screen.getByRole("button", {name: "版本历史"})).toBe(history);
+    fireEvent.click(history);
+    expect(run).toHaveBeenCalledOnce();
+    expect(tools).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    useLayoutMode.setState({mode: "classic"});
+  }
 });

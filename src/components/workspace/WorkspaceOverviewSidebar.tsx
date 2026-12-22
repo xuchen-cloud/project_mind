@@ -1,3 +1,5 @@
+import { useLayoutMode } from "../../state/layout-mode";
+import { DirectoryFilter } from "../home/DirectoryFilter";
 import { useListPins } from "../../state/list-pins-store";
 import { sortPinnedByUpdatedAt } from "../../lib/list-order";
 import { useFeedbackStore } from "../../state/feedback-store";
@@ -22,7 +24,7 @@ Pencil, Pin, PinOff,
 Plus,
 Trash2
 } from "lucide-react";
-import { lazy, Suspense, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import noriBust from "../../assets/home/nori-bust.png";
 import type { DocumentRecord,ProjectListItem,TagColorKey } from "../../lib/types";
@@ -32,7 +34,7 @@ PROJECT_SIDEBAR_WIDTH_MIN_PX,
 useUiStore,
 } from "../../state/ui-store";
 import {
-ListPinIndicator, ActionContextMenu,
+SidebarTabs, ListPinIndicator, ActionContextMenu,
 Button,
 Dialog,
 ResizeHandle,
@@ -56,6 +58,7 @@ export interface WorkspaceOverviewSidebarRecordItem {
 }
 
 interface WorkspaceOverviewSidebarProps {
+  section?: "records" | "files" | "manage";
   workspaceRootPath: string;
   projects: ProjectListItem[];
   archivedProjects: ProjectListItem[];
@@ -91,6 +94,7 @@ interface WorkspaceOverviewSidebarProps {
 }
 
 export function WorkspaceOverviewSidebar({
+  section,
   workspaceRootPath,
   projects,
   archivedProjects,
@@ -118,6 +122,10 @@ export function WorkspaceOverviewSidebar({
   onRenameRecord,
   onDeleteRecord,
 }: WorkspaceOverviewSidebarProps) {
+  const modernWidth = useLayoutMode(state => state.railWidth);
+  const resizeModern = useLayoutMode(state => state.resizeRail);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const compact = section === "records" || section === "files";
   const projectPins = useListPins(workspaceRootPath, "projects");
   const recordPins = useListPins(workspaceRootPath, "workspace-records");
   const { canMove, openMove, moveDialog } = useContentOwnerMoveDialog(workspaceRootPath, null);
@@ -262,6 +270,7 @@ export function WorkspaceOverviewSidebar({
   );
 
   if (projectSidebarCollapsed) {
+    if (section) return null;
     return (
       <aside className="sidebar-dock sidebar-dock--left" aria-label="工作区导航侧边栏">
         <button
@@ -282,16 +291,17 @@ export function WorkspaceOverviewSidebar({
   return (
     <aside
       className="home-side workspace-navigation"
-      style={{ width: `${projectSidebarWidthPx}px` }}
+      data-section={section}
+      style={{ width: compact ? modernWidth : projectSidebarWidthPx }}
       aria-label="工作区导航侧边栏"
     >
       <ResizeHandle
         label="调整工作区侧边栏宽度"
         edge="right"
-        value={projectSidebarWidthPx}
-        min={PROJECT_SIDEBAR_WIDTH_MIN_PX}
+        value={compact ? modernWidth : projectSidebarWidthPx}
+        min={compact ? 184 : PROJECT_SIDEBAR_WIDTH_MIN_PX}
         max={PROJECT_SIDEBAR_WIDTH_MAX_PX}
-        onChange={setProjectSidebarWidthPx}
+        onChange={compact ? resizeModern : setProjectSidebarWidthPx}
         className="right-0"
       />
 
@@ -376,18 +386,19 @@ export function WorkspaceOverviewSidebar({
                 )}
               </HomeSidebarList>
 
-        </>} lower={<WorkspaceContentNavigation key={workspaceRootPath}
+        </>} lower={<WorkspaceContentNavigation key={workspaceRootPath} section={section}
           sessions={<LazySidebarSessions workspaceRoot={workspaceRootPath} projectId={null} query="" enabled={!!workspaceRootPath} activeSessionId={focused.activeSessionId} />}
           records={<>
 
-          <div className="home-side__heading">
-            <span>记录</span>
+          <div className={section ? "modern-project-nav__actions" : "home-side__heading"}>
+            {section ? <DirectoryFilter open={filtersOpen} onChange={setFiltersOpen}
+              active={!!recordQuery.trim() || activeRecordTagId !== null} /> : <span>记录</span>}
             <button type="button" className="home-side__workspace-action" aria-label="新增工作区记录" title="新增记录" onClick={onCreateRecord}><Plus size={13} /></button>
           </div>
-          <div className="project-navigation__search">
+          <div className="project-navigation__search" hidden={compact && !filtersOpen}>
             <SearchField aria-label="搜索工作区记录" placeholder="搜索记录" value={recordQuery} onChange={(event) => onRecordQueryChange(event.target.value)} />
           </div>
-          <section className="project-navigation__tags" aria-label="工作区标签">
+          <section className="project-navigation__tags" aria-label="工作区标签" hidden={compact && !filtersOpen}>
             <HomeSidebarList label="工作区标签列表">
               <div className="project-navigation__tag-cloud">
                 <button type="button" className="entity-tag-chip entity-tag-chip--interactive" aria-pressed={activeRecordTagId === null} onClick={() => onActiveRecordTagIdChange(null)}>全部</button>
@@ -401,7 +412,7 @@ export function WorkspaceOverviewSidebar({
                 aria-current={record.id === selectedRecordId ? "page" : undefined}
                 title={record.title?.trim() || "未命名记录"} onClick={() => { if (editingRecordId !== record.id) onOpenRecord(record.id); }}
                 onContextMenu={event => { if (editingRecordId === record.id) return; event.preventDefault(); setProjectContextMenu(null); setRecordContextMenu({ recordId: record.id, x: event.clientX, y: event.clientY }); }}>
-                <RecordIcon size={16} isVoice={record.isVoice} />
+                {!section && <RecordIcon size={16} isVoice={record.isVoice} />}
                 {editingRecordId === record.id ? <input autoFocus aria-label="记录名称" className="inline-object-input min-w-0 flex-1"
                   value={recordTitleDraft} onChange={event => setRecordTitleDraft(event.target.value)}
                   onClick={event => event.stopPropagation()} onBlur={() => commitRenameRecord(record)}
@@ -409,6 +420,7 @@ export function WorkspaceOverviewSidebar({
                     if (event.key === "Escape") { event.preventDefault(); cancelRenameRecord(); }
                     else if (event.key === "Enter") { event.preventDefault(); commitRenameRecord(record); }
                   }} /> : <span className="min-w-0 flex-1 truncate">{record.title?.trim() || "未命名记录"}</span>}
+                {section && record.isVoice && <RecordIcon size={14} isVoice aria-label="语音记录" />}
                 {recordPins.isPinned(record.id) ? <ListPinIndicator /> : null}
               </button>
             ))}
@@ -418,7 +430,9 @@ export function WorkspaceOverviewSidebar({
           files={<Suspense fallback={<p role="status" className="home-side__empty">正在加载文件…</p>}><HomeProjectFiles fileScope={{ workspaceRoot: workspaceRootPath, projectId: null, rootPath: `${workspaceRootPath.replace(/[\\/]+$/, "")}/files`, name: "工作区" }}
             documents={documents} activeFileId={focused.activeFileId} activeRelativePath={focused.activeRelativePath} /></Suspense>} />} />
 
-      <HomeSidebarFooter onOpenArchivedProjects={() => setArchiveDialogOpen(true)} />
+      {section ? (section === "manage" &&
+        <Button variant="ghost" leadingIcon={<Archive size={15} />} onClick={() => setArchiveDialogOpen(true)}>归档项目</Button>
+      ) : <HomeSidebarFooter onOpenArchivedProjects={() => setArchiveDialogOpen(true)} />}
       {moveDialog}
       {recordContextMenu ? <ActionContextMenu x={recordContextMenu.x} y={recordContextMenu.y} actions={recordContextMenuActions} ariaLabel="记录操作" onClose={() => setRecordContextMenu(null)} /> : null}
       {projectContextMenu ? (
@@ -497,29 +511,35 @@ const CONTENT_TABS = [
 type ContentNavigationTab = typeof CONTENT_TABS[number]["id"];
 
 /** Keep visited lists mounted so switching navigation never discards a draft or scroll position. */
-function WorkspaceContentNavigation({ sessions, records, files }: Record<ContentNavigationTab, ReactNode>) {
-  const [selected, setSelected] = useState<ContentNavigationTab>("sessions");
-  const [visited, setVisited] = useState<Set<ContentNavigationTab>>(() => new Set(["sessions"]));
+function WorkspaceContentNavigation({ sessions, records, files, section }: Record<ContentNavigationTab, ReactNode> & Pick<WorkspaceOverviewSidebarProps, "section">) {
+  const [selected, setSelected] = useState<ContentNavigationTab>(() => section ? section === "files" ? "files" : "records" : "sessions");
+  const [visited, setVisited] = useState<Set<ContentNavigationTab>>(() => new Set([section ? section === "files" ? "files" : "records" : "sessions"]));
   const id = useId();
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const panels = { sessions, records, files };
+  const tabs = section ? CONTENT_TABS.filter(tab => tab.id !== "sessions") : CONTENT_TABS;
+  useEffect(() => {
+    if (section) select(section === "files" ? "files" : "records");
+  }, [section]);
   function select(tab: ContentNavigationTab) {
     setSelected(tab);
     setVisited(previous => previous.has(tab) ? previous : new Set([...previous, tab]));
   }
   return <div className="workspace-navigation__content">
+    {section ? <SidebarTabs appearance="directory" ariaLabel="工作区内容导航" value={selected} onValueChange={select} options={tabs.map(tab => ({ value: tab.id, label: tab.label, id: `${id}-tab-${tab.id}`, controls: `${id}-panel-${tab.id}` }))} /> : <>
     <div role="tablist" aria-label="工作区内容导航" className="workspace-navigation__tabs">
-      {CONTENT_TABS.map((tab, index) => <button key={tab.id} type="button" role="tab" id={`${id}-tab-${tab.id}`}
+      {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={`${id}-tab-${tab.id}`}
         ref={element => { buttons.current[index] = element; }}
         aria-selected={selected === tab.id} aria-controls={`${id}-panel-${tab.id}`} tabIndex={selected === tab.id ? 0 : -1}
         onClick={() => select(tab.id)} onKeyDown={event => {
-          const next = getRovingTabTargetIndex({ key: event.key, currentIndex: index, itemCount: CONTENT_TABS.length });
-          if (next !== null) { event.preventDefault(); select(CONTENT_TABS[next].id); buttons.current[next]?.focus(); }
+          const next = getRovingTabTargetIndex({ key: event.key, currentIndex: index, itemCount: tabs.length });
+          if (next !== null) { event.preventDefault(); select(tabs[next].id); buttons.current[next]?.focus(); }
         }}>{tab.label}</button>)}
     </div>
+    </>}
     {CONTENT_TABS.map(tab => <div key={tab.id} id={`${id}-panel-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}
       className={`workspace-navigation__panel${tab.id === "files" ? " project-navigation__files" : ""}`}
-      hidden={selected !== tab.id} inert={selected !== tab.id}>
+      hidden={selected !== tab.id || (!!section && tab.id === "sessions")} inert={selected !== tab.id}>
       {visited.has(tab.id) ? panels[tab.id] : null}
     </div>)}
   </div>;

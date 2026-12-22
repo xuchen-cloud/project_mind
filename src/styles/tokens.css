@@ -1,0 +1,192 @@
+@font-face {
+  font-family: "Mind Noto Sans";
+  src: url("../assets/fonts/NotoSansCJKsc-Regular.otf") format("opentype");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400;
+}
+
+/* Overrides live on the document root so dialogs and menus mounted in portals agree with the shell. */
+:root.mind-modern {
+  --color-bg: #ffffff;
+  --color-bg-subtle: #f5f7fa;
+  --color-bg-muted: #f2f5f8;
+  --color-canvas: var(--color-bg-subtle);
+  --color-bg-disabled: #f2f4f7;
+  --color-bg-hover: #f2f5f8;
+  --color-bg-active: #e3ecff;
+  --color-border: #e4e8ee;
+  --color-border-strong: #d6dde7;
+  --color-border-disabled: #edf0f4;
+  --color-text-primary: #10151c;
+  --color-text-secondary: #252b34;
+  --color-text-tertiary: #596474;
+  --color-text-disabled: #929caa;
+  --color-text: var(--color-text-primary);
+  --color-text-muted: var(--color-text-secondary);
+  --color-text-soft: var(--color-text-tertiary);
+  --color-accent: #235bcc;
+  --color-violet: #6242bd;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Mind Noto Sans", sans-serif;
+  --font-sans: var(--font-ui);
+  --shadow-sm: 0 1px 4px #13294912;
+  --shadow-finder: 0 1px 3px #13294912, 0 4px 15px #1329490b;
+  --control-search: 52px;
+  --type-search-size: 14px;
+  --control-finder: 50px;
+  --control-tab: 31px;
+  --type-dialog-title-size: 18px;
+  --radius-modal: 22px;
+  --radius-finder: 15px;
+  --radius-10: 10px;
+  --radius-14: 14px;
+  --radius-row: 7px;
+  --radius-directory: 9px;
+  --weight-selected: 560;
+  --weight-project: 570;
+  --weight-subheading: 610;
+  --weight-current: 640;
+  --weight-workspace: 660;
+  --type-record-line: 1.9;
+  --type-list-line: 1.85;
+  --control-directory: 35px;
+  --control-directory-item: 34px;
+  --control-project-width: 41px;
+  --control-project-height: 37px;
+  --control-tab-max: 184px;
+  --control-tab-close: 18px;
+  --layout-hub-width: 812px;
+  --layout-record-width: 670px;
+  --type-avatar-size: 11px;
+  --weight-avatar: 550;
+  --type-tab-size: 12.5px;
+  --type-tab-line: 1.5;
+  --type-record-title-size: 25px;
+  --weight-row: 510;
+  --weight-brand: 620;
+  --weight-heading: 650;
+  --space-2: 2px;
+  --space-3: 3px;
+  --space-6: 6px;
+  --space-7: 7px;
+  --color-search-backdrop: #17243b36;
+  --color-search-surface: #fcfdffdc;
+  --shadow-search-panel: 0 24px 80px #14213940, 0 8px 24px #13294912;
+  --color-brand-blue: var(--color-accent);
+  --color-accent-ring: #e3ecff;
+  --color-danger: #bb4037;
+  --color-success: #087555;
+  --color-warning: #935307;
+  --type-caption-size: 12px;
+  --type-caption-line: 18px;
+  --type-label-size: 13px;
+  --type-label-line: 20px;
+  --type-body-size: 13px;
+  --type-body-line: 20px;
+  --type-reading-size: 15px;
+  --type-reading-line: 24px;
+  --type-title-size: 16px;
+  --type-title-line: 24px;
+  --type-headline-size: 20px;
+  --type-headline-line: 28px;
+  --type-page-title-size: 24px;
+  --type-page-title-line: 32px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --control-sm: 28px;
+  --control-md: 32px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --home-surface: var(--color-bg);
+  --home-canvas: var(--color-bg);
+  --home-ink: var(--color-text-primary);
+  --home-line: var(--color-border);
+  --home-glass: #ffffffa6;
+  --home-muted: var(--color-text-tertiary);
+  --home-floating: #ffffffe8;
+  --home-editor-line: var(--color-border-strong);
+  --home-shadow-soft: #14181f09;
+  --home-saved: var(--color-success);
+  --home-error: var(--color-danger);
+  --home-hover: var(--color-bg-hover);
+  --home-action: var(--color-text-primary);
+  --home-action-divider: #ffffff60;
+  --home-shadow-popup: #10152020;
+  --home-backdrop: #13182070;
+  --home-rail: var(--color-bg);
+  --home-sidebar: var(--color-bg-subtle);
+  --home-brand-muted: var(--color-text-tertiary);
+  --home-nav-hover: var(--color-bg-hover);
+  --home-selected: var(--color-bg-active);
+  --home-blue: var(--color-accent);
+  --home-upload-line: var(--color-border-strong);
+  --home-tag: var(--color-bg-muted);
+  --home-resize-hover: var(--color-accent-ring);
+  --home-cover-fade: color-mix(in srgb, var(--color-bg) 12%, transparent);
+  --home-topbar: var(--color-bg-subtle);
+  --text-caption: var(--type-caption-size);
+  --text-ui: var(--type-label-size);
+  --text-ui--line-height: var(--type-label-line);
+  --text-body: var(--type-body-size);
+  --text-body--line-height: var(--type-body-line);
+  --text-title: var(--type-page-title-size);
+}
+
+:root.mind-modern body {
+  font-family: var(--font-ui);
+  font-size: var(--type-body-size);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+:root.mind-modern[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible {
+  outline: 2px solid var(--color-text-tertiary);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+:root.mind-modern .home-page {
+  --home-canvas: var(--home-surface);
+  --color-accent-ring: var(--color-bg-active);
+  --color-bg-subtle: var(--home-sidebar);
+  --color-bg-muted: var(--home-tag);
+}
+:root.mind-modern :is(.layout-dock, .project-navigation, .project-content__pane-tabs, .workspace-project-hub, .project-home-heading, .project-home-recents) svg.lucide {
+  stroke-width: 1.75;
+}
+
+:root.mind-modern[data-theme="dark"] {
+    color-scheme: dark;
+    --color-bg: #1b1d21;
+    --color-bg-subtle: #141619;
+    --color-bg-muted: #262a30;
+    --color-bg-disabled: #24282f;
+    --color-bg-hover: #262a30;
+    --color-bg-active: #21375d;
+    --color-border: #343840;
+    --color-border-strong: #474f5a;
+    --color-border-disabled: #30353d;
+    --color-text-primary: #f3f5f8;
+    --color-text-secondary: #e0e4ec;
+    --color-text-tertiary: #a9b4c4;
+    --color-text-disabled: #8691a2;
+    --color-accent: #95baff;
+    --color-accent-ring: var(--color-bg-active);
+    --color-violet: #b5a0ff;
+    --color-danger: #ff998c;
+    --color-success: #6cdcb6;
+    --color-warning: #eab96c;
+    --home-glass: #1b1d21b0;
+    --home-floating: #1b1d21ed;
+    --color-search-surface: #1b1d21ed;
+    --color-search-backdrop: #070a104f;
+    --shadow-sm: 0 1px 4px #05060740;
+    --shadow-finder: 0 1px 3px #05060730;
+    --shadow-search-panel: 0 18px 64px #05060770;
+  }

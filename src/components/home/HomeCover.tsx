@@ -1,3 +1,5 @@
+import { useModernLayout } from "../../state/layout-mode";
+import "./modern-home-cover.css";
 import { useHomeModal } from "./useHomeModal";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Compass, Pencil, X } from "lucide-react";
@@ -24,6 +26,8 @@ export function HomeCover({
   title: ReactNode;
   canEditIcon?: boolean;
 }) {
+  const modern = useModernLayout();
+  const [hasSavedIdentity, setHasSavedIdentity] = useState(false);
   const { pushToast } = useFeedbackStore();
   const fallback: HomeIdentityValue = { cover: "alpine", positionX: 50, positionY: 50, icon: defaultIcon };
   const [identity, setIdentity] = useState<HomeIdentityValue>(fallback);
@@ -39,9 +43,13 @@ export function HomeCover({
 
   useEffect(() => {
     let active = true;
+    setHasSavedIdentity(false);
     setIdentity({ cover: "alpine", positionX: 50, positionY: 50, icon: defaultIcon });
     void readHomeIdentity(identityKey).then((value) => {
-      if (active && value) setIdentity(value);
+      if (active && value) {
+        setIdentity(value);
+        setHasSavedIdentity(true);
+      }
     }).catch(() => undefined);
     return () => { active = false; };
   }, [identityKey, defaultIcon]);
@@ -54,6 +62,7 @@ export function HomeCover({
     try {
       await writeHomeIdentity(identityKey, draft);
       setIdentity(draft);
+      setHasSavedIdentity(true);
       setEditing(false);
       window.dispatchEvent(new CustomEvent("home-identity-changed", { detail: identityKey }));
     } catch (error) {
@@ -64,7 +73,7 @@ export function HomeCover({
   }
 
   return <>
-    <header className="home-cover" style={{ "--home-cover-image": `url("${image(identity)}")`, "--home-cover-position": `${identity.positionX}% ${identity.positionY}%` } as CSSProperties}>
+    <header className="home-cover" data-plain={modern && !hasSavedIdentity ? "true" : "false"} style={{ "--home-cover-image": `url("${image(identity)}")`, "--home-cover-position": `${identity.positionX}% ${identity.positionY}%` } as CSSProperties}>
       <div className="home-cover__scenery" aria-hidden="true" />
       <div className="home-cover__blur" aria-hidden="true" />
       <div className="home-cover__identity">

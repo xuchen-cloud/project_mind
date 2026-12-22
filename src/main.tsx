@@ -10,7 +10,7 @@ import { Navigate, RouterProvider, createHashRouter, useParams } from "react-rou
 
 import { WorkspaceLayout } from "./App";
 import { ProjectOverviewPage } from "./components/project/ProjectOverviewPage";
-import { WorkspacePage } from "./components/workspace/WorkspacePage";
+import { LazyWorkspacePage as WorkspacePage } from "./components/workspace/LazyWorkspacePage";
 import { createProjectMindQueryClient } from "./lib/queryClient";
 import { renderReactRoot } from "./lib/react-root";
 import {

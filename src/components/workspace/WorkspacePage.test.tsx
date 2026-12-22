@@ -1,7 +1,8 @@
+import { useLayoutMode } from "../../state/layout-mode";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createUiStoreState, useUiStore } from "../../state/ui-store";
 import { useAgentPanelStore } from "../../state/agent-panel-store";
@@ -95,7 +96,15 @@ import { WorkspaceTodoRail } from "../layout/WorkspaceTodoRail";
 
 function LocationDisplay() {
   const location = useLocation();
-  return <div data-testid="location-display">{`${location.pathname}${location.search}`}</div>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <button onClick={() => navigate("/workspace?view=overview&hub=projects")}>
+        项目首页入口
+      </button>
+      <div data-testid="location-display">{`${location.pathname}${location.search}`}</div>
+    </>
+  );
 }
 
 function renderPage(initialEntries: string[] = ["/"], withTodoRail = false) {
@@ -113,8 +122,28 @@ function renderPage(initialEntries: string[] = ["/"], withTodoRail = false) {
 }
 
 describe("WorkspacePage", () => {
+  it("returns to the project hub repeatedly without remounting the workspace editor", async () => {
+    useLayoutMode.getState().choose("modern");
+    renderPage(["/workspace?view=overview&hub=projects"]);
+    await screen.findByRole("main", { name: "工作区首页" });
+    const editor = screen.getByTestId("workspace-overview-focus-page");
+    fireEvent.click(screen.getByRole("button", { name: "工作区记录" }));
+    expect(editor).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "项目首页入口" }));
+    await waitFor(() =>
+      expect(screen.getByRole("main", { name: "工作区首页" })).toBeVisible(),
+    );
+    expect(screen.getByTestId("workspace-overview-focus-page")).toBe(editor);
+    fireEvent.click(screen.getByRole("button", { name: "工作区记录" }));
+    fireEvent.click(screen.getByRole("button", { name: "项目首页入口" }));
+    await waitFor(() => expect(editor).not.toBeVisible());
+    act(() => useLayoutMode.getState().choose("classic"));
+    expect(editor).toBeVisible();
+    expect(screen.getByTestId("workspace-overview-focus-page")).toBe(editor);
+  });
   beforeEach(() => {
     window.localStorage.clear();
+    useLayoutMode.getState().choose("classic");
     useAgentPanelStore.getState().clearWorkspace();
     apiMocks.projectsList.mockReset();
     apiMocks.workspacePageGet.mockReset();

@@ -1,3 +1,4 @@
+import { rememberVisit } from "../../state/layout-recents";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -88,6 +89,11 @@ export function ProjectContentWorkspace({ workspaceRoot, projectId, active, over
   const moveEvents = useRef<{ binding: AgentWorkspaceBinding; ready: boolean } | null>(null);
   const scope = useMemo(() => binding ? { workspaceId: binding.workspaceId, projectId } : null, [binding?.workspaceId, projectId]);
   const layout = useProjectContentStore(state => scope ? getContentLayout(state, scope) : null);
+  const selectedId = layout?.panes.find(pane => pane.id === layout.focusedPaneId)?.selectedTabId;
+  const focusedObject = layout?.tabs.find(tab => tab.id === selectedId)?.object;
+  useEffect(() => {
+    if (active && scope) rememberVisit(workspaceRoot, projectId, focusedObject);
+  }, [active, scope, workspaceRoot, projectId, focusedObject]);
   const sessionTitles = useDshSessionTitles(state => state.workspaceRoot === workspaceRoot ? state.byProject[String(projectId)] : undefined);
   const [openingError, setOpeningError] = useState<string | null>(null);
   const route = active ? parseRecordFocusRoute(location.pathname) : null;

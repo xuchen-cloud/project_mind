@@ -1,0 +1,22 @@
+.directory-tabs {
+  height: var(--control-directory);
+  padding: var(--space-3);
+  gap: 2px;
+  border-radius: var(--radius-directory);
+  background: color-mix(in srgb, var(--color-text-soft) 9%, transparent);
+}
+.directory-tabs .directory-tabs__tab {
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-6);
+  color: var(--color-text-tertiary);
+  font-size: var(--type-tab-size);
+  line-height: var(--type-tab-line);
+  font-weight: var(--weight-regular);
+}
+.directory-tabs .directory-tabs__tab:hover { color: var(--color-text-primary); }
+.directory-tabs .directory-tabs__tab[aria-selected="true"] {
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-weight: var(--weight-semibold);
+  box-shadow: var(--shadow-sm);
+}

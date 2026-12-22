@@ -315,6 +315,12 @@ function ActionContextMenuLevel({
       className="context-menu__list relative grid gap-0.5 outline-none"
       onContextMenu={(event) => event.preventDefault()}
       onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+          return;
+        }
         const activeIndex = itemRefs.current.findIndex((item) => item === document.activeElement);
 
         if (event.key === "ArrowDown") {

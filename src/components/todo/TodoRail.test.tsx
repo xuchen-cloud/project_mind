@@ -1,3 +1,4 @@
+import { useLayoutMode } from "../../state/layout-mode";
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: async () => ({ workspaceId: "fixture-workspace", generation: "open-1" }) } }));
 import {
   act,
@@ -150,6 +151,26 @@ describe("TodoRail", () => {
       <RightSidebar>{rail}</RightSidebar>
     </> : rail);
   }
+
+  it("dismisses only the innermost menu on Escape and restores focus before closing the rail", async () => {
+    const user = userEvent.setup();
+    useLayoutMode.setState({mode: "modern"});
+    try {
+      useUiStore.setState({ todoRailCollapsed: false, todoRailMode: "floating" });
+      renderRail({}, true);
+      const button = screen.getByRole("button", {name: "待办选项"});
+      await user.click(button);
+      expect(screen.getByRole("menu", {name: "待办选项"})).toBeVisible();
+      await user.keyboard("{Escape}");
+      expect(button).toHaveFocus();
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      expect(useUiStore.getState().todoRailCollapsed).toBe(false);
+      await user.keyboard("{Escape}");
+      expect(useUiStore.getState().todoRailCollapsed).toBe(true);
+    } finally {
+      useLayoutMode.setState({mode: "classic"});
+    }
+  });
 
   async function selectOwnership(user: ReturnType<typeof userEvent.setup>, name: string) {
     const selector = screen.getByRole("combobox", { name: "Todo 归属" });

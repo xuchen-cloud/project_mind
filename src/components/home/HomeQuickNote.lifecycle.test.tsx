@@ -1,10 +1,19 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderWithTestingLibrary, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, expect, it, vi } from "vitest";
 import { HomeQuickNote } from "./HomeQuickNote";
 import { RichEditor, type RichEditorController } from "../rich-editor/RichEditor";
 import { assertQuickNotesSaved, flushQuickNotes, holdQuickNotes } from "../../lib/quick-note-transfer";
+
+function render(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderWithTestingLibrary(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
 
 // Adapted from the retained F3/F4 probes; only persistence is a controlled boundary.
 it("rejects a hidden failed QuickNote flush and retries its committed draft after recovery", async () => {

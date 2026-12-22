@@ -25,7 +25,7 @@ export function InternalReferenceInlineText({
   className?: string;
   onOpenInternalReference?: (reference: InternalReferenceTarget) => Promise<boolean> | boolean;
   onOpenContactMention?: (mention: ContactMentionTarget) => Promise<boolean> | boolean;
-  variant?: "default" | "todo-inline";
+  variant?: "default" | "todo-inline" | "todo-contact";
 }) {
   const [brokenKeys, setBrokenKeys] = useState<Set<string>>(() => new Set());
   const segments = splitInternalReferenceText(value);
@@ -54,6 +54,7 @@ export function InternalReferenceInlineText({
                 markBroken,
                 onOpenContactMention,
                 variant === "todo-inline",
+                variant === "todo-contact",
               )}
             </Fragment>
           );
@@ -110,6 +111,7 @@ function renderContactMentions(
   markBroken: (key: string, opened: boolean) => void,
   onOpenContactMention?: (mention: ContactMentionTarget) => Promise<boolean> | boolean,
   linkUrls = false,
+  showAvatar = false,
 ) {
   const segments = splitContactMentionText(text);
 
@@ -154,7 +156,8 @@ function renderContactMentions(
           });
         }}
       >
-        <span className="contact-mention-chip__sigil">@</span>
+        {showAvatar ? <span className="todo-contact-avatar" aria-hidden="true">{Array.from(mention.label)[0]}</span>
+          : <span className="contact-mention-chip__sigil">@</span>}
         <span className="contact-mention-chip__label">{mention.label}</span>
       </a>
     );

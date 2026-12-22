@@ -22,7 +22,8 @@ import { queryKeys } from "../../lib/queryKeys";
 import type { WorkspaceStatusSnapshot } from "../../lib/types";
 import { RecordConflictActions } from "./RecordConflictActions";
 
-import { formatDateTime } from "../../lib/formatters";
+import { useModernLayout } from "../../state/layout-mode";
+import { formatDateTime, formatHomeDate } from "../../lib/formatters";
 import { colorKeyForTagLabel } from "../../lib/tags";
 import { projectMindApi } from "../../services/projectMindApi";
 import { Button, IconButton, ListPinIndicator, TextField } from "../../ui/components";
@@ -115,6 +116,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
   onCreatedTag,
   onOpenAiSettings,
 }: RecordListItemProps<TRecord>) {
+  const modern = useModernLayout();
   const [editing, setEditing] = useState(false);
   const [showTagEditor, setShowTagEditor] = useState(false);
   const [autoFocusEditor, setAutoFocusEditor] = useState(true);
@@ -564,7 +566,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
             </span>
           ) : (
             <div className="project-history-record__meta">
-              <span>{homepage ? formatHomeTimestamp(record.updatedAt) : `更新于 ${formatDateTime(record.updatedAt)}`}</span>
+              <span>{homepage ? (modern ? formatHomeDate(record.updatedAt, true) : formatHomeTimestamp(record.updatedAt)) : `更新于 ${formatDateTime(record.updatedAt)}`}</span>
             </div>
           )}
           {!homepage || editing ? renderRecordActions() : null}

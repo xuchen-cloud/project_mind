@@ -1,3 +1,10 @@
+import { useLayoutTheme } from "./components/layout/useLayoutTheme";
+import { PanelLeftOpen, Search } from "lucide-react";
+import { LayoutChromeContext, LayoutProjectPicker, LayoutStart } from "./components/layout/LayoutNavigation";
+import { LayoutSearchContext, type LayoutSearchScope } from "./components/layout/LayoutSearchContext";
+import { LayoutPanelActions } from "./components/layout/LayoutPanelActions";
+import { useModernLayout } from "./state/layout-mode";
+import { IconButton } from "./ui/components";
 import { getErrorMessage } from "./lib/errors";
 import { ProjectContentWorkspace, contentTabRoute } from "./components/project/ProjectContentWorkspace";
 import { openProjectContent, PROJECT_CONTENT_OPEN_EVENT, type ProjectContentOpenResult } from "./services/projectContentApi";
@@ -88,7 +95,7 @@ import { ProjectFilePreviewLayer } from "./components/home/ProjectFilePreviewLay
 import { ToastStack } from "./components/layout/ToastStack";
 import { VoiceFloatingPanel } from "./components/voice/VoiceFloatingPanel";
 import { ProjectOverviewPage } from "./components/project/ProjectOverviewPage";
-import { WorkspacePage } from "./components/workspace/WorkspacePage";
+import { LazyWorkspacePage as WorkspacePage } from "./components/workspace/LazyWorkspacePage";
 import { WorkspaceGatePage } from "./components/workspace/WorkspaceGatePage";
 import { clearAllTodoComposerDrafts } from "./components/todo/todo-draft-storage";
 import { CreateWorkspaceDialog } from "./components/workspace/WorkspaceDialogs";
@@ -97,6 +104,7 @@ import {
   RecordFocusResidencyProvider,
 } from "./components/record/RecordFocusResidentPages";
 
+const LayoutSearchDialog = lazy(() => import("./components/layout/LayoutSearchDialog").then(module => ({ default: module.LayoutSearchDialog })));
 const ProjectSidebar = lazy(() => import("./components/layout/ProjectSidebar").then(module => ({ default: module.ProjectSidebar })));
 const HomeProjectSidebar = lazy(() => import("./components/home/HomeProjectSidebar").then(module => ({ default: module.HomeProjectSidebar })));
 const SettingsDialog = lazy(() =>
@@ -204,6 +212,12 @@ export function WorkspaceLayout({
     [queryClient],
   );
   const projectWindow = isProjectWindow();
+  const modern = useModernLayout();
+  const [navigationHidden, setNavigationHidden] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [searchScope, setSearchScope] = useState<LayoutSearchScope | null>(null);
+
+  useLayoutTheme(modern);
   const currentWindowLabel = getCurrentWindowLabel();
   const currentProjectWindowId = parseProjectWindowProjectId(currentWindowLabel);
   const activeProjectId = parseRouteId(params.projectId);
@@ -325,6 +339,23 @@ export function WorkspaceLayout({
     },
   });
   const currentWorkspace = workspaceStatusQuery.data?.currentWorkspace ?? null;
+  useEffect(() => {
+    setPickerOpen(false);
+    setSearchScope(null);
+    setNavigationHidden(false);
+  }, [currentWorkspace?.rootPath, modern]);
+  useEffect(() => {
+    if (!modern || !currentWorkspace || settingsOpen) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || !(event.metaKey || event.ctrlKey) ||
+          event.shiftKey || event.altKey || event.key.toLowerCase() !== "k" ||
+          document.querySelector('[role="dialog"]:not([hidden]),dialog[open]')) return;
+      event.preventDefault();
+      setSearchScope(activeProjectId === null ? "workspace" : "project");
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [modern, currentWorkspace, activeProjectId, settingsOpen]);
   useEffect(() => {
     const open = (event: Event) => {
       const request = (event as CustomEvent<ProjectContentOpenResult>).detail;
@@ -503,7 +534,7 @@ export function WorkspaceLayout({
       projectMindApi.workspaceSearch({
         query: debouncedSearch,
       }),
-    enabled: hasWorkspace && debouncedSearch.trim().length > 0,
+    enabled: !modern && hasWorkspace && debouncedSearch.trim().length > 0,
     refetchInterval: 5_000,
   });
   const normalizedSearchInput = searchInput.trim();
@@ -1029,7 +1060,9 @@ export function WorkspaceLayout({
         result.kind === "workspace_note" ||
         (result.kind === "todo" && result.scope === "workspace")
       ) {
-        const route = workspaceSearchResultRoute(result);
+        const route = modern && result.kind === "workspace_quick_note"
+          ? workspacePath() + "?view=overview&hub=quick"
+          : workspaceSearchResultRoute(result);
         if (route) {
           if (result.kind === "todo") {
             setTodoRailCollapsed(false);
@@ -1060,6 +1093,7 @@ export function WorkspaceLayout({
       currentWorkspace?.rootPath,
       pushToast,
       navigate,
+      modern,
       openProjectInTab,
       openProjectTab,
       openSettings,
@@ -1375,8 +1409,21 @@ export function WorkspaceLayout({
     );
   }
 
+  const openWorkspaceHome = () => navigate(modern ? workspacePath() + "?view=overview&hub=projects" : workspacePath());
+  const showProjects = () => setPickerOpen(true);
+  const chrome = modern ? {
+    start: projectWindow
+      ? projectSidebarCollapsed && <IconButton aria-label="展开目录" onClick={() => setProjectSidebarCollapsed(false)}><PanelLeftOpen size={16} /></IconButton>
+      : <LayoutStart projectCount={openedProjects.length} hidden={navigationHidden} projectName={activeProject?.name} onRestore={() => setNavigationHidden(false)}
+          onShowProjects={showProjects} onOpenWorkspace={openWorkspaceHome} />,
+    search: <IconButton aria-label="搜索" title="搜索 (⌘/Ctrl K)" onClick={() => setSearchScope(activeProjectId === null ? "workspace" : "project")}>
+        <Search size={16} />
+      </IconButton>,
+    end: <LayoutPanelActions workspaceRoot={currentWorkspace.rootPath} projectId={activeProjectId} todoCount={activeProject?.openTodoCount} />,
+  } : null;
   const workspaceTopBar = (
     <WorkspaceTopBar
+      dock={modern ? { onHide: () => setNavigationHidden(true), onShowProjects: showProjects } : undefined}
       homePanels={workspaceActive || showProjectSidebarShell ? { rightWidth: todoRailWidthPx, leftWidth: projectSidebarWidthPx, workspaceName: currentWorkspace.displayName || "Workspace", leftOpen: !projectSidebarCollapsed, rightOpen: !todoRailCollapsed, toggleLeft: () => setProjectSidebarCollapsed(!projectSidebarCollapsed), toggleRight: () => setTodoRailCollapsed(!todoRailCollapsed) } : undefined}
       projects={openedProjects}
       activeProjectId={activeProjectId}
@@ -1395,9 +1442,7 @@ export function WorkspaceLayout({
       onCloseProject={(projectId) => {
         void closeProjectTabAndMaybeNavigate(projectId);
       }}
-      onOpenWorkspace={() => {
-        navigate(workspacePath());
-      }}
+      onOpenWorkspace={openWorkspaceHome}
       onSwitchWorkspace={() => {
         void handleSwitchWorkspace();
       }}
@@ -1527,7 +1572,9 @@ export function WorkspaceLayout({
       </>
     ) : null;
   return (
-    <HomeWorkspaceActionsContext.Provider value={{ workspaceName: currentWorkspace.displayName || "Workspace", switchWorkspace: () => { void handleSwitchWorkspace(); }, openSettings: () => openSettings("editor-appearance"), openArchivedProjects: () => setArchiveDialogOpen(true) }}>
+    <LayoutSearchContext.Provider value={setSearchScope}>
+    <LayoutChromeContext.Provider value={chrome}>
+    <HomeWorkspaceActionsContext.Provider value={{ showNavigation: () => { setNavigationHidden(false); setProjectSidebarCollapsed(false); }, workspaceName: currentWorkspace.displayName || "Workspace", switchWorkspace: () => { void handleSwitchWorkspace(); }, openSettings: () => openSettings("editor-appearance"), openArchivedProjects: () => setArchiveDialogOpen(true) }}>
     <RecordSaveCoordinatorProvider
       coordinator={recordSaveCoordinator}
       flushBarrier={flushRecordSaves}
@@ -1539,7 +1586,7 @@ export function WorkspaceLayout({
       }
     >
     <div className={`flex h-dvh min-h-0 min-w-0 flex-col overflow-hidden bg-bg-subtle${!projectWindow && (workspaceActive || showProjectSidebarShell) ? " home-window-shell" : ""}`}>
-      {projectWindow ? null : workspaceTopBar}
+      {projectWindow || modern ? null : workspaceTopBar}
       <VoiceFloatingPanel
         target={activeProjectId === null ? { scope: "workspace" } : { scope: "project", projectId: activeProjectId }}
         targetLabel={activeProjectId === null ? " Workspace" : `项目「${activeProject?.name ?? "未命名"}」`}
@@ -1564,14 +1611,16 @@ export function WorkspaceLayout({
       />
 
 
-      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        data-navigation-hidden={modern && navigationHidden || undefined}>
+        {modern && !projectWindow ? workspaceTopBar : null}
         {showProjectSidebarShell && (projectOverviewActive || activeRecordFocusRoute?.kind === "project") ? (
-          <Suspense fallback={<aside className="home-side" style={{ width: projectSidebarWidthPx }} aria-label="项目导航侧边栏" />}><HomeProjectSidebar key={`${currentWorkspace.rootPath}:${activeProject.id}`}
+          <Suspense fallback={<aside className="home-side" style={{ width: projectSidebarWidthPx }} aria-label="项目导航侧边栏" />}><HomeProjectSidebar onShowProjects={modern && !projectWindow ? showProjects : undefined} key={`${currentWorkspace.rootPath}:${activeProject.id}`}
             projectId={activeProject.id} projectName={activeProject.name} workspaceRoot={currentWorkspace.rootPath}
             project={activeProject} documents={projectSidebarDocuments}
             records={projectSidebarOverviewQuery.data?.records ?? []} selectedTagId={projectRecordTagId}
             onTagChange={(tagId) => updateProjectRecordFilters({ tagId })}
-            onOpenWorkspace={() => navigate(workspacePath())}
+            onOpenWorkspace={openWorkspaceHome}
             onOpenProject={() => navigate(preserveRecordFilters(`${projectPath(activeProject.id)}?view=overview`, location.search))}
             onOpenRecord={(recordId) => navigate(preserveRecordFilters(recordPath(activeProject.id, recordId), location.search))}
             onCreateRecord={() => void createProjectSidebarRecord()}
@@ -1654,7 +1703,7 @@ export function WorkspaceLayout({
           </main>
           <AgentWorkspacePanel workspaceRoot={currentWorkspace.rootPath} workspaceName={currentWorkspace.displayName} currentProjectId={activeProjectId} />
         </div>
-        {showTodoRailShell ? <RightSidebar key={`${currentWorkspace.rootPath}:${activeProjectId ?? "workspace"}`} showToggle={projectWindow}>
+        {showTodoRailShell ? <RightSidebar key={`${currentWorkspace.rootPath}:${activeProjectId ?? "workspace"}`} showToggle={projectWindow} projectName={activeProject?.name}>
           {activeProjectId === null
             ? <HomeWorkspaceRail><WorkspaceTodoRail workspaceRoot={currentWorkspace.rootPath} projectId={null} visible={!todoRailCollapsed} /></HomeWorkspaceRail>
             : <div className="home-rail home-rail--project home-rail--project-todos"><div className="home-rail__todo"><WorkspaceTodoRail workspaceRoot={currentWorkspace.rootPath} projectId={activeProjectId} visible={!todoRailCollapsed} /></div></div>}
@@ -1696,12 +1745,24 @@ export function WorkspaceLayout({
       ) : null}
 
 
+      {modern && pickerOpen && <LayoutProjectPicker projects={openedProjects} activeProjectId={activeProjectId}
+        onClose={() => setPickerOpen(false)} onOpenWorkspace={openWorkspaceHome}
+        onOpenProject={id => void openProjectInTab(id)}
+        onCloseProject={id => void closeProjectTabAndMaybeNavigate(id)}
+        onDetachProject={id => void detachProjectToNewWindow(id)} />}
+      {modern && searchScope && <Suspense fallback={null}>
+        <LayoutSearchDialog workspaceRoot={currentWorkspace.rootPath} workspaceName={currentWorkspace.displayName}
+          projects={visibleProjects} activeProjectId={activeProjectId} initialScope={searchScope}
+          onClose={() => setSearchScope(null)} onSelect={handleSearchSelect} />
+      </Suspense>}
       <ProjectFilePreviewLayer currentProjectId={activeProjectId ?? null} workspaceRoot={currentWorkspace.rootPath} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
     </RecordFocusResidencyProvider>
     </RecordSaveCoordinatorProvider>
     </HomeWorkspaceActionsContext.Provider>
+    </LayoutChromeContext.Provider>
+    </LayoutSearchContext.Provider>
   );
 }
 

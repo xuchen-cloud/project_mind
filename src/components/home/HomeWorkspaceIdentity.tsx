@@ -7,6 +7,7 @@ export const HomeWorkspaceActionsContext = createContext<{
   switchWorkspace: () => void;
   openSettings: () => void;
   openArchivedProjects: () => void;
+  showNavigation?: () => void;
 } | null>(null);
 
 export function HomeWorkspaceIdentity({ projectName, onOpenProject, onOpenWorkspace }: { projectName?: string; onOpenProject?: () => void; onOpenWorkspace: () => void }) {

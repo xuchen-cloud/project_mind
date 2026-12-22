@@ -77,7 +77,7 @@ const SETTINGS_GROUPS: {
         value: "editor-appearance",
         label: "编辑器外观",
         icon: StretchHorizontal,
-        terms: "页面宽度 富文本样式 字体 笔记 排版 正文 行距 标题 段落 模板 预设 布局 阅读 宽屏",
+        terms: "界面布局 经典版 新版 侧栏 项目栏 页面宽度 富文本样式 字体 笔记 排版 正文 行距 标题 段落 模板 预设 布局 阅读 宽屏",
       },
       { value: "contacts", label: "联系人", icon: Contact, terms: "通讯录 成员 目录" },
       { value: "voice", label: "语音记录", icon: Mic, terms: "录音 转写 翻译 纪要 麦克风" },

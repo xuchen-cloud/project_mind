@@ -190,6 +190,8 @@ export function applyRichTextStyleVariables(
   settings: RichTextStyleSettings,
 ) {
   const entries = Object.entries(buildRichTextStyleCssVariables(settings));
+  const defaults: Record<string, string> = buildRichTextStyleCssVariables(DEFAULT_RICH_TEXT_STYLE_SETTINGS);
+  target.toggleAttribute("data-custom-rich-text", entries.some(([key, value]) => value !== defaults[key]));
   for (const [key, value] of entries) {
     target.style.setProperty(key, value);
   }

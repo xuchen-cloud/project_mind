@@ -1,3 +1,5 @@
+import "./sidebar-tabs.css";
+import * as Tabs from "@radix-ui/react-tabs";
 import { useRef, type CSSProperties, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
@@ -8,9 +10,13 @@ type ChoiceValue = string | number;
 export interface SidebarChoice<TValue extends ChoiceValue> {
   value: TValue;
   label: ReactNode;
+  id?: string;
+  controls?: string;
 }
 
 interface SidebarTabsProps<TValue extends ChoiceValue> {
+  appearance?: "default" | "directory";
+  className?: string;
   ariaLabel: string;
   value: TValue;
   options: ReadonlyArray<SidebarChoice<TValue>>;
@@ -19,6 +25,8 @@ interface SidebarTabsProps<TValue extends ChoiceValue> {
 
 export function SidebarTabs<TValue extends ChoiceValue>({
   ariaLabel,
+  appearance = "default",
+  className,
   value,
   options,
   onValueChange,
@@ -33,9 +41,29 @@ export function SidebarTabs<TValue extends ChoiceValue>({
     tabRefs.current[index]?.focus();
   }
 
+  if (appearance === "directory") return (
+    <Tabs.Root value={String(value)} onValueChange={next => {
+      const option = options.find(option => String(option.value) === next);
+      if (option) onValueChange(option.value);
+    }} asChild>
+      <Tabs.List aria-label={ariaLabel} className={cn("grid shrink-0 grid-cols-[repeat(var(--sidebar-tab-count),minmax(0,1fr))] directory-tabs", className)} style={{ "--sidebar-tab-count": options.length } as CSSProperties}>
+        {options.map(option => <Tabs.Trigger key={option.value} value={String(option.value)} id={option.id} aria-controls={option.controls}
+          className="directory-tabs__tab"
+          onMouseDown={event => {
+            // Automatic activation already selects on focus. Avoid a second change on mousedown.
+            if (event.button !== 0 || event.ctrlKey) return;
+            event.preventDefault();
+            event.currentTarget.focus();
+          }}>
+          {option.label}
+        </Tabs.Trigger>)}
+      </Tabs.List>
+    </Tabs.Root>
+  );
+
   return (
     <div
-      className="grid shrink-0 grid-cols-[repeat(var(--sidebar-tab-count),minmax(0,1fr))] rounded-[var(--radius-8)] bg-bg p-1"
+      className={cn("grid shrink-0 grid-cols-[repeat(var(--sidebar-tab-count),minmax(0,1fr))] rounded-[var(--radius-8)] p-1 bg-bg", className)}
       style={{ "--sidebar-tab-count": options.length } as CSSProperties}
       role="tablist"
       aria-label={ariaLabel}
@@ -52,6 +80,8 @@ export function SidebarTabs<TValue extends ChoiceValue>({
             }}
             type="button"
             role="tab"
+            id={option.id}
+            aria-controls={option.controls}
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             className={cn(

@@ -1,3 +1,4 @@
+.project-content__tab-row { display: contents; }
 .project-content { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--color-bg); container-type: inline-size; }
 .project-content__grid { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 36px minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; }
 .project-content[data-split]:not([data-narrow]) .project-content__grid { grid-template-columns: minmax(0, var(--content-ratio)) minmax(0, 1fr); }

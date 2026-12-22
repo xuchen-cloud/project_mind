@@ -1,3 +1,4 @@
+import { LayoutChromeContext } from "../layout/LayoutNavigation";
 import { useEffect, useState } from "react";
 import { act, fireEvent, render, screen, within, createEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -682,4 +683,39 @@ it("keeps other tabs closable while one save is waiting and deduplicates that ta
   expect(screen.getByRole("tab", { name: "甲" })).toBeVisible();
   expect(guard).toHaveBeenCalledTimes(2);
   await act(async () => finish());
+});
+
+it("keeps both tab groups in one modern toolbar while only one narrow pane is visible", () => {
+  open(1, "甲"); open(2, "乙"); useProjectContentStore.getState().split(scope);
+  width = 600;
+  render(<LayoutChromeContext.Provider value={{start: <span>切换项目</span>, end: <span>侧面板</span>}}><Harness /></LayoutChromeContext.Provider>);
+  const row = screen.getByText("侧面板").closest(".project-content__tab-row");
+  expect(row).toContainElement(screen.getByRole("tab", {name: "甲"}));
+  expect(row?.querySelector<HTMLElement>(".compact-tab")?.style.width).toBe("");
+  expect(row).toContainElement(screen.getByRole("tab", {name: "乙"}));
+  expect(screen.getByRole("button", {name: "合并分栏"})).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", {name: "甲"}));
+  expect(screen.getByLabelText("草稿甲")).toBeVisible();
+  expect(screen.getByLabelText("草稿乙")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "切换另一栏"}));
+  expect(screen.getByLabelText("草稿乙")).toBeVisible();
+});
+
+it("shows the current tab and opens the other three from the narrow toolbar", async () => {
+  for (const [i, title] of ["甲", "乙", "丙", "丁"].entries()) open(i + 1, title);
+  width = 607;
+  render(<LayoutChromeContext.Provider value={{start: null, end: null}}><Harness /></LayoutChromeContext.Provider>);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  expect(screen.getByRole("tab", {name: "丁"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "查看左栏其余 3 个标签"}));
+  fireEvent.click(await screen.findByRole("menuitem", {name: "乙"}));
+  expect(screen.getByRole("tab", {name: "乙"})).toBeVisible();
+  expect(screen.getByLabelText("草稿乙")).toBeVisible();
+  width = 1000; resize();
+  expect(screen.getAllByRole("tab")).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button", {name: "查看所有标签"}));
+  expect(await screen.findAllByRole("menuitem")).toHaveLength(4);
+  fireEvent.click(screen.getByRole("menuitem", {name: "甲"}));
+  expect(screen.getByRole("tab", {name: "甲"})).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByLabelText("草稿甲")).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { useModernLayout } from "../../state/layout-mode";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -161,7 +162,8 @@ export function TodoListItem({
     (progress) =>
       progress.status === "finished" && progressTransitions[progress.id]?.phase !== "completing",
   );
-  const canExpand = finishedSubItems.length > 0;
+  const modern = useModernLayout();
+  const canExpand = finishedSubItems.length > 0 || (modern && (allowInlineProgress || visibleUnfinishedSubItems.length > 0));
   const canShowSubitemControls = allowInlineProgress || canExpand;
   const shouldShowSubitemControls =
     canShowSubitemControls &&
@@ -374,7 +376,7 @@ export function TodoListItem({
           onDeleteLatestProgress={onDeleteProgress}
         />
       </div>
-      {canExpand ? (
+      {canExpand && !modern ? (
         <IconButton
           ref={expandButtonRef}
           type="button"
@@ -428,6 +430,7 @@ export function TodoListItem({
               <div className="todo-card__content">
                 <TodoInlineContentEditor
                   value={todo.content}
+                  progress={modern ? { finished: finishedSubItems.length, total: sortedProgresses.length, expanded, onToggle: () => commitExpanded() } : undefined}
                   dueDate={todo.dueDate}
                   editable={allowInlineEdit}
                   onError={onError}
@@ -455,12 +458,19 @@ export function TodoListItem({
                 </span>
               </button>
             </div>
+            {modern && !cardEditing && canExpand && <IconButton ref={expandButtonRef} type="button" size="sm"
+              className="todo-task-expand" aria-label={expanded ? "收起子任务" : "展开子任务"} aria-expanded={expanded}
+              disabled={progressEditing} onClick={() => commitExpanded()}>
+              {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </IconButton>}
             {pinned ? <ListPinIndicator className="todo-card__pin" /> : null}
+            {modern && !cardEditing && expanded && <button type="button" className="todo-task-priority"
+              aria-label={`编辑优先级，${priorityLabel}`} onClick={() => setCardEditing(true)}>{priorityLabel}</button>}
             {!cardEditing ? <span className="todo-card__priority-mark" role="img" aria-label={priorityLabel} title={priorityLabel} /> : null}
           </div>
 
           <div className="todo-card__subtasks" data-empty={subtasksEmpty || undefined}>
-            {visibleUnfinishedSubItems.length > 0 ? (
+            {visibleUnfinishedSubItems.length > 0 && (!modern || expanded || cardEditing || progressEditing) ? (
               <div className="todo-card__progress-stack">
                 {visibleUnfinishedSubItems.map((progress) => renderProgressItem(progress, false))}
               </div>
@@ -543,7 +553,7 @@ export function TodoListItem({
                 />
               </div>
             ) : null}
-          {!cardEditing ? subitemControls : null}
+          {!cardEditing && (!modern || expanded || inlineProgressEditing) ? subitemControls : null}
           {cardEditing ? <Button className="todo-card__finish-edit" size="sm" onClick={() => setCardEditing(false)}>完成</Button> : null}
         </div>
       </div>

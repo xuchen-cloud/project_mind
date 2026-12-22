@@ -1,6 +1,7 @@
+import { ListChecks } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import type { ContactMentionTarget } from "../../lib/contactMentions";
+import { splitContactMentionText, type ContactMentionTarget } from "../../lib/contactMentions";
 import type { InternalReferenceTarget } from "../../lib/internalReferences";
 import type { ContactRecord, InternalReferenceContext } from "../../lib/types";
 import { useContactMentionOptions } from "../../hooks/useContactMentionOptions";
@@ -30,6 +31,7 @@ import {
 
 export function TodoInlineContentEditor({
   value,
+  progress,
   dueDate,
   editable,
   onSave,
@@ -40,6 +42,7 @@ export function TodoInlineContentEditor({
   onEditingChange,
 }: {
   value: string;
+  progress?: { finished: number; total: number; expanded: boolean; onToggle: () => void };
   dueDate?: string | null;
   editable: boolean;
   /** Publishes canonical content before resolving; the mutation owner reports request errors. */
@@ -382,11 +385,24 @@ export function TodoInlineContentEditor({
     );
   }
 
+  // Split only the read view. The editor retains the original token positions.
+  const segments = progress ? splitContactMentionText(displayValue) : [];
+  // Only the final run of mentions belongs in the metadata row.
+  let trailingStart = segments.length;
+  while (trailingStart > 0) {
+    const segment = segments[trailingStart - 1];
+    if (segment.type === "text" && segment.text.trim()) break;
+    trailingStart--;
+  }
+  const contacts = segments.slice(trailingStart).filter(segment => segment.type === "mention");
+  const headline = contacts.length
+    ? segments.slice(0, trailingStart).map(segment => segment.type === "text" ? segment.text : segment.token).join("").trimEnd()
+    : displayValue;
   return (
     <div
       role={editable ? "button" : undefined}
       tabIndex={editable ? 0 : undefined}
-      aria-label={editable ? displayValue : undefined}
+      aria-label={editable ? headline || contacts.map(contact => contact.mention.label).join("、") : undefined}
       className={cn(
         "todo-inline-content w-full bg-transparent whitespace-pre-wrap break-words",
         savedPulse && "todo-inline-content--saved",
@@ -397,7 +413,7 @@ export function TodoInlineContentEditor({
         }
       }}
       onKeyDown={(event) => {
-        if (!editable || saving) {
+        if (!editable || saving || event.target !== event.currentTarget) {
           return;
         }
 
@@ -408,12 +424,24 @@ export function TodoInlineContentEditor({
       }}
     >
       <InternalReferenceInlineText
-        value={displayValue}
+        value={headline}
         variant="todo-inline"
         onOpenInternalReference={onOpenInternalReference}
         onOpenContactMention={onOpenContactMention ?? contactMentionOptions.onOpenContact}
       />
-      {displayDueDate ? <TodoDueDate value={displayDueDate} /> : null}
+      {progress ? (
+        contacts.length || displayDueDate || progress.total ? <span className="todo-task-meta">
+          {contacts.map(contact => <InternalReferenceInlineText key={contact.key} value={contact.token}
+            variant="todo-contact" onOpenContactMention={onOpenContactMention ?? contactMentionOptions.onOpenContact} />)}
+          {displayDueDate && <TodoDueDate value={displayDueDate} />}
+          {progress.total > 0 && <button type="button" className="todo-task-meta__progress"
+            aria-expanded={progress.expanded}
+            aria-label={`${progress.expanded ? "收起" : "展开"}子任务，已完成 ${progress.finished} / ${progress.total}`}
+            onClick={event => { event.stopPropagation(); progress.onToggle(); }}>
+            <ListChecks size={16} aria-hidden="true" />{progress.finished} / {progress.total}
+          </button>}
+        </span> : null
+      ) : displayDueDate ? <TodoDueDate value={displayDueDate} /> : null}
     </div>
   );
 }

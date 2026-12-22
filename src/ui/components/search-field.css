@@ -1,0 +1,14 @@
+.search-field[data-variant="finder"] {
+  min-height: var(--control-finder);
+  padding-inline: var(--space-16);
+  gap: var(--space-12);
+  border-radius: var(--radius-finder);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: var(--shadow-finder);
+}
+.search-field[data-variant="finder"] input {
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line);
+  color: var(--color-text-primary);
+}

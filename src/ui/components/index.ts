@@ -12,6 +12,7 @@ export { PageLoadingSkeleton } from "./PageLoadingSkeleton";
 export { PopoverPanel } from "./PopoverPanel";
 export { ProjectStarButton } from "./ProjectStarButton";
 export { ResizeHandle } from "./ResizeHandle";
+export { SingleChoice } from "./SingleChoice";
 export { SearchField } from "./SearchField";
 export { SidebarFilters, SidebarTabs } from "./SidebarChoiceGroup";
 export { SectionHeader } from "./SectionHeader";

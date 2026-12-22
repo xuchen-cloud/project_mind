@@ -17,6 +17,7 @@ const allowedTauriFiles = new Set([
 
 const allowedHardcodedColorFiles = new Set([
   srcFile("styles", "app.css"),
+  srcFile("styles", "tokens.css"),
   srcFile("services", "desktopApi.ts"),
   srcFile("services", "projectMindApi.ts"),
   srcFile("components", "rich-editor", "ImageAnnotationDialog.tsx"),
@@ -36,6 +37,10 @@ const allowedHardcodedColorPatterns = [
   {
     files: new Set([srcFile("styles", "app.css")]),
     pattern: hardcodedColorPattern,
+  },
+  {
+    files: new Set([srcFile("styles", "tokens.css")]),
+    pattern: /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/iu,
   },
   {
     files: new Set([
