@@ -342,3 +342,77 @@ it('restores Workspace and legacy Project layouts with independent selections', 
   expect(restored[JSON.stringify(['workspace-a', null])].tabs).toHaveLength(1);
   expect(restored[JSON.stringify(['workspace-a', 7])].tabs).toHaveLength(1);
 });
+
+describe("global content tabs and pane controls", () => {
+  beforeEach(() => useProjectContentStore.setState({ layouts: {} }));
+  function setup() {
+    const a = store().open(scope, file);
+    const b = store().open(scope, { ...file, id: 8 });
+    const c = store().open(scope, { ...file, id: 9 });
+    store().split(scope);
+    return { a, b, c };
+  }
+  it("reorders global tabs and synchronizes pane order without changing membership", () => {
+    const { a, b, c } = setup();
+    store().reorderTabs(scope, b, 0);
+    expect(layout().tabs.map(tab => tab.id)).toEqual([b, a, c]);
+    expect(layout().panes.map(pane => pane.tabIds)).toEqual([[b, a], [c]]);
+  });
+  it("swaps panes and follows focused content while preserving global order", () => {
+    const { a, b, c } = setup();
+    store().swapPanes(scope);
+    expect(layout().panes.map(pane => pane.tabIds)).toEqual([[c], [a, b]]);
+    expect(layout().focusedPaneId).toBe("left");
+    expect(layout().tabs.map(tab => tab.id)).toEqual([a, b, c]);
+  });
+  it("shows a hidden tab across panes without changing the other selection", () => {
+    const { a, b, c } = setup();
+    store().showInPane(scope, "right", a);
+    expect(layout().panes.map(pane => pane.selectedTabId)).toEqual([b, a]);
+    expect(layout().panes.map(pane => pane.tabIds)).toEqual([[b], [a, c]]);
+    store().showInPane(scope, "left", a);
+    expect(layout().panes.map(pane => pane.selectedTabId)).toEqual([a, b]);
+    expect(layout().panes.map(pane => pane.tabIds)).toEqual([[a], [b, c]]);
+    expect(layout().focusedPaneId).toBe("left");
+    store().showInPane(scope, "left", c);
+    expect(layout().panes.map(pane => pane.selectedTabId)).toEqual([c, b]);
+  });
+  it("merges in global order and preserves the requested pane selection", () => {
+    const { a, b, c } = setup();
+    store().showSingle(scope, "right");
+    expect(layout().panes).toEqual([{ id: "left", tabIds: [a, b, c], selectedTabId: c }]);
+  });
+  it("supports Home and empty pane swaps and single view fallback", () => {
+    const { a, b, c } = setup();
+    store().selectHome(scope);
+    store().swapPanes(scope);
+    expect(layout().panes[1].selectedTabId).toBeNull();
+    expect(sanitizeContentLayouts({ [contentLayoutKey(scope)]: layout() })).toEqual({ [contentLayoutKey(scope)]: layout() });
+    store().showSingle(scope, "left");
+    expect(layout().panes[0].selectedTabId).toBe(c);
+    store().selectHome(scope);
+    store().split(scope);
+    store().showSingle(scope, "right");
+    expect(layout().panes).toEqual([{ id: "left", tabIds: [a, b, c], selectedTabId: null }]);
+  });
+});
+
+it("remembers pane membership across single view and restores the current tab's pane", () => {
+  useProjectContentStore.setState({ layouts: {} });
+  const a = store().open(scope, file);
+  const b = store().open(scope, { ...file, id: 8 });
+  store().splitRemembered(scope);
+  store().showSingle(scope, "left");
+  const c = store().open(scope, { ...file, id: 9 });
+  store().select(scope, "left", b);
+  store().splitRemembered(scope);
+  expect(layout().panes.map(pane => pane.tabIds)).toEqual([[a, c], [b]]);
+  expect(layout().panes.map(pane => pane.selectedTabId)).toEqual([a, b]);
+  expect(layout().focusedPaneId).toBe("right");
+  store().showSingle(scope, "right");
+  store().close(scope, b);
+  expect(layout().rememberedSplit?.rightTabIds).toEqual([]);
+  store().splitRemembered(scope);
+  expect(layout().panes).toHaveLength(2);
+  expect(sanitizeContentLayouts({ [contentLayoutKey(scope)]: layout() })[contentLayoutKey(scope)]).toEqual(layout());
+});

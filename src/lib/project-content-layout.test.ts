@@ -93,3 +93,21 @@ describe("project content layout selectors", () => {
     expect(sanitizeContentView({ sourceLocator: { kind: "page", page: 1, start: 0, end: 0 } })).toBeNull();
   });
 });
+
+it.each([null, 7])("restores a scoped history tab (%s)", projectId => {
+  const key = contentLayoutKey({ workspaceId: "workspace", projectId });
+  const saved = { ...emptyContentLayout(),
+    tabs: [{ id: "history-tab", object: { kind: "session-history", id: "history", title: "历史会话" }, view: {} }],
+    panes: [{ id: "left", tabIds: ["history-tab"], selectedTabId: "history-tab" }],
+  };
+  expect(sanitizeContentLayouts({ [key]: saved })).toEqual({ [key]: saved });
+  saved.tabs[0].object.id = "session-id";
+  expect(sanitizeContentLayouts({ [key]: saved })).toEqual({});
+});
+
+it("discards malformed split memories without dropping valid tabs", () => {
+  const key = contentLayoutKey({ workspaceId: "workspace", projectId: 1 });
+  const base = emptyContentLayout();
+  const saved = { ...base, rememberedSplit: { rightTabIds: ["missing"], leftSelectedTabId: null, rightSelectedTabId: "missing" } };
+  expect(sanitizeContentLayouts({ [key]: saved })).toEqual({ [key]: base });
+});

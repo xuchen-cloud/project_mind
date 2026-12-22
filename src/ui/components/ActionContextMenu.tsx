@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 
 import { cn } from "../lib/cn";
+import { HomeSidebarList } from "../../components/home/HomeSidebarList";
 import { PopoverPanel } from "./PopoverPanel";
 
 const MENU_WIDTH = 176;
@@ -127,6 +128,7 @@ export function ActionContextMenu({
   onClose,
   ariaLabel = "操作菜单",
   autoFocus = true,
+  wide = false,
 }: {
   x: number;
   y: number;
@@ -134,6 +136,7 @@ export function ActionContextMenu({
   onClose: () => void;
   ariaLabel?: string;
   autoFocus?: boolean;
+  wide?: boolean;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -176,6 +179,7 @@ export function ActionContextMenu({
     };
   }, [onClose]);
 
+  const menuWidth = wide ? 292 : MENU_WIDTH;
   const position = useMemo(() => {
     const menuHeight =
       actions.reduce(
@@ -190,7 +194,7 @@ export function ActionContextMenu({
     return {
       left: Math.min(
         Math.max(VIEWPORT_PADDING, x),
-        Math.max(VIEWPORT_PADDING, window.innerWidth - MENU_WIDTH - VIEWPORT_PADDING),
+        Math.max(VIEWPORT_PADDING, window.innerWidth - menuWidth - VIEWPORT_PADDING),
       ),
       top: Math.min(
         Math.max(VIEWPORT_PADDING, y),
@@ -198,16 +202,17 @@ export function ActionContextMenu({
       ),
       menuHeight,
     };
-  }, [actions, x, y]);
+  }, [actions, menuWidth, x, y]);
 
   return (
     <PopoverPanel
       ref={menuRef}
       className="context-menu__panel fixed z-[80] w-[11rem] rounded-[8px] border p-1 outline-none backdrop-blur-[18px]"
       style={{
+        width: menuWidth,
         left: position.left,
         top: position.top,
-        transformOrigin: `${Math.min(MENU_WIDTH, Math.max(0, x - position.left))}px ${Math.min(position.menuHeight, Math.max(0, y - position.top))}px`,
+        transformOrigin: `${Math.min(menuWidth, Math.max(0, x - position.left))}px ${Math.min(position.menuHeight, Math.max(0, y - position.top))}px`,
       }}
     >
       <ActionContextMenuLevel
@@ -243,8 +248,11 @@ function ActionContextMenuLevel({
     }
   }, [actions, autoFocus]);
 
+  const navigationItems = () => actions.some(action => action.type === "scroll-actions")
+      ? Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(':scope > button[role="menuitem"], :scope > .context-menu__scroll-actions button[role="menuitem"]') ?? [])
+      : itemRefs.current;
   const focusItem = (startIndex: number, direction: 1 | -1) => {
-    const items = itemRefs.current;
+    const items = navigationItems();
     const itemCount = items.length;
 
     if (itemCount === 0) {
@@ -321,7 +329,7 @@ function ActionContextMenuLevel({
           onClose();
           return;
         }
-        const activeIndex = itemRefs.current.findIndex((item) => item === document.activeElement);
+        const activeIndex = navigationItems().findIndex(item => item === document.activeElement);
 
         if (event.key === "ArrowDown") {
           event.preventDefault();
@@ -348,10 +356,11 @@ function ActionContextMenuLevel({
         }
 
         if (event.key === "ArrowRight" && activeIndex >= 0) {
-          const action = actions[activeIndex];
+          const actionIndex = itemRefs.current.findIndex(item => item === document.activeElement);
+          const action = actions[actionIndex];
           if (action?.type === "submenu" && !action.disabled) {
             event.preventDefault();
-            openSubmenu(activeIndex);
+            openSubmenu(actionIndex);
           }
         }
       }}
@@ -584,14 +593,18 @@ function ActionContextMenuLevel({
               key={action.key ?? `scroll-actions-${index}`}
               role="group"
               aria-label={action.ariaLabel ?? "滚动操作"}
-              className="context-menu__scroll-actions overflow-y-auto pr-0.5"
+              className="context-menu__scroll-actions flex min-h-0 flex-col pr-0.5"
               style={{ maxHeight: maxVisibleItems * MENU_ITEM_HEIGHT }}
               onMouseEnter={() => setOpenSubmenuIndex(null)}
             >
+              <HomeSidebarList label={action.ariaLabel ?? "滚动操作列表"}>
               <div className="grid gap-0.5">
                 {action.actions.map((scrollAction) => (
                   <button
                     key={scrollAction.key ?? scrollAction.label}
+                    aria-label={scrollAction.label}
+                    title={scrollAction.label}
+                    data-selected={scrollAction.selected ? "true" : undefined}
                     type="button"
                     role="menuitem"
                     className={cn(
@@ -613,10 +626,13 @@ function ActionContextMenuLevel({
                     <span className="flex w-3.5 shrink-0 items-center justify-center">
                       {scrollAction.icon ? <scrollAction.icon size={MENU_ICON_SIZE} /> : null}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{scrollAction.label}</span>
+                    <span className="min-w-0 flex-1 break-words">{scrollAction.label}</span>
+                    {scrollAction.selected && <Check size={MENU_ICON_SIZE} aria-hidden="true" className="shrink-0 text-text" />}
+                    {scrollAction.shortcut && <span aria-hidden="true" className="shrink-0 text-caption text-text-soft">{scrollAction.shortcut}</span>}
                   </button>
                 ))}
               </div>
+              </HomeSidebarList>
             </div>
           );
         }

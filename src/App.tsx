@@ -21,7 +21,7 @@ import { ArchivedProjectsDialog } from "./components/workspace/ArchivedProjectsD
 import { HomeWorkspaceActionsContext } from "./components/home/HomeWorkspaceIdentity";
 import { assertQuickNotesSaved, flushQuickNotes } from "./lib/quick-note-transfer";
 import { cancelAllQuickNoteRecordMetadata, cancelQuickNoteRecordMetadata } from "./lib/quick-note-auto-metadata";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderKanban } from "lucide-react";
 import { Outlet, useBlocker, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -309,6 +309,7 @@ export function WorkspaceLayout({
     clearWorkspaceScopedUiState,
     todoRailCollapsed,
     todoRailMode,
+    conversationWidthPx,
     todoRailWidthPx,
     setTodoRailCollapsed,
   } = useUiStore();
@@ -1612,7 +1613,8 @@ export function WorkspaceLayout({
 
 
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
-        data-navigation-hidden={modern && navigationHidden || undefined}>
+        data-navigation-hidden={modern && navigationHidden || undefined}
+        style={modern ? { "--panel-width": `${agentPanelVisible ? conversationWidthPx : todoRailWidthPx}px` } as CSSProperties : undefined}>
         {modern && !projectWindow ? workspaceTopBar : null}
         {showProjectSidebarShell && (projectOverviewActive || activeRecordFocusRoute?.kind === "project") ? (
           <Suspense fallback={<aside className="home-side" style={{ width: projectSidebarWidthPx }} aria-label="项目导航侧边栏" />}><HomeProjectSidebar onShowProjects={modern && !projectWindow ? showProjects : undefined} key={`${currentWorkspace.rootPath}:${activeProject.id}`}
@@ -1691,7 +1693,7 @@ export function WorkspaceLayout({
           /></Suspense>
         ) : null}
 
-        <div className={`workspace-content-shell${agentPanelVisible ? " workspace-content-shell--agent" : ""}${agentPanelVisible && agentPanelExpanded ? " workspace-content-shell--expanded" : ""}`}>
+        <div className={`workspace-content-shell${agentPanelVisible ? " workspace-content-shell--agent" : ""}${!modern && agentPanelVisible && agentPanelExpanded ? " workspace-content-shell--expanded" : ""}`}>
           <main className="workspace-content-main" inert={!modern && agentPanelVisible && agentPanelExpanded}>
             <div className="h-full min-h-0 overflow-hidden">
               {cachedWorkspaceResidentShell}

@@ -182,3 +182,18 @@
   border-color: var(--color-accent);
   color: var(--color-bg);
 }
+
+/* The pinned panel reserves only the body column. Both pane tabs retain the full titlebar. */
+@media (min-width: 761px) {
+  .mind-modern .workspace-right-sidebar[data-mode="pinned"][data-open="true"] { width: 0; }
+  .mind-modern .workspace-right-sidebar[data-mode="pinned"] > .workspace-right-sidebar__surface {
+    top: var(--control-search);
+  }
+  .mind-modern .workspace-content-shell:is(:has(> .workspace-right-sidebar[data-mode="pinned"][data-open="true"]), :has(+ .workspace-right-sidebar[data-mode="pinned"][data-open="true"])) .project-content {
+    margin-inline-end: var(--panel-width);
+    overflow: visible;
+  }
+  .mind-modern .workspace-content-shell:is(:has(> .workspace-right-sidebar[data-mode="pinned"][data-open="true"]), :has(+ .workspace-right-sidebar[data-mode="pinned"][data-open="true"])) .project-content__tab-row {
+    margin-inline-end: calc(-1 * var(--panel-width));
+  }
+}
