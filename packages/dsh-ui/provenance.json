@@ -309,17 +309,9 @@
       ]
     },
     {
-      "reason": "React-context portal host with document.body fallback for seven floating components and MenuSurface backing.",
+      "reason": "Menu backing must move to the end of its own portal container for CSS anchor ordering without leaving the owning pane.",
       "paths": [
-        "upstream/client/ui-primitives/src/HostPortal.tsx",
-        "upstream/client/ui-primitives/src/HoverCard.tsx",
-        "upstream/client/ui-primitives/src/ImageLightbox.tsx",
-        "upstream/client/ui-primitives/src/index.ts",
-        "upstream/client/ui-primitives/src/Menu.tsx",
-        "upstream/client/ui-primitives/src/MenuSurface.tsx",
-        "upstream/client/ui-primitives/src/Modal.tsx",
-        "upstream/client/ui-primitives/src/Toast.tsx",
-        "upstream/client/ui-primitives/src/Tooltip.tsx"
+        "upstream/client/ui-primitives/src/MenuSurface.tsx"
       ]
     },
     {
@@ -2593,18 +2585,13 @@
       "originalSha256": "1bede50ddacde225b92dfd8d5cf9621f4e39f7febbfc4363cf3446cab6953eed"
     },
     {
-      "path": "upstream/client/ui-primitives/src/HostPortal.tsx",
-      "sha256": "cf40da5e2ef40df4fa887154db3d6059d979c2b4892ce0767fd99df1d0a5b563",
-      "added": true
-    },
-    {
       "path": "upstream/client/ui-primitives/src/HoverCard.module.css",
       "sha256": "03e81485eb927d73f3db0352e8910c9bd6ce76fb8a7e5773ca16b2a61f151dfa",
       "originalSha256": "03e81485eb927d73f3db0352e8910c9bd6ce76fb8a7e5773ca16b2a61f151dfa"
     },
     {
       "path": "upstream/client/ui-primitives/src/HoverCard.tsx",
-      "sha256": "4efc56f775ae238115f2fdc6c6f449c98a8055d561eca0cc264378e936667290",
+      "sha256": "364a6f6d51b6319d38b70b68398b8176ee50a32a5bdc6d40f7747ddccdea9147",
       "originalSha256": "364a6f6d51b6319d38b70b68398b8176ee50a32a5bdc6d40f7747ddccdea9147"
     },
     {
@@ -2629,7 +2616,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/ImageLightbox.tsx",
-      "sha256": "5d54b24f116b2f5c816b460fb0733064db8550ca735623586ae88e5f99017923",
+      "sha256": "7ce3c9aa1507e82be88a778d1a090e58bf065317b27a53252b617c6df9e90913",
       "originalSha256": "7ce3c9aa1507e82be88a778d1a090e58bf065317b27a53252b617c6df9e90913"
     },
     {
@@ -2644,7 +2631,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/index.ts",
-      "sha256": "caf8cee1e7356da61ae9e2cbbb037a3d959e4c7f910ea9a6caba3f6dd30c6bec",
+      "sha256": "3afffbaeb1f62f5ed548c836b861b7896c60be9f4b52c42b28c6e3133527d441",
       "originalSha256": "3afffbaeb1f62f5ed548c836b861b7896c60be9f4b52c42b28c6e3133527d441"
     },
     {
@@ -2779,7 +2766,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/Menu.tsx",
-      "sha256": "5f8a94c104fdb0cc7d6bd1c64c055e66d2019c383ef82e8680875c7b4083d644",
+      "sha256": "6a1acc8cc2310d036471b42a7a047a803c0e0629ba46810836bcf4f7c786d4b1",
       "originalSha256": "6a1acc8cc2310d036471b42a7a047a803c0e0629ba46810836bcf4f7c786d4b1"
     },
     {
@@ -2799,7 +2786,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/MenuSurface.tsx",
-      "sha256": "bcdb13db8aafe1d6ef414d1ededfa72701aea631006105504af3cec3c16f7978",
+      "sha256": "a5029c3c001746f4b93a275d51a26b113632e9c6be10561840b96aa28169b825",
       "originalSha256": "1e9b1f476305d4076b23b42fd08b63f9429b8e1f646c06ebc39d8ded5de7fdbf"
     },
     {
@@ -2809,7 +2796,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/Modal.tsx",
-      "sha256": "044df36b2737dc9df3df8811724c1b721f97d88b1505fba1b2d415e74ba3be6a",
+      "sha256": "f4f2ee9eb84c88b92ecd8419a24621ca422a0f8a71f0bd247947002d342e078f",
       "originalSha256": "f4f2ee9eb84c88b92ecd8419a24621ca422a0f8a71f0bd247947002d342e078f"
     },
     {
@@ -3014,7 +3001,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/Toast.tsx",
-      "sha256": "26aa02a5ae20ea4753d8f8416b17167f5cc659edfa7162a3b7fc643f9d4bcbac",
+      "sha256": "85ed92693c910decadb38f095764bbdb3a1c6992b60bf63dedabdbebccd309b6",
       "originalSha256": "85ed92693c910decadb38f095764bbdb3a1c6992b60bf63dedabdbebccd309b6"
     },
     {
@@ -3024,7 +3011,7 @@
     },
     {
       "path": "upstream/client/ui-primitives/src/Tooltip.tsx",
-      "sha256": "ba8ddef7d7550a4ded7781a9e9be4d563c4030d556646642eb9136cdebd0e774",
+      "sha256": "0f3542a97da788032ad89bc46bcdcb5b9d021917a472ee3dffbab0145a870dd0",
       "originalSha256": "0f3542a97da788032ad89bc46bcdcb5b9d021917a472ee3dffbab0145a870dd0"
     },
     {

@@ -1,4 +1,3 @@
-import { useHostPortalContainer } from './HostPortal.tsx'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, RefObject, SyntheticEvent } from 'react'
 import clsx from 'clsx'
@@ -51,7 +50,6 @@ export function HoverCard({
   copyLabel?: string
   copiedLabel?: string
 })) {
-  const portalContainer = useHostPortalContainer()
   const rootRef = useRef<HTMLSpanElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -290,7 +288,7 @@ export function HoverCard({
     >
       <TooltipSuppression.Provider value={setSuppressed}>{anchor}</TooltipSuppression.Provider>
       {open && !suppressed && copyable && <span className={css.status} role="status">{copied ? copiedLabel : ''}</span>}
-      {card !== false && createPortal(card, portalContainer)}
+      {card !== false && createPortal(card, document.body)}
     </span>
   )
 }

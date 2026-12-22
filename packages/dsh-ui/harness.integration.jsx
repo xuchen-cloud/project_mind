@@ -7,7 +7,7 @@ import { render, cleanup, screen, act, waitFor } from '@testing-library/react';
 import { launch } from '../dsh-assistant/test/fixtures/launch-runtime.mjs';
 import { startLocalProvider } from '../dsh-assistant/test/fixtures/local-provider.mjs';
 import { createDshClient } from './adapters/client.jsx';
-import { HostPortalProvider } from './upstream/client/ui-primitives/src/HostPortal';
+import { HostPortalProvider } from './adapters/host-portal';
 
 const carrier = vi.hoisted(() => ({}));
 // Replace only the physical Tauri hop. The embedded client's own schemas, mux,

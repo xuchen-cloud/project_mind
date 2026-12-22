@@ -2,15 +2,16 @@ import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-import { dshUiAliases, isDshFileIconModule } from './packages/dsh-ui/vite-aliases.mjs';
+import { dshUiPlugin, isDshFileIconModule } from './packages/dsh-ui/vite-aliases.mjs';
 import { officeRendererResources } from './scripts/office-renderer-resources.mjs';
 
 const lazyMarkdownDependencies = new Set<string>();
 
 export default defineConfig({
   define: { "import.meta.env.PROJECT_MIND_DEBUG_BUILD": process.env.TAURI_ENV_DEBUG === "true", "import.meta.env.OFFICE_PERFORMANCE": process.env.OFFICE_PERFORMANCE === "1" },
-  resolve: { alias: dshUiAliases, dedupe: ['react', 'react-dom'] },
+  resolve: { dedupe: ['react', 'react-dom'] },
   plugins: [
+    dshUiPlugin(),
     officeRendererResources(),
     // Entrypoints own their HMR lifecycle; they are not component refresh boundaries.
     react({ exclude: [/node_modules/, /\/src\/(?:voice-)?main\.tsx$/] }),

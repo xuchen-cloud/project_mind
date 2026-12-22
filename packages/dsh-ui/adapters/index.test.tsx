@@ -5,7 +5,6 @@ const fixture = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('./client.jsx', () => ({ createDshClient: fixture.create }));
 vi.mock('./session-model.mjs', () => ({ observeSessionModel: () => () => {} }));
 vi.mock('./scroll-edges.mjs', () => ({ installScrollEdges: () => () => {} }));
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({ HostPortalProvider: ({ children }: { children: React.ReactNode }) => children }));
 import { DshConversationHost, DshSettingsHost, disposeDshClients } from './index.jsx';
 
 afterEach(async () => { await disposeDshClients(); vi.clearAllMocks(); });

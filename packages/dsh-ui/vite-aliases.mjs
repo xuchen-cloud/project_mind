@@ -22,3 +22,20 @@ export const dshUiAliases = [
 export function isDshFileIconModule(id) {
   return /\/packages\/dsh-ui\/upstream\/client\/ui-primitives\/src\/(?:FileTypeIcon|CodeFileIcon|code-file-icon-artwork|code-file-types)/u.test(id);
 }
+
+// React DOM stays untouched in Mind, in the adapter itself and in other packages.
+// Limit the binding to the static primitives package pinned in provenance.
+export function dshUiPlugin() {
+  const primitives = packages.find(pkg => pkg.name === '@deepseek-ai/dsh-client-ui-primitives');
+  const prefix = local('./' + primitives.directory + '/src/').replaceAll('\\', '/');
+  return {
+    name: 'mind-dsh-ui',
+    enforce: 'pre',
+    config: () => ({ resolve: { alias: dshUiAliases } }),
+    resolveId(source, importer) {
+      if (source === 'react-dom' && importer?.replaceAll('\\', '/').startsWith(prefix)) {
+        return local('./adapters/host-portal.tsx');
+      }
+    },
+  };
+}

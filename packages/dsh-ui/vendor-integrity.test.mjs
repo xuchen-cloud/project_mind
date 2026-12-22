@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -103,4 +104,24 @@ test('file icon chunk adapter preserves the original upstream path matcher', () 
   for (const id of ['/src/file-icons.ts', '/packages/dsh-ui/adapters/primitives.tsx', '/packages/dsh-ui/upstream/client/other/src/FileTypeIcon.tsx']) {
     assert.equal(isDshFileIconModule(id), false, id);
   }
+});
+
+test('floating primitives retain upstream bytes apart from menu backing order', () => {
+  for (const name of ['HoverCard.tsx', 'ImageLightbox.tsx', 'Menu.tsx', 'Modal.tsx', 'Toast.tsx', 'Tooltip.tsx', 'index.ts']) {
+    const file = manifest.files.find(item => item.path === 'upstream/client/ui-primitives/src/' + name);
+    assert.equal(file.sha256, file.originalSha256, name);
+  }
+});
+
+test('only DSH primitive imports of react-dom receive the local portal implementation', async () => {
+  const { dshUiPlugin } = await import('./vite-aliases.mjs');
+  const plugin = dshUiPlugin();
+  const file = path => fileURLToPath(new URL(path, import.meta.url));
+  const primitive = file('./upstream/client/ui-primitives/src/Modal.tsx');
+  assert.equal(plugin.resolveId('react-dom', primitive), file('./adapters/host-portal.tsx'));
+  for (const importer of [undefined, file('./adapters/host-portal.tsx'), file('../../src/App.tsx'),
+    file('./upstream/client/ui-primitives/src-other/Modal.tsx')]) {
+    assert.equal(plugin.resolveId('react-dom', importer), undefined);
+  }
+  assert.equal(plugin.resolveId('react-dom/client', primitive), undefined);
 });

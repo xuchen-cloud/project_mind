@@ -12,7 +12,7 @@ import './preview.css';
 import { withResolvedMarkdownImages } from './resources.mjs';
 import { HtmlBody } from '../upstream/client/ui-sidebar-documentpreview/src/client/html/HtmlBody.tsx';
 import { zh as htmlZh } from '../upstream/client/ui-sidebar-documentpreview/src/client/html/locales.ts';
-import { HostPortalProvider } from '@deepseek-ai/dsh-client-ui-primitives';
+import { HostPortalProvider } from '../adapters/host-portal';
 const PdfBody = lazy(() => import('../upstream/client/ui-sidebar-documentpreview/src/client/pdf/pdf.tsx').then(module => ({ default: module.PdfBody })));
 const words = { ...imageZh, ...pdfZh, ...htmlZh, copy: '复制', copied: '已复制', 'code.copy': '复制', 'code.copied': '已复制', footnotes: '脚注', 'codeBlock.title': '代码', 'codeBlock.wrap': '自动换行', 'codeBlock.unwrap': '取消换行' };
 const translate = (dictionary, key, values = {}) => (dictionary[key] ?? words[key] ?? key).replace(/\{(\w+)\}/gu, (_, name) => String(values[name] ?? ''));

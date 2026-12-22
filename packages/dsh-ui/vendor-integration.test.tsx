@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { Context } from '@deepseek-ai/cordis';
-import { HostPortalProvider } from './upstream/client/ui-primitives/src/HostPortal';
+import { HostPortalProvider } from './adapters/host-portal';
 import { Modal } from './upstream/client/ui-primitives/src/Modal';
 import { MenuSurface } from './upstream/client/ui-primitives/src/MenuSurface';
 import { Toast } from './upstream/client/ui-primitives/src/Toast';

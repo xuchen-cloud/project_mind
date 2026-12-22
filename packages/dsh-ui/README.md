@@ -20,6 +20,10 @@
 - `adapters/transport.mjs`：通过 Tauri 承载 HTTP RPC、Remote WebSocket mux 与上传读取所需请求，保留 DSH 客户端协议。模型 Provider 的流式响应仍使用 SSE；前端不获取模型密钥。
 - `vite-aliases.mjs`：由 provenance.json 的包列表生成精确浏览器入口映射；运行依赖由根 `package-lock.json` 锁定，React / React DOM 去重到主应用实例。`styles/scoped.css` 由 `scope-styles.mjs` 生成，将上游主题规则限定于 `.dsh-ui-host`；Portal 使用宿主样式范围。
 
+### 内嵌浮层
+
+主应用与适配构建使用 [dshUiPlugin](vite-aliases.mjs) 同时注册浏览器入口与浮层绑定。仅限上游 UI primitives 目录的 react-dom 导入使用 [host-portal](adapters/host-portal.tsx)。其中的 createPortal 将默认 body 目标交给最近的宿主，显式目标不变。上游新增其他 react-dom 导入时，须先验证公开 API 与产物，避免将局部适配扩展成全局代理。独立构建只需静态入口映射时使用 dshUiAliases。
+
 ## 职责边界
 
 主应用管理 Project 导航、会话列表及新建 / 切换 / 继续 / 删除入口、面板布局、文件浏览和预览、统一模型设置，以及主 Settings 内的插件管理 / 运行设置。DSH 组件提供 Chat / Trajectory、输入与停止、流式状态、工具卡片、历史分页及轨迹检查，不引入独立 sidebar、账户或 Models 页面，也不承载文件树、浏览器或终端 UI。
