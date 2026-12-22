@@ -48,7 +48,7 @@ export function createFileDropBatch(binding: AgentWorkspaceBinding, inputs: File
             // G14 seal spans capture, prepare and commit. Keep the displayed CAS.
             await capture();
             const prepared = await desktopApi.fileCommand<{ intentId: string }>("file_drop_prepare", {
-              binding: frozenBinding, requestId: entry.requestId, sourcePath, target,
+              binding: frozenBinding, requestId: entry.requestId, sourceDisposition: "copy", sourcePath, target,
             });
             entry.intentId = prepared.intentId;
             result = await commit();

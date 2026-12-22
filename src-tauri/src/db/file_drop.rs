@@ -65,11 +65,23 @@ pub(crate) struct DropResult {
 pub(crate) struct DropPrepared {
     pub intent_id: String,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SourceDisposition {
+    #[default]
+    Copy,
+    Move,
+}
+fn is_copy(value: &SourceDisposition) -> bool {
+    *value == SourceDisposition::Copy
+}
 #[derive(Serialize, Deserialize)]
 struct PreparePayload {
     binding: WorkspaceBinding,
     source: String,
     target: DropTarget,
+    #[serde(default, skip_serializing_if = "is_copy")]
+    source_disposition: SourceDisposition,
 }
 #[derive(Serialize, Deserialize)]
 struct Intent {
@@ -197,6 +209,7 @@ impl Database {
         binding: &WorkspaceBinding,
         source: &Path,
         target: DropTarget,
+        source_disposition: Option<SourceDisposition>,
     ) -> AgentResult<DropPrepared> {
         self.drop_authorize(request, binding, &target)?;
         if !source.is_absolute() {
@@ -214,6 +227,7 @@ impl Database {
             binding: binding.clone(),
             source: source_string,
             target,
+            source_disposition: source_disposition.unwrap_or_default(),
         };
         if let Some(previous) =
             self.agent_operation_replay("gui", &request.request_id, "file.drop.prepare", &payload)?
@@ -703,9 +717,14 @@ impl Database {
             let _permit = self.file_commit_permit()?;
             return Ok(result);
         }
-        let cleanup_outcome = self.drop_cleanup(
-            request, binding, intent_id, &intent, &source, &result, trash,
-        );
+        let cleanup_outcome =
+            if intent.prepare.source_disposition == SourceDisposition::Move && !result.no_change {
+                self.drop_cleanup(
+                    request, binding, intent_id, &intent, &source, &result, trash,
+                )
+            } else {
+                Ok(())
+            };
         if let Err(e) = cleanup_outcome {
             result.cleanup_warning = Some(e);
         }
@@ -909,6 +928,7 @@ mod tests {
                     owner: None,
                     name: "drop.md".into(),
                 },
+                Some(SourceDisposition::Move),
             )
             .unwrap();
         let result = db

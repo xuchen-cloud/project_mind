@@ -733,8 +733,8 @@ export function ProjectSidebar({
       }}
       aria-label={filesOnly ? (ownerId === null ? "工作区文件" : "项目文件") : "项目导航侧边栏"}
     >
-      <FileDropSurface workspaceRoot={moveWorkspaceRoot} fileRootPath={owner.rootPath} projectId={ownerId} elementRef={rootRef}
-        onActiveChange={active => { if (active && !filesOnly) setActiveTab("files"); }} />
+      {activeTab === "files" && !project?.isArchived ? <FileDropSurface key={fileContent ? "tree" : "flat"}
+        workspaceRoot={moveWorkspaceRoot} fileRootPath={owner.rootPath} projectId={ownerId} elementRef={rootRef} /> : null}
       {!filesOnly ? <>
       <ResizeHandle
         label="调整项目侧边栏宽度"
@@ -872,7 +872,7 @@ export function ProjectSidebar({
                   onBlur={() => commitRename(editingDocument)}
                   onKeyDown={event => { event.stopPropagation(); handleRenameKeyDown(editingDocument as DocumentRecord, event, cancelRename, commitRename); }} />
               ) : null,
-            }) : fileContent) ?? <HomeSidebarList label={activeTab === "records" ? "侧栏记录列表" : ownerId === null ? "工作区文件列表" : "项目文件列表"} searchKey={`${activeTab}:${recordQuery}:${fileQuery}:${documentTagId}`}>
+            }) : fileContent) ?? <HomeSidebarList fileDropArea={activeTab === "files"} label={activeTab === "records" ? "侧栏记录列表" : ownerId === null ? "工作区文件列表" : "项目文件列表"} searchKey={`${activeTab}:${recordQuery}:${fileQuery}:${documentTagId}`}>
               {activeTab === "records" ? (
                 <div className="grid gap-1.5">
                 {filteredRecords.length > 0 ? (
@@ -990,8 +990,8 @@ export function ProjectSidebar({
                               : "border-transparent hover:border-border hover:bg-bg",
                         )}
                         aria-current={document.id === activeFileId ? "true" : undefined}
-                        data-file-drop-target={JSON.stringify({ id: document.id, name: document.name, documentId: document.id,
-                          projectId: document.projectId, managedPath: document.managedPath, expectedVersionNumber: document.currentVersionNumber })}
+                        data-file-drop-target={document.health === "normal" && !isEditing && document.currentVersionNumber > 0 ? JSON.stringify({ id: document.id, name: document.name, documentId: document.id,
+                          projectId: document.projectId, managedPath: document.managedPath, expectedVersionNumber: document.currentVersionNumber }) : undefined}
                         data-health={document.health}
                         data-context-open={isContextOpen || undefined}
                         tabIndex={0}
@@ -1052,6 +1052,7 @@ export function ProjectSidebar({
                             ) : null}
                           </span>
                         </span>
+                        {document.health === "normal" && !isEditing && document.currentVersionNumber > 0 ? <span data-file-drop-update>更新版本</span> : null}
                         {document.isStarred ? <ListPinIndicator label="标星" /> : null}
                       </div>
                     );
@@ -1068,6 +1069,7 @@ export function ProjectSidebar({
               </div>
             )}
             </HomeSidebarList>}
+            {activeTab === "files" ? <div data-file-drop-add className="file-drop-copy">复制到 {owner.name} 根目录</div> : null}
         </div>
       </div>
 

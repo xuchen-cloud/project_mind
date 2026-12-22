@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FileDropSurface } from "./FileDropSurface";
+
 import { RichEditor } from "../rich-editor/RichEditor";
 import { HomeProjectFiles } from "../home/HomeProjectFiles";
 import { createUiStoreState, useUiStore } from "../../state/ui-store";
@@ -9,9 +9,9 @@ import type { ProjectSidebarDocumentItem } from "../layout/ProjectSidebar";
 const host = vi.hoisted(() => ({ command: vi.fn(), file: vi.fn() }));
 vi.mock("../../services/desktopApi", () => ({ desktopApi: { command: host.command, fileCommand: host.file, listenEvent: vi.fn(async () => () => {}) } }));
 const transfer = () => ({ types: ["Files"], files: [{ path: "/external/image.png" }], getData: () => "" });
-function mount(content: React.ReactNode) {
+function mount(content: React.ReactNode, sidebar = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(<QueryClientProvider client={client}><main className="workspace-content-main"><FileDropSurface workspaceRoot="/workspace" projectId={7} main />{content}</main></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><main className="workspace-content-main">{sidebar && <HomeProjectFiles fileScope={{workspaceRoot:"/workspace", projectId:7,rootPath:"/project",name:"Project"}} documents={[]} />}{content}</main></QueryClientProvider>);
 }
 const originalHitTest = document.elementFromPoint;
 afterEach(() => Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalHitTest }));
@@ -40,7 +40,7 @@ it("lets a real RichEditor receive image/file drop inside the main content witho
   expect(received).toHaveBeenCalledOnce();
   expect(host.file).not.toHaveBeenCalled();
   expect(host.command.mock.calls.some(([command]) => command === "record_workspace_binding_get")).toBe(false);
-  expect(screen.queryByText("松手移入文件，成功后原文件移至回收站")).toBeNull();
+  expect(document.querySelector("[data-file-drop-hint]")).toBeNull();
 });
 it("does not consume Record, Markdown/Office editor, or settings drop", () => {
   const received = vi.fn();
@@ -54,23 +54,59 @@ it("does not consume Record, Markdown/Office editor, or settings drop", () => {
 });
 const managedFile: ProjectSidebarDocumentItem = { id: 4, projectId: 7, name: "brief.md", baseName: "brief", mimeType: "text/markdown", managedPath: "/project/brief.md", originalPath: "/project/brief.md", historyDirPath: "/history", isStarred: false, currentVersionNumber: 3, versionCount: 1, health: "normal", tags: [] };
 it("uses the real managed list and physical tree row baselines for update, and their blank area for add", async () => {
-  mount(<HomeProjectFiles fileScope={{ workspaceRoot: "/workspace", projectId: 7, rootPath: "/project", name: "Project" }} documents={[managedFile]} />);
+  mount(<HomeProjectFiles fileScope={{ workspaceRoot: "/workspace", projectId: 7, rootPath: "/project", name: "Project" }} documents={[managedFile]} />, false);
   const transferMd = { ...transfer(), files: [{ path: "/external/new.md" }] };
   const listRow = screen.getByRole("button", { name: "brief" });
   fireEvent.dragOver(listRow, { dataTransfer: transferMd });
-  await screen.findByText(/更新此文件版本 · brief.md · v3/);
-  fireEvent.drop(listRow, { dataTransfer: transferMd });
+  const listRowUpdate = listRow.querySelector<HTMLElement>("[data-file-drop-update]")!;
+  fireEvent.dragOver(listRowUpdate, { dataTransfer: transferMd });
+  await screen.findByText(/更新此文件版本 · .*brief.md · v3/);
+  fireEvent.drop(listRowUpdate, { dataTransfer: transferMd });
   await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ target: { kind: "update", documentId: 4, projectId: 7, managedPath: "/project/brief.md", expectedVersionNumber: 3 } })));
   host.file.mockClear();
   fireEvent.click(screen.getByRole("button", { name: "文件树展示" }));
   const treeRow = await screen.findByRole("button", { name: "brief.md" });
   fireEvent.dragOver(treeRow, { dataTransfer: transferMd });
-  await screen.findByText(/更新此文件版本 · brief.md · v3/);
-  fireEvent.drop(treeRow, { dataTransfer: transferMd });
+  const treeRowUpdate = treeRow.querySelector<HTMLElement>("[data-file-drop-update]")!;
+  fireEvent.dragOver(treeRowUpdate, { dataTransfer: transferMd });
+  await screen.findByText(/更新此文件版本 · .*brief.md · v3/);
+  fireEvent.drop(treeRowUpdate, { dataTransfer: transferMd });
   await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ target: expect.objectContaining({ kind: "update", expectedVersionNumber: 3 }) })));
   host.file.mockClear();
   const treeBlank = screen.getByRole("region", { name: "项目目录内容" });
   fireEvent.dragEnter(treeBlank, { dataTransfer: transferMd });
   fireEvent.drop(treeBlank, { dataTransfer: transferMd });
   await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ target: { kind: "new", owner: 7, name: "new.md" } })));
+});
+
+it("never imports on headers, controls, ordinary rows, preview chrome or folders", async () => {
+  mount(<div className="project-file-content"><button>预览工具栏</button></div>, false);
+  mount(<HomeProjectFiles fileScope={{workspaceRoot:"/workspace",projectId:7,rootPath:"/project",name:"Project"}} documents={[managedFile]} />,false);
+  const ignore = async (el: HTMLElement) => {
+    fireEvent.dragOver(el, {dataTransfer:transfer()});
+    fireEvent.drop(el, {dataTransfer:transfer()});
+    await act(async () => {});
+    expect(host.file).not.toHaveBeenCalled();
+  };
+  for (const title of ["文件","文件树展示","刷新文件列表","导入文件","brief","v3","预览工具栏"]) {
+    await ignore(screen.queryByText(title) ?? screen.getByRole("button", {name:title}));
+  }
+  host.command.mockImplementation(async command => command === "project_directory_list" ? [{kind:"directory",name:"资料",relativePath:"资料"}] : {tags:[]});
+  fireEvent.click(screen.getByRole("button", {name:"文件树展示"}));
+  await ignore(await screen.findByRole("button",{name:"资料"}));
+});
+
+it("keeps the dedicated copy target reachable across the gap below a full list", async () => {
+  mount(<HomeProjectFiles fileScope={{workspaceRoot:"/workspace",projectId:7,rootPath:"/project",name:"Project"}} documents={[managedFile]} />, false);
+  const list = screen.getByRole("region", { name: "项目文件列表" });
+  const sidebar = list.closest("[data-file-drop-sidebar]")!;
+  const dataTransfer = transfer();
+  fireEvent.dragOver(screen.getByRole("button", { name: "brief" }), { dataTransfer });
+  fireEvent.dragOver(list.parentElement!, { dataTransfer });
+  expect(sidebar).toHaveAttribute("data-file-dragging");
+  expect(screen.getByText("复制到 Project 根目录")).toBeVisible();
+  const copy = screen.getByText("复制到 Project 根目录");
+  fireEvent.dragOver(copy, { dataTransfer });
+  fireEvent.drop(copy, { dataTransfer });
+  await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ sourceDisposition: "copy", target: { kind: "new", owner: 7, name: "image.png" } })));
 });

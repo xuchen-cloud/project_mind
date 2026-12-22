@@ -553,86 +553,28 @@ describe("ProjectSidebar", () => {
     });
   });
 
-  it("imports dropped files from the sidebar and switches to the files tab", async () => {
-    const dataTransfer = createFileDrop("/tmp/alpha-project/brief.pdf");
-
-    renderWithProviders(
-      <ProjectSidebar
-        project={{
-          id: 1,
-          name: "Alpha Project",
-          rootPath: "/tmp/alpha-project",
-          isArchived: false,
-        }}
-        records={[
-          {
-            id: 11,
-            title: "Kickoff Review",
-            typeLabel: "会议记录",
-            contentMarkdown: "记录内容",
-            tags: [],
-            updatedAt: "2026-04-06T08:00:00.000Z",
-          },
-        ]}
-        documents={[]}
-        onOpenProject={vi.fn()}
-        onOpenRecord={vi.fn()}
-        onCreateRecord={vi.fn()}
-        onOpenDocument={vi.fn()}
-      />,
-    );
-
+  it("ignores the records panel and only copies on the file list", async () => {
+    const dataTransfer = createFileDrop("/tmp/external/brief.pdf");
+    renderWithProviders(<ProjectSidebar project={{ id: 1, name: "Alpha", rootPath: "/project" }}
+      records={[]} documents={[]} onOpenProject={vi.fn()} />);
     const sidebar = screen.getByLabelText("项目导航侧边栏");
     fireEvent.dragEnter(sidebar, { dataTransfer });
-
-    expect(screen.getByRole("tab", { name: "文件" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("松手移入文件，成功后原文件移至回收站")).toBeInTheDocument();
-
     fireEvent.drop(sidebar, { dataTransfer });
-
-    await waitFor(() => {
-      expect(desktopApiMocks.fileCommand).toHaveBeenCalledWith("file_drop_prepare", {
-        binding: { workspaceId: "w", generation: "g" }, requestId: expect.any(String),
-        sourcePath: "/tmp/alpha-project/brief.pdf", target: { kind: "new", owner: 1, name: "brief.pdf" },
-      });
-      expect(projectMindApiMocks.documentImport).not.toHaveBeenCalled();
-    });
-  });
-
-  it("does not hide the drag prompt on a transient drag leave", () => {
-    vi.useFakeTimers();
-    const dataTransfer = createFileDrop("/tmp/alpha-project/brief.pdf");
-
-    renderWithProviders(
-      <ProjectSidebar
-        project={{
-          id: 1,
-          name: "Alpha Project",
-          rootPath: "/tmp/alpha-project",
-          isArchived: false,
-        }}
-        records={[]}
-        documents={[]}
-        onOpenProject={vi.fn()}
-        onOpenRecord={vi.fn()}
-        onCreateRecord={vi.fn()}
-        onOpenDocument={vi.fn()}
-      />,
-    );
-
-    const sidebar = screen.getByLabelText("项目导航侧边栏");
-    fireEvent.dragEnter(sidebar, { dataTransfer });
-    expect(screen.getByText("松手移入文件，成功后原文件移至回收站")).toBeInTheDocument();
-
-    fireEvent.dragLeave(sidebar, {
-      clientX: -1,
-      clientY: -1,
-      dataTransfer,
-    });
-    fireEvent.dragEnter(sidebar, { dataTransfer });
-    vi.advanceTimersByTime(100);
-
-    expect(screen.getByText("松手移入文件，成功后原文件移至回收站")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "记录" })).toHaveAttribute("aria-selected", "true");
+    expect(desktopApiMocks.fileCommand).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "文件" }));
+    const list = screen.getByRole("region", { name: "项目文件列表" });
+    fireEvent.dragEnter(list, { dataTransfer });
+    expect(sidebar).toHaveAttribute("data-file-dragging");
+    fireEvent.dragLeave(list, { dataTransfer });
+    expect(sidebar).not.toHaveAttribute("data-file-dragging");
+    fireEvent.dragEnter(list, { dataTransfer });
+    fireEvent.drop(list, { dataTransfer });
+    await waitFor(() => expect(desktopApiMocks.fileCommand).toHaveBeenCalledWith("file_drop_prepare", {
+      binding: { workspaceId: "w", generation: "g" }, requestId: expect.any(String), sourceDisposition: "copy",
+      sourcePath: "/tmp/external/brief.pdf", target: { kind: "new", owner: 1, name: "brief.pdf" },
+    }));
+    expect(projectMindApiMocks.documentImport).not.toHaveBeenCalled();
   });
 
   it("shows add actions beside search and hides tab counts", async () => {

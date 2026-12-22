@@ -6,15 +6,11 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 export function useFileDropTarget<T extends { id: number }>({
   enabled,
   scopeKey,
-  delayMs = 750,
-}: { enabled: boolean; scopeKey: string | number | null; delayMs?: number }) {
+}: { enabled: boolean; scopeKey: string | number | null }) {
   const [readyTarget, setReadyTarget] = useState<T | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const committedTarget = useRef<T | null>(null);
   const hoveredTarget = useRef<T | null>(null);
   const clear = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
     committedTarget.current = null;
     hoveredTarget.current = null;
   }, []);
@@ -27,7 +23,7 @@ export function useFileDropTarget<T extends { id: number }>({
     return clear;
   }, [enabled, scopeKey, reset, clear]);
   useLayoutEffect(() => {
-    // A timer (or an interrupted render) alone must never authorize replacement.
+    // An interrupted render must never authorize replacement.
     // Layout effects run after the prompt's DOM has committed.
     committedTarget.current = hoveredTarget.current === readyTarget ? readyTarget : null;
   }, [readyTarget]);
@@ -38,7 +34,7 @@ export function useFileDropTarget<T extends { id: number }>({
       // Keep the first displayed fields/CAS baseline across repeated same-id over.
       hoveredTarget.current = { ...target };
       const snapshot = hoveredTarget.current;
-      timer.current = setTimeout(() => setReadyTarget(snapshot), delayMs);
+      setReadyTarget(snapshot);
     }
   };
   const consume = () => {

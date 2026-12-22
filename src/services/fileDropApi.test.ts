@@ -60,7 +60,7 @@ it("keeps each source's committed result and cleanup warning when another destin
     { sourcePath: "/bad.pdf", status: "error", error: denied, uncertain: false },
   ]);
   const prepare = ipc.mock.calls[0][1];
-  expect(prepare).toEqual({ binding, requestId: expect.any(String), sourcePath: "/good.pdf", target: { kind: "new", owner: null, name: "good.pdf" } });
+  expect(prepare).toEqual({ binding, sourceDisposition: "copy", requestId: expect.any(String), sourcePath: "/good.pdf", target: { kind: "new", owner: null, name: "good.pdf" } });
   expect(ipc.mock.calls[1]).toEqual(["file_drop_commit", { binding, requestId: prepare.requestId, intentId: "intent-a" }]);
   expect(ipc.mock.calls.filter(([command]) => command === "file_drop_commit")).toHaveLength(1);
 });
