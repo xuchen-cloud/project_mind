@@ -39,6 +39,8 @@ Choose the narrowest operation:
 | Command | Input and behavior |
 | --- | --- |
 | `record replace ID --old-text-file old.txt --new-text-file new.txt` | Literal replacement of one unique contiguous text occurrence. It can span text marks, but not blocks, hard breaks or inline references. A missing/ambiguous match fails; use a longer unique old text or a Markdown baseline edit. |
+| `record replace ID --old 'Mon' --new 'Tue'` | Literal alternative to the two text files. Quote both values. |
+| `record append ID --body 'Next step'` | Append short Markdown directly. Record and text File creation also accept `--body TEXT`. |
 | `record append ID --body-file additions.md` | Parse UTF-8 Markdown and append it to the same Record. |
 | `record edit ID --before-file before.md --body-file after.md` | Apply the difference from the exact saved Markdown baseline, retaining existing structure/identity where it can be mapped. Ambiguous or unsupported changes fail explicitly; narrow the diff or use a unique literal replacement. |
 

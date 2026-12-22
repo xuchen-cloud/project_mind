@@ -6,20 +6,22 @@ pub(super) const HELP: &str = r#"mind — Project Mind local CLI
 Find and read:
   mind grep PATTERN            grep-style matching; see mind grep --help
   mind search "火车 排期" [--kind record,file] [--limit 50] [--all]
-  mind record|todo|file get ID
-  mind record|todo|file|session list [--query TEXT] [--limit 20] [--cursor TOKEN]
-  mind record get ID --offset 100 --limit 20
-  mind record get ID --format markdown > before.md
-  mind contact search '张三'    Workspace address book; see mind contact --help
+  mind record|todo|file get ID...       also contact get ID...
+  mind record|todo|file|session list [--query TEXT] [--content TEXT] [--all]
+  mind record list --query '排期' --format ids | mind record get - --limit 8
+  mind record list --ids 44,45 --detail
+  mind todo list --status unfinished --parents-only
+  mind contact search '张三'    Workspace address book
 
-Edit a Record:
-  mind record replace ID --old-text-file old.txt --new-text-file new.txt --base-revision N --request-id ID
-  mind record append ID --body-file body.md --base-revision N --request-id ID
-  mind record edit ID --before-file before.md --body-file after.md --base-revision N --dry-run
-  mind record edit ID --before-file before.md --body-file after.md --base-revision N --request-id ID
-  mind contact add --name '张三' --email EMAIL
-  mind contact update ID --notes-file notes.txt
-  Text edit commands return JSON. --dry-run does not write or require requestId.
+Write and batch (choose a unique request ID per task):
+  mind todo create 'Review draft' 'Send notes' --request-id plan-1
+  mind todo done|reopen ID... --request-id ID
+  mind record create --title TITLE --body TEXT --request-id ID
+  mind record replace ID --old TEXT --new TEXT --base-revision N --dry-run
+  mind record append ID --body TEXT --base-revision N --request-id ID
+  mind batch [--input-file PATH|-]    Native JSONL, one method + params per line
+  Up to 100 items. First error stops execution. Earlier writes stay committed.
+  Use mind record --help for file-based edits and mind contact --help for fields.
 
 Binding:
   --workspace PATH --connection ID (--project ID | --workspace-scope)
@@ -30,8 +32,9 @@ Binding:
 Output:
   Common reads default to readable text; Record bodies use Markdown with line numbers.
   --format plain (alias cat) writes pipe-friendly content.
-  --format json / --json returns one protocol page;
-  continue with nextCursor. search --all streams pages and rejects JSON output.
+  --json returns one page per ID (JSONL for multiple IDs). Follow nextCursor.
+  Search and inventory --all stream pages without --json. Check stderr and exit.
+  Commands with only JSON output default to it.
   record get --format markdown writes exact saved Markdown to stdout, with
   headRevision metadata on stderr. --offset / --limit work in every read format.
   File get reads extracted text. Coverage, stale and incomplete warnings remain visible.
@@ -39,7 +42,7 @@ Output:
 Advanced:
   mind -h / --help              This task guide
   mind -V / --version           CLI version
-  mind COMMAND --help           Focused examples and options
+  mind COMMAND --help           Focused options (also mind help COMMAND)
   mind schema METHOD --json     Exact JSON input contract
   mind capabilities --json      Available methods (offline)
   mind doctor --json            Check the runtime binding
@@ -74,12 +77,18 @@ Usage:
   mind reference list --kind record|todo|file|quick_note --id ID --direction incoming|outgoing (--project ID | --workspace-scope) [--cursor TOKEN] [--limit N] [--budget-chars N] --workspace PATH --connection ID [--json]
   mind reference list --input-file PATH|- --workspace PATH --connection ID [--json]
   mind record blocks get --input-file PATH|- --workspace PATH --connection ID --json
-  mind record get (ID | --id ID) (--project ID | --workspace-scope) [--revision HASH] [--cursor TOKEN] [--budget-chars N] [--offset LINE] [--limit LINES] [--format text|plain|markdown|json] --workspace PATH --connection ID [--json]
-  mind todo|file get (ID | --id ID) (--project ID | --workspace-scope) [--format text|plain|json]
+  mind record get (ID... | - | --id ID) [--offset LINE] [--limit LINES] [--format text|plain|markdown|json] [--budget-chars N] [--revision HASH] [--cursor TOKEN]
+  mind todo|file get (ID... | - | --id ID) [--format text|plain|json]
+  mind record create --title TITLE --body TEXT (--dry-run | --request-id ID)
+  mind record append ID --body TEXT --base-revision N (--dry-run | --request-id ID)
+  mind record replace ID --old TEXT --new TEXT --base-revision N (--dry-run | --request-id ID)
   mind record replace (ID | --id ID) --old-text-file OLD --new-text-file NEW --base-revision N (--project ID | --workspace-scope) [--dry-run | --request-id ID]
   mind record append (ID | --id ID) --body-file PATH|- --base-revision N (--project ID | --workspace-scope) [--dry-run | --request-id ID]
   mind record edit (ID | --id ID) --before-file BEFORE.md --body-file AFTER.md --base-revision N (--project ID | --workspace-scope) [--dry-run | --request-id ID]
-  mind file|record|todo|session list (--project ID | --workspace-scope) [--limit N] [--cursor TOKEN] [--query TITLE] [--budget-chars N] --workspace PATH --connection ID [--json]
+  mind file|record|todo|session list [--all] [--format ids|plain] [--ids ID,ID] [--detail] [--content TEXT]
+  mind file|record|todo list [--tag TAG]
+  mind todo list [--status unfinished|finished] [--parents-only] [--due-from DATE] [--due-to DATE] [--undated]
+  mind file|record|todo|session list [--limit N] [--cursor TOKEN] [--query TITLE] [--budget-chars N] [--json]
   mind file download --input-file READ.json --out NEW_PATH --workspace PATH --connection ID --json
   mind file create --name NAME --source-file PATH (--project ID | --workspace-scope) --request-id ID --workspace PATH --connection ID --json
   mind file list --input-file PATH|- --workspace PATH --connection ID [--json]
@@ -87,8 +96,10 @@ Usage:
   mind record list --input-file PATH|- --workspace PATH --connection ID [--json]
   mind record get --input-file PATH|- --workspace PATH --connection ID [--json]
   mind record versions list|get|compare --input-file PATH|- --workspace PATH --connection ID --json
-  mind todo get|list --input-file PATH|- --workspace PATH --connection ID --json
+  mind todo get --input-file PATH|- [--json]
   mind todo list --input-file PATH|- --workspace PATH --connection ID [--json]
+  mind todo create TEXT... --request-id ID [--priority VALUE] [--due-date YYYY-MM-DD] [--json]
+  mind todo done|reopen ID... --request-id ID [--json]
   mind todo create|update --input-file PATH|- --workspace PATH --connection ID --json
   mind todo create --body-file PATH|- (--project ID | --workspace-scope) [--priority VALUE] [--due-date YYYY-MM-DD] --request-id ID --workspace PATH --connection ID --json
   mind todo update --patch-file PATH|- --workspace PATH --connection ID --json
@@ -168,7 +179,8 @@ fn cli_path(command: &str) -> String {
 fn usages(command: &str) -> Vec<String> {
     let path = cli_path(command);
     let words = path.split_whitespace().collect::<Vec<_>>();
-    USAGES.lines()
+    USAGES
+        .lines()
         .filter_map(|line| {
             let usage = line.strip_prefix("  mind ")?;
             let tokens = usage.split_whitespace().collect::<Vec<_>>();
@@ -220,7 +232,9 @@ pub(super) fn command(command: &str) -> String {
                 _ => command,
             };
             if let Some(entry) = registry::registered_methods().into_iter().find(|entry| entry.method == method) {
-                out.push_str(&format!("\n{}\n", entry.description));
+                if command != "todo.create" {
+                    out.push_str(&format!("\n{}\n", entry.description));
+                }
                 if !entry.read_only {
                     out.push_str("Write inputs require a stable requestId; reuse it when retrying. --request-id must match the input requestId.\n");
                 }
@@ -237,13 +251,49 @@ pub(super) fn command(command: &str) -> String {
             }
         }
     }
+    if matches!(
+        command,
+        "record.get"
+            | "todo.get"
+            | "file.get"
+            | "record.list"
+            | "todo.list"
+            | "file.list"
+            | "session.list"
+    ) {
+        out.push_str("Binding and scope default to the runtime. External callers supply --workspace PATH --connection ID and, for shorthand, --project ID or --workspace-scope.\n");
+    }
+    if matches!(command, "record.get" | "todo.get" | "file.get") {
+        out.push_str("Up to 100 IDs in order, or - for whitespace-separated IDs on stdin. Stops on error or 8 MiB total. JSON emits one page per ID as JSONL.\n");
+        if command != "todo.get" {
+            out.push_str("Plain output concatenates exactly. Use --cursor/--revision only with a single ID.\n");
+        }
+    }
+    if matches!(
+        command,
+        "record.list" | "todo.list" | "file.list" | "session.list"
+    ) {
+        out.push_str("\nUse --ids 1,2 --detail to fetch up to 50 selected IDs within the page budget. --limit 0 counts only. --all follows cursors in text, plain or ids format. --format ids prints one ID per row. Check stderr and exit before using the results.\n");
+    }
+    if command == "todo.list" {
+        out.push_str("Dates are inclusive YYYY-MM-DD. Use --undated alone without date bounds. Child rows emit the parent ID. Use --parents-only to omit children.\n");
+    }
+    if command == "todo.create" {
+        out.push_str("Quote each task separately (up to 100). Shared priority and deadline. One task uses ID, multiple use ID:1, ID:2, ... in order. Stops on first failure without rollback. Use --json for full receipts.\n");
+    }
+    if matches!(
+        command,
+        "file.create" | "todo.create" | "record.create" | "record.append" | "record.edit"
+    ) {
+        out.push_str("Use --body TEXT instead of --body-file PATH|- for short literal text.\n");
+    }
     if command == "record.get" {
         out.push_str("\nReads committed content, streaming pages at one revision. Default human output numbers canonical Markdown lines and preserves tables. --format text selects the source text projection with line numbers; --format markdown writes the exact saved Markdown to stdout and metadata to stderr. --format json/--json returns one original bridge page. --offset (1-based) and --limit apply server-side in every format. Pass --cursor to continue one page. Reads are bounded to 8 MiB / 4096 pages.\n");
     }
-    if matches!(command,"record.replace"|"record.append"|"record.edit") {
+    if matches!(command, "record.replace" | "record.append" | "record.edit") {
         out.push_str("\nUse the headRevision from record get as --base-revision. --dry-run previews without writing or requiring --request-id; commits require a stable --request-id. record edit compares before.md with the saved projection before applying after.md. Text files accept UTF-8 with optional BOM. These commands return a JSON response by default.\n");
     }
-    if matches!(command,"search"|"source.search") {
+    if matches!(command, "search" | "source.search") {
         out.push_str("\nWhitespace-separated literal keywords match within each document. --kind accepts one kind or a comma-separated list. --limit is 1–50 per page. Pass nextCursor with --cursor, or use --all to stream all pages. --all rejects JSON; JSON remains one response page. Coverage/stale warnings remain on stderr.\n");
     }
     if command == "file.get" {
@@ -252,7 +302,7 @@ pub(super) fn command(command: &str) -> String {
     if command == "context.get" {
         out.push_str("\nContext navigation and summaries, not body search. Use `mind search QUERY` for source body content. --input-file accepts the registered context.get DTO and cannot accompany shorthand scope/query/budget options.\n");
     }
-    if command != "record.get" && super::cli_presentation::supports(command) {
+    if matches!(command, "search" | "source.search" | "knowledge.search") {
         out.push_str("\nCommon search/list commands default to concise text; human source search defaults to budgetChars=12000 unless explicitly set. Search coverage, hasMore and stale counts go to stderr; --json preserves the exact single-page response envelope.\n");
     }
     out

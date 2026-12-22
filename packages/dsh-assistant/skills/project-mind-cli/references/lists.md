@@ -1,6 +1,6 @@
 # List, count and batch-read native objects
 
-Discover `mind <record|todo|file|session> list --help` and `mind schema <kind>.list --json`. Lists default to readable text; add `--json` for the precise single-page response, counts and continuation metadata used in this guide. All four commands accept JSON input or common metadata shorthand:
+Lists default to readable text; add `--json` for the precise single-page response, counts and continuation metadata used in this guide. All four commands accept JSON input or common metadata shorthand:
 
 Examples assume [runtime defaults](binding.md#runtime-defaults); use [external binding](binding.md#external-binding) when absent. Code marked Bash uses Bash syntax; for PowerShell, follow [Shell input](shell-input.md#powershell).
 
@@ -9,7 +9,16 @@ mind file list --project "$PROJECT_ID" --limit 20 --query 'Report'
 mind record list --workspace-scope --limit 0 --json
 ```
 
-Use `--cursor "$NEXT_CURSOR"` with unchanged scope/query to continue. `--query` maps to `titleQuery`, and `--budget-chars` sets the response budget. Use JSON for detail, content queries, tags and other filters; do not combine `--input-file` with shorthand scope/query/limit/cursor/budget options. Session lists support shorthand too; JSON adds content/detail and other filters.
+Use `--all` to stream every page with unchanged filters. For shorthand, automatic traversal defaults to 50 items and 12000 characters per page. Explicit smaller limits still apply per page. Add `--format ids` for one native ID per line, either on one page or with `--all`; warnings and continuation hints go to stderr. Todo child rows emit their parent `object.id`, so every line remains usable with `todo get`; repeated parent IDs are possible. `--all` and `--format ids` cannot accompany `--json`. Enumeration stops with an error on cursor cycles or after 10000 pages; output already written remains partial on failure.
+
+```bash
+mind record list --workspace-scope --all --format ids
+mind record list --ids 44,45 --detail --budget-chars 12000
+mind todo list --parents-only --status unfinished --undated
+mind session list --content '排期' --limit 5
+```
+
+Use `--cursor "$NEXT_CURSOR"` with unchanged scope/query to continue. `--query` maps to `titleQuery`, and `--budget-chars` sets the response budget. Use `--detail` for available content, `--ids 44,45` to select up to 50 IDs, `--content TEXT` for a literal body filter and `--tag TAG` for a label (except Sessions). Results follow native sort order and page budgets. Use JSON for tag IDs and advanced filters. Do not combine `--input-file` with shorthand scope/query/limit/cursor/budget options.
 
 List `--query` is a literal title substring filter. For whitespace-separated AND terms across a source's title and body, use [Search and read](reading.md#search-and-read).
 

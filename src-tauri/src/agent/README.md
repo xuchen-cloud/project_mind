@@ -35,15 +35,31 @@ bridge 仅监听本机随机端口，发现文件不存 secret。CLI 通过 `--w
 | `bridge/client.rs`、`bridge/cli.rs`、`bridge/registry.rs`、`../bin/mind.rs` | 本机客户端、参数/JSON 输出、外部方法注册和命令入口 |
 | `capabilities.rs` | 共享能力的实现状态；不等同于外部 bridge 的可调用清单 |
 
+## AI 常用 CLI 操作
+
+内置 shell 已注入连接和默认范围。先按任务选择返回量最小的命令。详见 [CLI skill](../../../packages/dsh-assistant/skills/project-mind-cli/SKILL.md) 和 [可用性实测](../../../docs/technical/mind-cli-usability-20261222.md)。
+
+| 任务 | 命令 |
+| --- | --- |
+| 只数未完成的父待办 | `mind todo list --status unfinished --parents-only --limit 0` |
+| 按原生顺序读多条短笔记 | `mind record list --ids 44,45 --detail --all` |
+| 按指定顺序逐篇读前八行 | `mind record get 44 45 --limit 8` |
+| 导出筛选结果的 ID | `mind file list --tag '合同' --all --format ids` |
+| 新建两条待办 | `mind todo create '核对排期' '整理周报' --request-id plan-1` |
+| 完成多条父待办 | `mind todo done 12 13 --request-id close-1` |
+| 原生方法混合读写 | [`mind batch` 的 JSONL 格式和失败恢复](../../../packages/dsh-assistant/skills/project-mind-cli/references/batch.md) |
+
+示例 ID 仅供说明。实际写入要选定授权目标和唯一请求 ID，按回执核对。批处理按顺序执行，遇错停止，已提交项保留。每个写入目标继续使用原生鉴权和版本约束。
+
 ## 当前外部调用范围
 
 `mind --version` 和 `mind --help` 可离线使用。`mind capabilities --json` 区分共享能力清单与 bridge 已注册方法；共享能力的 `implemented` 只表示内部服务状态。`mind schema project.list --json` 与 `mind schema context.get --json` 从请求 DTO 生成参数 schema，与 MCP 工具发现共用。
 
-运行中的应用可通过 `mind doctor --workspace PATH --connection ID --json` 检查连接；`mind project list` 和 `mind context get` 使用相同的 Workspace/connection 参数执行真实读取。`context get` 需显式选择 `--project ID` 或 `--workspace-scope`，可指定 query 与字符预算。JSON stdout 使用统一响应 envelope，诊断写入 stderr。连接 ID 只是索引，不是 secret。
+运行中的应用可通过 `mind doctor --workspace PATH --connection ID --json` 检查连接；`mind project list` 和 `mind context get` 使用相同的 Workspace/connection 参数执行真实读取。`context get` 在没有默认范围时需选择 `--project ID` 或 `--workspace-scope`，可指定 query 与字符预算。JSON stdout 使用统一响应 envelope，诊断写入 stderr。连接 ID 只是索引，不是 secret。
 
 bridge 可调用方法以 [`bridge/registry.rs`](bridge/registry.rs) 的实际注册为准；用 `mind capabilities --json` 查询当前方法、`mind schema METHOD --json` 查询对应 DTO，不以固定方法数量或本页示例推断完整范围。当前包括上下文/来源、Record/Todo/File、引用、历史/收据、通讯录和定时任务等方法，各自要求明确的操作权限。历史列表、比较和收据读取均有预算/分页；Record 版本 get 返回精确 source 目标，正文沿用 `source.read`。每个存储阶段重新核验当前连接和 Workspace binding。
 
-`mind record get ID (--project ID | --workspace-scope) [--revision HASH] [--cursor TOKEN] [--budget-chars N] --workspace PATH --connection ID --json` 读取已提交 Record 正文；也可用 `record get --input-file PATH|-` 传 `record.get` 的完整 DTO。它和 `source.read` 共享 SourceReadPage、来源修订及分页，默认 4000、最多 12000 字符；继续阅读时传回 nextCursor，可同时固定返回的 SourceRef.revision（不同于正文 bodyHash）。CLI 不自动读取下一页，只有 complete=true 才读到末尾。需要块身份与修改基线时仍用 `record blocks get`。
+`mind record get ID (--project ID | --workspace-scope) [--revision HASH] [--cursor TOKEN] [--budget-chars N] --workspace PATH --connection ID --json` 读取已提交 Record 正文；也可用 `record get --input-file PATH|-` 传 `record.get` 的完整 DTO。它和 `source.read` 共享 SourceReadPage、来源修订及分页，默认 4000、最多 12000 字符；继续阅读时传回 nextCursor，可同时固定返回的 SourceRef.revision（不同于正文 bodyHash）。JSON 每个 ID 只返回一页，按 nextCursor 续读。普通文本和 Markdown 自动续页。窗口读完看 rangeComplete，全文读完看 complete。需要块身份与修改基线时仍用 `record blocks get`。
 
 `mind reference list --kind record|todo|file|quick_note --id ID --direction incoming|outgoing (--project ID | --workspace-scope) [--cursor TOKEN --limit N --budget-chars N] --workspace PATH --connection ID --json` 查询当前原生入链/出链；也支持 `--input-file PATH|-`。默认 20、最多 50 项，整个响应默认 4000、最多 12000 字符。引用两端都须允许来源读取，隐藏对象不返回身份或计数；Record 附件属于出链，File 正文本身不解析引用。原生 token 与 canonical 引用边共用实际对象身份，不把知识来源依赖当作正文引用。返回空 items 但 complete=false 时仍须按 nextCursor 续查；数据或授权范围变更后旧游标返回 SOURCE_CHANGED，需重新开始。超大旧正文明确报预算错误。
 

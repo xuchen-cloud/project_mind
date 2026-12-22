@@ -15,6 +15,17 @@ mind file get 9 --format plain
 
 Search accepts `--limit 1..50`, `--kind` with a comma-separated kind list, and a returned `--cursor`. `--all` follows pages in readable output; JSON plus `--all` is rejected. Keep the same scope, query and filters while continuing. `source search` accepts the same shorthand or a `--input-file` DTO; `search` itself does not accept a DTO file. Report coverage/stale warnings and restart after a changed-source error.
 
+## Multiple objects
+
+Use `mind record get 44 45 --limit 8` to read the first eight lines of each Record. File, Todo and Contact also accept multiple IDs. For a small set of bodies prefer `list --ids 44,45 --detail` when available. Get keeps argument order and reuses a connection, with one or more native calls per object. Up to 100 IDs and 8 MiB combined stdout. The first failure stops processing. Use a single ID for a pinned revision, cursor or edit baseline. Plain and Markdown concatenate without separators. JSONL contains one native page per ID.
+
+In Bash use `set -o pipefail` before piping so a failed lookup cannot appear successful. Empty ID input makes no calls. Read stderr for incomplete coverage.
+
+```bash
+set -o pipefail
+mind record list --query '排期' --format ids --all | mind record get - --limit 8
+```
+
 ## Formats, windows and completion
 
 - **Default reading:** common reads/lists default to readable output. `record get ID` displays canonical Markdown with a header and line numbers, preserving tables without a format flag. Record/File reads fetch successive pages automatically; complete lines appear as they arrive. A later failure gives a nonzero exit code and partial-output diagnostics. Earlier stdout is not proof of a complete read.

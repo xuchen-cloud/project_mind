@@ -1,5 +1,24 @@
 # Todo guide
 
+## Short commands
+
+```sh
+mind todo create 'Review draft' 'Send notes' --due-date 2027-01-08 --request-id plan-1
+mind todo list --status unfinished --parents-only --due-to 2027-01-08
+mind todo done 12 13 --request-id close-1
+mind todo get 12 13
+```
+
+Each quoted argument creates one parent (up to 100) with shared priority and deadline. Defaults match `--body-file`. One task uses the supplied request ID, multiple use `plan-1:1`, `plan-1:2` in order. Retain these exact IDs and contents. To recover a single uncertain item use its derived ID for that one task. Never renumber a partially completed batch. Use `--json` for full receipts. Use [native batches](batch.md) for different fields per task.
+
+### Parent status shorthand
+
+`mind todo done ID... --request-id PREFIX` completes parents; `mind todo reopen ID... --request-id PREFIX` reopens them. Supply the usual binding and exactly one scope (runtime defaults apply). Children retain their own status. At most 100 distinct positive IDs are accepted; all arguments are checked before connecting. Only binding, scope, request ID, JSON and help flags are accepted.
+
+Each target is read and updated using its current native revision with CAS. A parent already in the desired status is reported without a write. One target uses the exact supplied request ID; multiple targets use `PREFIX:todo:ID`, independent of order. Choose a unique prefix per intended batch and retain it. Receipts are emitted in order (`--json` emits one JSON line with index, ID, skipped marker and native result). Processing stops at the first failure with a nonzero exit code and its index/ID; previous successes remain committed. This is not an atomic batch and there are no automatic retries.
+
+After an uncertain result, inspect native state and the operation outcome before recovery. Rerunning this shorthand reads a fresh revision and may skip an already completed parent; it does not reconstruct the original update payload or receipt. For exact native replay retain the original request ID, expected revision and changes and use `todo update --input-file`. Never treat a skip as proof that this request performed the change. `mind todo done --help` and `mind todo reopen --help` work offline.
+
 ## Choose create or update
 
 Apply the shared [binding/authorization check](binding.md#check-binding-and-authorization) and [write decision](writes.md#apply-the-requested-change) before creating or changing a Todo. Reuse relevant native evidence; if needed, list the intended scope with appropriate date/status filters and read plausible targets with `todo.get`.
@@ -12,7 +31,7 @@ Apply the shared [binding/authorization check](binding.md#check-binding-and-auth
 
 See the [unified List guide](lists.md) for metadata/detail modes, ID batches, title/content matching, tag/tagIds filters and one-call counts. Subtasks inherit parent tags; use includeChildren:false when counting parent Todos.
 
-Discover `mind todo list --help` and `mind schema todo.list --json`. For today/tomorrow, resolve the user's local calendar date, then pass that same explicit `YYYY-MM-DD` as both bounds. For undated work, use `undated:true` with no date bounds.
+For today/tomorrow, resolve the user's local calendar date, then pass that same explicit `YYYY-MM-DD` as both bounds. For undated work, use `undated:true` with no date bounds.
 
 | Input | Meaning |
 | --- | --- |
@@ -42,7 +61,7 @@ Continue with `nextCursor` while `hasMore`, preserving the scope and filters; do
 
 The cursor binds query filters, the binding/grant and the native change sequence. A concurrent mutation can return `SOURCE_CHANGED`: discard that cursor and restart the same query without `cursor`. Use the restarted pages for coverage claims; do not combine pages from different change sequences into a supposedly complete inventory.
 
-`titleQuery` / `contentQuery` are supported literal action-text filters before pagination. Use `mind todo list --query '验收'` for a simple display-text filter, and JSON for content/date/tag combinations. `mind todo get ID` reads the current complete native Todo; add `--json` to retain its exact `object`, numeric `revision`, `bodyHash` and `snapshot` for updates. The default readable output includes priority, deadline and Subtasks.
+`titleQuery` / `contentQuery` are supported literal action-text filters before pagination. Use `mind todo list --query '验收'` for a simple display-text filter, and combine `--content`, `--tag`, `--due-from`, `--due-to` and `--status` for filtered queries. `mind todo get ID` reads the current complete native Todo; add `--json` to retain its exact `object`, numeric `revision`, `bodyHash` and `snapshot` for updates. The default readable output includes priority, deadline and Subtasks.
 
 ## Values and date semantics
 
@@ -63,7 +82,7 @@ Dates are valid calendar dates in exact `YYYY-MM-DD` form. `dueDate:null` means 
 
 Recipes assume [runtime defaults](binding.md#runtime-defaults). External callers add their supplied binding flags; DTOs still contain their own scope.
 
-Inspect `todo.create`, `todo.get`, `todo.update` schemas first. The **Bash** snippets below use `jq` only to carry native JSON forward; if unavailable, construct the same DTO from returned JSON. PowerShell should construct that DTO as an object and follow [Shell input](shell-input.md#powershell), retaining the CLI exit code and JSON response before extracting fields. Variables last only within their shell execution: rebind from prior native results when using another tool shell. Replace the sample request IDs **once before first execution** with IDs unique to this task; keep the chosen ID and exact payload for recovery, including generated child updates. Execute only recipes that match the requested change. Todo supports native create/update, **not dry-run**; tell the user when a requested trial/preview cannot be executed and describe the proposed change without writing.
+Use `mind schema todo.update --json` for unfamiliar change types. The **Bash** snippets below use `jq` only to carry native JSON forward; if unavailable, construct the same DTO from returned JSON. PowerShell should construct that DTO as an object and follow [Shell input](shell-input.md#powershell), retaining the CLI exit code and JSON response before extracting fields. Variables last only within their shell execution: rebind from prior native results when using another tool shell. Replace the sample request IDs **once before first execution** with IDs unique to this task; keep the chosen ID and exact payload for recovery, including generated child updates. Execute only recipes that match the requested change. Todo supports native create/update, **not dry-run**; tell the user when a requested trial/preview cannot be executed and describe the proposed change without writing.
 
 ### Create
 

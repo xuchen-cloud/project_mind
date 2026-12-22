@@ -582,3 +582,149 @@ test('compiled mind CLI usability through an isolated native HTTP Bridge', { tim
       assertOneConnection(result);
     });
 });
+
+test('AI workflows use one process and binding per task', async t => {
+  const f = await fixture(t);
+  const lines = result => result.stdout.trim().split('\n').map(line => JSON.parse(line));
+  const page = ({ params }) => {
+    const id = params.object.id;
+    return recordPage('body ' + id + '\n', { sourceRef: { ...sourceRef, object: { ...object, id } } });
+  };
+  await t.test('one get for multiple objects, preserving text and order', async () => {
+    const result = await f.run(['record', 'get', '44', '45', '--format', 'plain'], page);
+    expectExit(result, 0);
+    assert.equal(result.stdout, 'body 44\nbody 45\n');
+    assertOneConnection(result);
+    assert.equal(business(result).length, 2);
+    for (const kind of ['file', 'todo', 'contact', 'record']) {
+      const read = await f.run([kind, 'get', '-', '--json'], ({ params }) => {
+        const id = params.target?.id ?? params.source?.object.id ?? params.object?.id ?? params.id;
+        return { id: String(id) };
+      }, { stdin: '44\n45\n' });
+      expectExit(read, 0);
+      assertOneConnection(read);
+      assert.deepEqual(lines(read).map(r => r.data.id), ['44', '45']);
+    }
+    const bad = await f.run(['record', 'get', '44', 'bad'], page);
+    expectExit(bad, 2);
+    assert.equal(bad.calls.length, 0);
+    const partial = await f.run(['record', 'get', '44', '45', '46'], req =>
+      req.params.object.id === '45' ? { $error: { code: 'SCOPE_DENIED', message: 'Denied', retryable: false } } : page(req));
+    expectExit(partial, 4);
+    assert.match(partial.stdout, /body 44/);
+    assert.match(partial.stderr, /45/);
+    assert.equal(business(partial).length, 2);
+  });
+
+  await t.test('inventory follows cursors, prints only IDs and retains filters', async () => {
+    const result = await f.run(['record', 'list', '--query', '排期', '--all', '--format', 'ids'], ({params}) => {
+      assert.equal(params.titleQuery, '排期');
+      assert.equal(params.limit, 50);
+      assert.equal(params.budgetChars, 12000);
+      const more = !params.cursor;
+      return {items:[{object:{...object,id:more?'44':'45'}}],hasMore:more,nextCursor:more?'page2':null};
+    });
+    expectExit(result, 0);
+    assertOneConnection(result);
+    assert.equal(result.stdout, '44\n45\n');
+    assert.equal(business(result)[1].params.cursor, 'page2');
+  });
+
+  await t.test('todo creation and status use stable per-item requests', async () => {
+    const created = await f.run(['todo','create','one task','二','--request-id','plan','--json'], req => {
+      assert.equal(req.params.requestId, req.requestId);
+      return {content:req.params.input.content};
+    });
+    expectExit(created, 0);
+    assertOneConnection(created);
+    assert.deepEqual(lines(created).map(r => r.data.content), ['one task','二']);
+    assert.deepEqual(business(created).map(c => c.requestId), ['plan:1','plan:2']);
+    for (const args of [['A',' '],['A','B','--dry-run'],['A','B','--body-file','-']]) {
+      const bad = await f.run(['todo','create',...args,'--request-id','plan'], () => assert.fail());
+      expectExit(bad, 2);
+      assert.equal(bad.calls.length, 0);
+    }
+    const receipt = await f.run(['todo', 'create', 'one', '--request-id', 'single'], req => {
+      assert.equal(req.requestId, 'single');
+      return {operation:{operationId:'op1'},result:{object:{id:'17'}}};
+    });
+    expectExit(receipt, 0);
+    assert.equal(receipt.stdout, 'todo 17 created operationId=op1 requestId=single\n');
+    const done = await f.run(['todo','done','12','13','--request-id','close'], req => {
+      if (req.method === 'todo.get') return {object:req.params.target,revision:7,snapshot:{
+        content:'long task body',status:req.params.target.id === '12'?'unfinished':'finished'}};
+      assert.equal(req.method,'todo.update');
+      assert.equal(req.params.input.expectedRevision,7);
+      assert.deepEqual(req.params.input.changes,[{change:'status',status:'finished'}]);
+      return {operation:{operationId:'op12',afterRevision:8},result:{object:req.params.input.target,afterRevision:8}};
+    });
+    expectExit(done, 0);
+    assertOneConnection(done);
+    assert.equal(business(done).length,3);
+    assert.doesNotMatch(done.stdout,/long task body/);
+    assert.match(done.stdout,/op12/);
+  });
+
+  await t.test('mixed JSONL preflights the whole input and stops at first runtime failure', async () => {
+    const write = {method:'contact.create', params:{requestId:'ada-1',fields:{name:'Ada'}}};
+    const read = {method:'contact.search', params:{query:'Ada'}};
+    const run = rows => f.run(['batch'], req => req.method === 'contact.create' ? {id:1}
+      : {$error:{code:'SCOPE_DENIED',message:'Denied',retryable:false}},
+      {stdin:rows.map(r => JSON.stringify(r)).join('\n')});
+    for (const row of [write, {method:'contact.get',params:{}}, {method:'shell',params:{}}]) {
+      const bad = await run([write,row]);
+      expectExit(bad,2);
+      assert.equal(bad.calls.length,0);
+      assert.match(bad.stderr,/row 2/);
+    }
+    const oversized = await run(Array(101).fill(read));
+    expectExit(oversized, 2);
+    assert.deepEqual(oversized.calls, []);
+    const result = await run([write,read,read]);
+    expectExit(result,4);
+    assertOneConnection(result);
+    assert.deepEqual(lines(result).map(r=>[r.row,r.ok]),[[1,true],[2,false]]);
+    assert.equal(business(result).length,2);
+  });
+});
+
+test('inline edits and list filters translate to native inputs without scratch files', async t => {
+  const f = await fixture(t);
+  const run = args => f.run(args, req => req.params);
+  const replace = await run(['record','replace','44','--old','项目 A','--new','B','--base-revision','7','--dry-run']);
+  expectExit(replace,0);
+  assert.deepEqual(JSON.parse(replace.stdout).data.edit,{kind:'replace',oldText:'项目 A',newText:'B'});
+  assert.equal(business(replace)[0].method,'record.text.patch.preview');
+  const created = await run(['record','create','--title','test','--body','# Title','--dry-run']);
+  expectExit(created,0);
+  assert.equal(JSON.parse(created.stdout).data.input.markdown,'# Title');
+  const filter = await run(['todo','list','--parents-only','--status','unfinished','--tag','重要','--due-to','2027-01-01','--json']);
+  expectExit(filter,0);
+  assert.deepEqual(JSON.parse(filter.stdout).data, {scope:object.scope,limit:20,cursor:null,budgetChars:4000,
+    includeChildren:false,status:'unfinished',tag:'重要',dueTo:'2027-01-01'});
+  const sessions = await f.run(['session','list','--all','--format','ids'], () => ({items:[{id:'chat-2'}],hasMore:false}));
+  expectExit(sessions,0);
+  assert.equal(sessions.stdout,'chat-2\n');
+  for (const args of [['record','create','--title','test','--body','x','--body-file','-','--dry-run'],
+    ['file','list','--status','finished'],['record','list','--detail','--input-file','-'],
+    ['todo','list','--due-from','2027-01-01','--undated'],['session','list','--tag','no']]) {
+    const bad = await run(args);
+    expectExit(bad,2);
+    assert.equal(bad.calls.length,0);
+  }
+});
+
+test('offline help and validation give short recovery instructions', async t => {
+  const f = await fixture(t);
+  for (const words of [['todo','done'],['record','get'],['batch'],['todo','create']]) {
+    const help = await f.run(['help', ...words]);
+    expectExit(help, 0);
+    assert.equal(help.stdout, (await f.run([...words, '--help'])).stdout);
+    assert.deepEqual(help.calls, []);
+  }
+  const bad = await f.run(['record','get','bad']);
+  expectExit(bad, 2);
+  assert.match(bad.stderr, /mind record get --help/);
+  assert.ok(bad.stderr.length < 200);
+  assert.equal(bad.stdout, '');
+});

@@ -72,7 +72,14 @@ fn main() {
             })
     });
     notice.cancel();
-    if broken_pipe {
+    // A consumer that closes stdout may have missed committed receipts.
+    let writes = args.first().is_some_and(|arg| arg == "batch")
+        || (args.first().is_some_and(|arg| arg == "todo")
+            && matches!(
+                args.get(1).map(String::as_str),
+                Some("create" | "done" | "reopen")
+            ));
+    if broken_pipe && !writes {
         std::process::exit(0);
     }
     if !result.stdout.is_empty() {
@@ -80,7 +87,7 @@ fn main() {
             .write_all(result.stdout.as_bytes())
             .and_then(|_| stdout.flush())
         {
-            if error.kind() == io::ErrorKind::BrokenPipe {
+            if !writes && error.kind() == io::ErrorKind::BrokenPipe {
                 std::process::exit(0);
             }
             eprintln!("Cannot write stdout: {error}");

@@ -1,6 +1,6 @@
 # Writes, recovery and verification
 
-Before any Todo, Record or File mutation, read [Binding and authorization](binding.md), then follow this guide and the object-specific guide linked below. Command examples use **Bash**; PowerShell must use [Shell input](shell-input.md#powershell).
+Use the current authorized binding. Consult [Binding and authorization](binding.md) for missing scope or permission failures. Command examples use **Bash**; PowerShell must use [Shell input](shell-input.md#powershell).
 
 For address-book changes use [Contacts](contacts.md) instead: contact permissions and receipts are separate, and the recovery/undo APIs below do not cover contacts.
 
@@ -14,13 +14,13 @@ Before creating, modifying or appending to a Todo, Record or File:
 
 For an existing target, read the content needed for the edit and keep its current CAS baseline: Todo `expectedRevision`, Record `baseRevision`, File `expectedVersionNumber` and `expectedContentHash`. Reuse a sufficient current native read; reread after intervening changes or a conflict. Build the mutation from the method schema and the relevant branch guide.
 
-Allocate one stable request ID per intended mutation (1–128 UTF-8 bytes) and retain it with the exact payload, excluding credentials. Record `replace|append|edit` shortcuts take text files, `--base-revision` and `--request-id` as described in [Record edits](record-file.md#record-text-edits). Advanced DTO writes usually use `{"requestId":"…","input":{…}}`; `record.patch` takes native RecordPatch JSON. If also supplied as `--request-id`, the ID must match the payload. Preview/staging is not a save.
+Allocate one stable request ID per intended mutation (1–128 UTF-8 bytes) and retain it with the exact payload, excluding credentials. Record `replace|append|edit` shortcuts take literal text or text files, `--base-revision` and `--request-id` as described in [Record edits](record-file.md#record-text-edits). Advanced DTO writes usually use `{"requestId":"…","input":{…}}`; `record.patch` takes native RecordPatch JSON. If also supplied as `--request-id`, the ID must match the payload. Preview/staging is not a save.
 
 Each object's mutation settles independently, with recovery/undo tied to its native receipt/version. Keep a separate stable identity and readback for each intended mutation.
 
 ### Recover from the actual outcome
 
-Mutation commands return JSON; read stdout even on a failed process: responses contain `ok` and either `data` or `error`. Inspect `error.code`, `message`, `retryable` and `details`.
+Use `--json` for full native receipts. Positional Todo commands default to short text. Multi-item commands emit one line per attempted item after preflight. Read stdout and stderr even on failure. JSON responses contain `ok` and either `data` or `error`. Inspect `error.code`, `message`, `retryable` and `details`.
 
 - **Transport failure:** connection refusal, processing timeout and malformed protocol are distinct. Processing has a bounded default deadline that covers extraction queueing/processing. Errors expose safe `requestId`/`method`; `writeStateUnknown:true` means the server may have committed despite losing the response. The client does not retry mutations automatically.
 - **Uncertain write:** inspect receipts through the same connection's `operation.list` / `operation.get`, and replay only the original request ID with its exact payload to resolve the outcome. Never blindly allocate new IDs and repeat a possibly successful write.

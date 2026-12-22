@@ -1,6 +1,6 @@
 # Binding and authorization
 
-Read when resolving scope or grants, handling a binding/permission failure, or before a write. Every native call checks live server authorization.
+Read when resolving scope or grants, or handling a binding/permission failure. Every native call checks live server authorization.
 
 **PowerShell:** read [Shell input — PowerShell](shell-input.md#powershell) before using the supplied binding or sending JSON. Examples marked `bash` use Bash syntax; reuse the runtime's invocation for your current shell.
 

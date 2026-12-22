@@ -7,7 +7,7 @@ pub(super) const HELP: &str = r#"mind contact — Workspace address book
 Usage:
   mind contact search '张三' [--limit 50] [--offset 0]
   mind contact list [--query TEXT] [--limit 50] [--offset 0]
-  mind contact get (ID | --id ID)
+  mind contact get (ID... | - | --id ID)    up to 100 IDs, - reads stdin, --json emits JSONL
   mind contact add --name '张三' --nicknames '老张;三哥' --email EMAIL --department '研发'
   mind contact update ID --notes-file notes.txt [--base-revision N]
 
@@ -106,7 +106,7 @@ fn check_options(options: &Options, verb: &str) -> AgentResult<()> {
     {
         return Err(invalid("--json conflicts with a non-JSON --format"));
     }
-    if options.format.as_deref() == Some("markdown") {
+    if matches!(options.format.as_deref(), Some("markdown" | "ids")) {
         return Err(invalid(
             "Contacts support --format text, plain (cat) or json",
         ));
@@ -340,14 +340,23 @@ pub(super) fn run(args: &[String], bridge: &mut impl CliBridge) -> CliOutput {
             Err(invalid("Unknown contact command; see mind contact --help")),
         );
     }
+    match parse_options_context(&args[1..], true) {
+        Ok(options) => run_parsed(verb, options, bridge),
+        Err(error) => response(request_id(), Err(error)),
+    }
+}
+
+pub(super) fn run_parsed(
+    verb: &str,
+    mut options: Options,
+    bridge: &mut impl CliBridge,
+) -> CliOutput {
     let method = format!("contact.{verb}");
     let mut rid = request_id();
     let mut resolved_revision = None;
-    let mut json_output = false;
+    let json_output = options.json || options.format.as_deref() == Some("json");
     let mut mutation_started = false;
     let result = (|| {
-        let mut options = parse_options_context(&args[1..], true)?;
-        json_output = options.json || options.format.as_deref() == Some("json");
         if options.help {
             return Ok(CliOutput {
                 stdout: help(&method),
