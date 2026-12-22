@@ -1996,6 +1996,7 @@ pub fn run() {
             file_working_commands::file_working_archive,
             file_working_commands::file_working_recalculate,
             file_working_commands::file_working_recovery_read,
+            file_working_commands::file_working_recovery_archive,
             file_text_commands::file_text_save,
             editor_print::desktop_print_editor_html,
             editor_print::desktop_render_editor_pdf,
@@ -2179,6 +2180,8 @@ pub fn run() {
             project_directory::project_file_rename,
             project_directory::project_file_reconcile,
             project_directory::project_file_scan,
+            project_directory::project_file_rescan,
+            project_directory::project_file_recover_missing,
             app_exit,
             app_restart
         ])

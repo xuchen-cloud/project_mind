@@ -375,3 +375,72 @@ it("retires a matching read started during manual enumeration before its late re
     expect(hook.result.current.error).toBe("");
   } finally { stop(); stopForeign(); }
 });
+
+it("allows dismissing native discovery failures, clears them on recovery and isolates scope", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  let notify!: (hint: unknown) => void;
+  native.listen.mockImplementation(async (_event, callback) => { notify = callback; return () => {}; });
+  const hook = setup(7, [item(1,"present.txt")]);
+  const send = (discoveryError: string|null, generation = "g") => act(() => notify({
+    binding: {workspaceId:"w",generation}, projectId:7, relativePaths:[], discoveryError,
+  }));
+  try {
+    await waitFor(() => expect(native.binding).toHaveBeenCalled());
+    await act(async () => {});
+    send("old","previous"); expect(hook.result.current.error).toBe("");
+    send("监听中断"); expect(hook.result.current.error).toBe("监听中断");
+    act(() => hook.result.current.dismissError());
+    expect(hook.result.current.error).toBe("");
+    send("扫描失败"); send(null);
+    expect(hook.result.current.error).toBe("");
+    expect(native.list).not.toHaveBeenCalled();
+    expect(hook.result.current.visibleDocuments).toHaveLength(1);
+  } finally { hook.unmount(); Reflect.deleteProperty(window, "__TAURI_INTERNALS__"); }
+});
+it("checks only root for a root-level file hint across 100 unrelated directories", async () => {
+  const documents = Array.from({ length: 100 }, (_, index) => item(index + 1, `folder-${index}/file.txt`));
+  native.list.mockResolvedValue(documents.map((_, index) => directory(`folder-${index}`)));
+  const hook = setup(7, documents);
+  await act(async () => { await hook.result.current.refresh([""]); });
+  expect(native.list.mock.calls).toEqual([[7, ""]]); expect(hook.result.current.visibleDocuments).toEqual(documents);
+});
+it("hides a removed parent then locally verifies restored descendants without unrelated reads", async () => {
+  const removed = item(1, "removed/deep/file.txt"), unrelated = item(2, "other/file.txt");
+  const hook = setup(7, [removed, unrelated]);
+  native.list.mockResolvedValue([directory("other")]);
+  await act(async () => { await hook.result.current.refresh([""]); });
+  expect(hook.result.current.visibleDocuments).toEqual([unrelated]); expect(native.list.mock.calls).toEqual([[7, ""]]);
+  native.list.mockClear(); native.list.mockImplementation(async (_id, path) => path === "" ? [directory("removed"), directory("other")] : path === "removed" ? [directory("removed/deep")] : [file("removed/deep/file.txt")]);
+  await act(async () => { await hook.result.current.refresh([""]); });
+  expect(native.list.mock.calls).toEqual([[7, ""], [7, "removed"], [7, "removed/deep"]]);
+  expect(hook.result.current.visibleDocuments).toEqual([removed, unrelated]);
+});
+it("retains trusted presence when a local restored-parent check is unreadable", async () => {
+  const hidden = item(1, "removed/file.txt"), retained = item(2, "other/file.txt");
+  const hook = setup(7, [hidden, retained]); native.list.mockResolvedValue([directory("other")]);
+  await act(async () => { await hook.result.current.refresh([""]); });
+  native.list.mockImplementation(async (_id, path) => { if (path === "") return [directory("removed"), directory("other")]; throw new Error("权限不足"); });
+  await act(async () => { await hook.result.current.refresh([""]); });
+  expect(hook.result.current.visibleDocuments).toEqual([retained]); expect(hook.result.current.error).toBe("权限不足");
+  native.list.mockImplementation(async (_id, path) => path === "" ? [directory("removed"), directory("other")] : [file("removed/file.txt")]);
+  await act(async () => { await hook.result.current.refresh([""]); }); expect(hook.result.current.visibleDocuments).toEqual([hidden, retained]);
+});
+it("limits a nested dirty directory to its ancestry and keeps unrelated files visible", async () => {
+  const nested = item(1, "a/b/file.txt"), unrelated = item(2, "other/file.txt");
+  const hook = setup(7, [nested, unrelated]);
+  native.list.mockImplementation(async (_id, path) => path === "" ? [directory("a"), directory("other")] : path === "a" ? [directory("a/b")] : []);
+  await act(async () => { await hook.result.current.refresh(["a/b"]); });
+  expect(native.list.mock.calls).toEqual([[7, ""], [7, "a"], [7, "a/b"]]);
+  expect(hook.result.current.visibleDocuments).toEqual([unrelated]);
+});
+
+it("does not reopen unrelated folders just because some files inside are missing", async () => {
+  const hook = setup(7, [item(1, "a/gone.txt", "missing"), item(2, "b/gone.txt")]);
+  native.list.mockImplementation(async (_id, path) => path === "" ? [directory("a"), directory("b")] : []);
+  await act(async () => { await hook.result.current.refresh(); });
+  expect(hook.result.current.visibleDocuments).toEqual([]);
+  native.list.mockClear();
+  await act(async () => { await hook.result.current.refresh([""]); });
+  expect(native.list.mock.calls).toEqual([[7, ""]]);
+  expect(hook.result.current.visibleDocuments).toEqual([]);
+});

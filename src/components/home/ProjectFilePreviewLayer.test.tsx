@@ -303,3 +303,24 @@ it("asks before attaching a new occupant of a confirmed missing path to the old 
   expect(projectFileApi.reconcile).not.toHaveBeenCalled();
   expect(layout().tabs).toHaveLength(0);
 });
+
+it("can retry a failed path lookup from the same dialog", async () => {
+  vi.mocked(projectDirectoryApi.resolveReference).mockRejectedValueOnce(new Error("暂时离线"));
+  render(<ProjectFilePreviewLayer currentProjectId={7} workspaceRoot="/tmp/workspace" />);
+  act(() => openProjectFilePreview(7, "notes/context.txt"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时离线");
+  fireEvent.click(screen.getByRole("button", { name: "重试打开" }));
+  await waitFor(() => expect(layout().tabs).toHaveLength(1));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("offers a closable recovery action for a conflicted file at its current path", async () => {
+  vi.mocked(projectFileApi.register).mockResolvedValue({ ...registered, state:"ambiguous", reason:"工作副本与外部文件冲突" });
+  render(<ProjectFilePreviewLayer currentProjectId={7} workspaceRoot="/tmp/workspace" />);
+  act(() => openProjectFilePreview(7, registered.relativePath));
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作副本");
+  expect(screen.getByRole("button", {name:"查看已保存的工作副本"})).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "关闭对话框" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(layout().tabs).toHaveLength(0);
+});

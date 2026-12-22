@@ -11,6 +11,7 @@ import { queryKeys } from "../../lib/queryKeys";
 import { getErrorMessage } from "../../lib/errors";
 import { useFileNavigationRefresh } from "./useFileNavigationRefresh";
 import "./project-directory.css";
+import { FileRecoveryPanel } from "./FileRecoveryPanel";
 
 type FilesProps = Pick<ComponentProps<typeof ProjectSidebar>, "documents" | "activeFileId"> & {
   activeRelativePath?: string | null;
@@ -19,12 +20,18 @@ type FilesProps = Pick<ComponentProps<typeof ProjectSidebar>, "documents" | "act
 
 type DiscoveryScope = { projectId: number | null; rootPath: string; workspaceRoot?: string; tree: boolean };
 
+function DiscoveryError({ message, retry }: { message: string; retry: () => void }) {
+  const [dismissed, setDismissed] = useState(false);
+  return dismissed ? <button type="button" onClick={() => { setDismissed(false); retry(); }}>重试发现文件</button>
+    : <p className="project-directory__message" role="alert">{message}<button type="button" onClick={retry}>重试发现文件</button><button type="button" onClick={() => setDismissed(true)}>关闭发现错误</button></p>;
+}
+
 function DirectoryDemandListing({ binding, ...scope }: DiscoveryScope & { binding?: AgentWorkspaceBinding }) {
   const directory = useProjectDirectoryListing({ ...scope, binding, relativePath: "", enabled: true });
   if (scope.tree) return null;
   return <>
     {directory.isFetching ? <p className="project-directory__message" role="status">正在发现文件…</p> : null}
-    {directory.isError ? <p className="project-directory__message" role="alert">{getErrorMessage(directory.error, "无法发现新增文件")}<button type="button" onClick={() => void directory.refetch()}>重试发现文件</button></p> : null}
+    {directory.isError ? <DiscoveryError key={String(directory.error)} message={getErrorMessage(directory.error, "无法发现新增文件")} retry={() => void directory.refetch()} /> : null}
   </>;
 }
 
@@ -47,7 +54,7 @@ function VisibleDirectoryDemand({ binding: navigationBinding, ...scope }: Discov
     return () => { disposed = true; };
   }, [bindingRequired, scope.workspaceRoot, attempt]);
   if (bindingRequired && !binding) return scope.tree ? null : error
-    ? <p className="project-directory__message" role="alert">{error}<button type="button" onClick={() => setAttempt(value => value + 1)}>重试发现文件</button></p>
+    ? <DiscoveryError key={error} message={error} retry={() => setAttempt(value => value + 1)} />
     : <p className="project-directory__message" role="status">正在发现文件…</p>;
   return <DirectoryDemandListing key={`${binding?.workspaceId}:${binding?.generation}`} {...scope} binding={binding} />;
 }
@@ -62,16 +69,17 @@ export function HomeProjectFiles({ filter, activeRelativePath, ...props }: Files
   const element = useRef<HTMLDivElement>(null);
   const scopeKey = JSON.stringify([workspaceRoot, owner.rootPath, owner.projectId]);
   const { enabled } = useDirectoryVisibility(element, scopeKey);
-  const { refresh, refreshing, error, visibleDocuments, binding } = useFileNavigationRefresh({
+  const { refresh, manualRefresh, refreshing, error, dismissError, visibleDocuments, recoveryDocuments, binding } = useFileNavigationRefresh({
     projectId: owner.projectId, rootPath: owner.rootPath, workspaceRoot, enabled, documents: props.documents ?? [],
   });
   const label = tree ? "平铺展示" : "文件树展示";
   return <div ref={element} className="home-rail__files">
-    {error ? <p className="project-directory__message" role="alert">{error}</p> : null}
+    {error ? <p className="project-directory__message" role="alert">{error}<button type="button" onClick={dismissError}>关闭刷新错误</button></p> : null}
     {enabled ? <VisibleDirectoryDemand key={`discovery:${scopeKey}`} binding={binding} projectId={owner.projectId} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} tree={tree} /> : null}
+    <FileRecoveryPanel key={`recovery:${scopeKey}`} documents={recoveryDocuments} rootPath={owner.rootPath} navigationBinding={binding} workspaceRoot={workspaceRoot} projectId={owner.projectId} onChanged={() => void refresh()} />
     <ProjectSidebar key={`sidebar:${scopeKey}`} {...props} fileBinding={binding} documents={visibleDocuments}
     fileFilter={tree ? { query: "", tagId: null } : filter}
-    fileHeaderActions={<><button type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>{tree ? <List size={16} /> : <ListTree size={16} />}</button><button type="button" aria-label="刷新文件列表" title="刷新文件列表" disabled={refreshing} aria-busy={refreshing} onClick={() => void refresh()}><RefreshCw size={16} /></button></>}
+    fileHeaderActions={<><button type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>{tree ? <List size={16} /> : <ListTree size={16} />}</button><button type="button" aria-label="刷新文件列表" title="刷新文件列表" disabled={refreshing} aria-busy={refreshing} onClick={() => void manualRefresh()}><RefreshCw size={16} /></button></>}
     fileContent={tree ? controls => <ProjectDirectoryBrowser binding={binding} fileMenu={controls} documents={visibleDocuments} activeRelativePath={activeRelativePath} key={owner.rootPath} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} projectId={owner.projectId} /> : undefined}
     filesOnly resident onOpenProject={() => undefined} />
   </div>;

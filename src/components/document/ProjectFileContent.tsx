@@ -23,6 +23,8 @@ import { markdownImageReferences, localResourcePath } from "../../../packages/ds
 import { HtmlWebviewContent } from "./HtmlWebviewContent";
 import { DshFilePreview, type DshPreviewKind } from "../../../packages/dsh-ui/preview";
 import { FileOpenWithButton } from "./FileOpenWithButton";
+import { FileRecoveryWorking } from "../home/FileRecoveryWorking";
+import { Dialog } from "../../ui/components";
 import { FileVersionMenu } from "./FileVersionMenu";
 import "./project-file-content.css";
 const MarkdownFileContent = lazy(() => import("./MarkdownFileContent").then(module => ({default:module.MarkdownFileContent})));
@@ -41,6 +43,7 @@ export interface ProjectFileContentProps {
   sourceLocator?: NonNullable<AgentSourceRef["locator"]>;
   toolbarActions?: ReactNode;
   identityRecovery?: (onRecovered: () => void) => ReactNode;
+  requestClose?: (confirmDiscard: () => void) => Promise<void>;
   registerCloseGuard?: (close: () => Promise<void>, strictSave?: () => Promise<void>) => () => void;
   onSourceReady?: (source: AgentSourceRef | null) => void;
   visible: boolean; focused: boolean; onViewChange?: (partialView: ProjectFileView) => void;
@@ -80,11 +83,12 @@ function message(error: unknown): string {
 export function ProjectFileContent(props: ProjectFileContentProps) {
   return <FileContent key={`${props.workspaceRoot}:${props.projectId}:${props.fileId}`} {...props} />;
 }
-function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber, line, page, sourceLocator, initialView, initialSourceMode, visible, focused, onViewChange, onSourceReady, toolbarActions, identityRecovery, registerCloseGuard }: ProjectFileContentProps) {
+function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber, line, page, sourceLocator, initialView, initialSourceMode, visible, focused, onViewChange, onSourceReady, toolbarActions, identityRecovery, requestClose, registerCloseGuard }: ProjectFileContentProps) {
   const contentMove = useContext(ProjectContentMoveContext);
   const queryClient = useQueryClient();
   const [OfficeFileContent, setOfficeFileContent] = useState<typeof import('../office/OfficeFileContent').OfficeFileContent>();
   const [officeHostError, setOfficeHostError] = useState<string>();
+  const [hostErrorDismissed, setHostErrorDismissed] = useState(false);
   const editorFlush = useRef<(() => Promise<void>) | null>(null);
   const editorReady = useRef<string | undefined>(undefined);
   const [editorBinding, setEditorBinding] = useState<AgentWorkspaceBinding>();
@@ -100,6 +104,9 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
   const editorDirty = useRef(false);
   const editorEditRevision = useRef(0);
   const discardCloseRevision = useRef<number | undefined>(undefined);
+  const [blockedClose, setBlockedClose] = useState(false);
+  const [workingRecovery, setWorkingRecovery] = useState(false);
+  const [registrationDismissed, setRegistrationDismissed] = useState(false);
   const pendingEditorClose = useRef<Promise<void> | null>(null);
   const editorContext = useRef<Loaded | undefined>(undefined);
   const moveContext = useRef<Loaded | undefined>(undefined);
@@ -140,7 +147,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     let unlisten: (() => void) | undefined;
     const replaced = new Set<string>();
     setRegisteredBinding(undefined);
-    setRegistrationError(undefined);
+    setRegistrationError(undefined); setRegistrationDismissed(false);
     const object: AgentObjectRef = { workspaceId: editorBinding.workspaceId, scope: fileOwnerScope(projectId), kind: "file", id: String(fileId) };
     void (async () => {
       const stop = await subscribeFileReplaced(event => {
@@ -218,10 +225,32 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         discardCloseRevision.current = revision;
       }
     })();
-    pendingEditorClose.current = pending.finally(() => { pendingEditorClose.current = null; });
+    pendingEditorClose.current = pending.catch(failure => {
+      if (editorDirty.current) setBlockedClose(true);
+      throw failure;
+    }).finally(() => { pendingEditorClose.current = null; });
     return pendingEditorClose.current;
   }, strictSave), [registerCloseGuard, strictSave]);
 
+  async function discardAndClose() {
+    const context = editorContext.current;
+    const revision = editorEditRevision.current;
+    if (!context || !requestClose || !editorDirty.current || pendingEditorClose.current) return;
+    const verify = () => {
+      if (!sameBinding(context.binding, activeBinding.current) || editorContext.current !== context ||
+          revision !== editorEditRevision.current || pendingEditorClose.current || !editorDirty.current) {
+        throw new Error("文件或工作区已变化，请重新确认关闭。");
+      }
+    };
+    try {
+      if (!await desktopApi.confirm("确认放弃此标签页尚未保存的修改并关闭？这些修改将无法找回。已保存的副本和外部文件不受影响。")) return;
+      if (!sameBinding(context.binding, (await agentApi.statusGet()).binding ?? undefined)) throw new Error("工作区已切换，关闭已取消。");
+      verify();
+      // The layout checks again immediately before removing this tab. Consent
+      // never applies to leave, move, or any subsequent save/close operation.
+      await requestClose(verify);
+    } catch (failure) { setError(message(failure)); }
+  }
   const views = useRef(new Map<number, ProjectFileView>());
   const dependentIds = useRef(new Set<number>());
   const [selection, setSelection] = useState(versionNumber);
@@ -234,6 +263,9 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
   useEffect(() => () => loaded?.resourceController?.abort(), [loaded?.resourceController]);
   const [error, setError] = useState<string>();
   const [needsRecovery, setNeedsRecovery] = useState(false);
+  useEffect(() => {
+    if (!visible || selection !== undefined || (!blockedClose && !needsRecovery)) setWorkingRecovery(false);
+  }, [blockedClose, needsRecovery, selection, visible]);
   const [opening, setOpening] = useState(false);
   const externalRequest = useRef<AbortController | null>(null);
   const [reading, setReading] = useState(false);
@@ -384,8 +416,8 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       if (!name || projectFilePreviewKind(name, '') !== 'office') return;
       preloadOfficeComponents(name);
       void loadOfficeHost().then(module => {
-        if (!signal.aborted) setOfficeFileContent(() => module.OfficeFileContent);
-      }, failure => {if (!signal.aborted) setOfficeHostError(message(failure));});
+        if (!signal.aborted) { setOfficeHostError(undefined); setOfficeFileContent(() => module.OfficeFileContent); }
+      }, failure => {if (!signal.aborted) { setHostErrorDismissed(false); setOfficeHostError(message(failure)); }});
     }
     prepareOffice(fileName);
     void (async () => {
@@ -541,6 +573,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
   function editorDirtyChanged(context: Loaded, dirty: boolean) {
     editorReady.current = editorIdentity(context);
     editorDirty.current = dirty;
+    if (!dirty) setBlockedClose(false);
     editorEditRevision.current++;
   }
   const showSource = source && (valid?.kind === "html" || valid?.kind === "markdown");
@@ -583,8 +616,35 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       else publishWorkingSource(next);
     }
   }
+  async function archiveNow(signal: AbortSignal) {
+    const context = editorContext.current;
+    if (!context?.working || !editorFlush.current || editorReady.current !== editorIdentity(context)) {
+      throw new Error("编辑器尚未就绪，请稍后重试。");
+    }
+    await editorFlush.current();
+    if (signal.aborted) return;
+    const saved = latestLoaded.current;
+    if (!saved?.working || !isCurrentRenderer(context) || selectionRef.current !== undefined
+      || saved.working.sessionId !== context.working.sessionId || editorDirty.current) {
+      throw new Error("文件正在变化，请保存后重新核对。");
+    }
+    const status = await fileWorkingApi.archive(saved.binding, saved.object);
+    if (!isCurrentRenderer(saved) || selectionRef.current !== undefined) return;
+    if (!sameObject(status.object, saved.object) || status.pendingArchive
+      || status.revision !== saved.working.revision || status.contentHash !== saved.working.contentHash
+      || status.archivedVersionNumber < saved.working.archivedVersionNumber) {
+      throw new Error("返回的版本与已保存内容不符，请刷新后重新核对。");
+    }
+    acknowledgeWorkingStatus(saved, status);
+    if (!signal.aborted) {
+      const version = status.archivedVersionNumber;
+      useFeedbackStore.getState().pushToast(version === saved.working.archivedVersionNumber
+        ? { tone:"info", title:`内容未变化，保留 v${version}` }
+        : { tone:"success", title:`已保留 v${version}`, detail:saved.name });
+    }
+  }
   async function refresh() {
-    setReading(true);
+    setReading(true); setError(undefined);
     try {
       if(editorFlush.current)await editorFlush.current();
       const current=latestLoaded.current;
@@ -629,7 +689,8 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       <FileVersionMenu label="文件查看版本" triggerLabel={selection === undefined ? (valid?.working ? "当前内容" : valid ? `v${valid.version}` : "版本") : `v${selection}`}
         versions={availableVersions.some(item => item.versionNumber === selection) || selection === undefined ? availableVersions : [...availableVersions, { id: String(selection), versionNumber: selection }]}
         selectedVersion={selection} includeLatest latestLabel={valid?.kind === "office" || valid?.kind === "markdown" ? "当前内容" : undefined} latestVersion={selection === undefined ? valid?.version : availableVersions.find(item => item.isCurrent)?.versionNumber}
-        visible={visible} onSelect={choose} />
+        visible={visible} onSelect={choose}
+        onArchive={selection === undefined && valid?.working && sameBinding(registeredBinding, editorBinding) ? archiveNow : undefined} />
       {valid?.kind === "html" ? <button type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</button> : null}
       {(valid?.kind === "office" || valid?.kind === "markdown") ? <span ref={setEditorToolbar} inert={!sameBinding(registeredBinding, editorBinding)} className="project-file-content__office-actions" /> : null}
       <button type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></button>
@@ -638,9 +699,28 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         title={selection !== undefined ? "在外部应用打开当前原件（不随固定版本切换）" : undefined} />
       {toolbarActions}
     </header>
+    {blockedClose && requestClose ? <div className="project-file-content__notice flex flex-wrap items-center gap-2">
+      <span>文件未关闭，修改仍在本页。</span>
+      <button type="button" onClick={() => setBlockedClose(false)}>继续编辑</button>
+      <button type="button" onClick={() => void discardAndClose()}>放弃未保存修改并关闭</button>
+    </div> : null}
+    {(needsRecovery || blockedClose) && selection === undefined && editorBinding && visible ?
+      <div className="project-file-content__notice">
+        <button type="button" onClick={() => setWorkingRecovery(true)}>查看已保存的工作副本</button>
+        {workingRecovery ? <Dialog open title="处理工作副本" onClose={() => setWorkingRecovery(false)}>
+          <FileRecoveryWorking binding={editorBinding} object={{workspaceId:editorBinding.workspaceId,scope:fileOwnerScope(projectId),kind:"file",id:String(fileId)}}
+            onRecovered={() => { if (!editorDirty.current) setReload(value => value + 1); }} />
+        </Dialog> : null}
+      </div> : null}
     {needsRecovery ? identityRecovery?.(() => setReload(value => value + 1)) : null}
-    {error ? <p role="alert">{error}</p> : null}
-    {registrationError ? <div><p role="alert">{registrationError}。正文暂不可编辑，草稿已保留。</p><button type="button" onClick={() => { setRegisteredBinding(undefined); setRegistrationAttempt(value => value + 1); }}>重试启用编辑</button></div> : null}
+    {error ? <div className="project-file-content__notice flex items-center gap-2">
+      <p className="min-w-0 flex-1 break-words" role="alert">{error}</p>
+      <button type="button" disabled={reading} onClick={() => void refresh()}>重试</button>
+      <button type="button" aria-label="关闭文件错误提示" onClick={() => setError(undefined)}>关闭提示</button>
+    </div> : !valid && !reading && visible ? <div className="project-file-content__notice">
+      <button type="button" onClick={() => void refresh()}>重新读取文件</button>
+    </div> : null}
+    {registrationError ? <div>{!registrationDismissed ? <><p role="alert">{registrationError}。正文暂不可编辑，草稿已保留。</p><button type="button" onClick={() => setRegistrationDismissed(true)}>关闭提示</button></> : null}<button type="button" onClick={() => { setRegisteredBinding(undefined); setRegistrationAttempt(value => value + 1); }}>重试启用编辑</button></div> : null}
     {reading && visible && valid ? <p role="status">正在读取固定版本…</p> : null}
     {valid?.kind === "html" && !source ? <p className="project-file-content__notice">网页可交互与联网；隐藏保留状态，刷新或切换源码/版本会重新加载。</p> : null}
     {valid?.kind === "html" && !source && selection !== undefined ? <p className="project-file-content__notice">历史版本缺少依赖快照时，相关资源无法加载。</p> : null}
@@ -649,7 +729,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     {valid?.warnings.map(warning => <p key={warning} role="status" className="project-file-content__notice">未加载资源：{warning}</p>)}
     <div className="project-file-content__body" inert={!sameBinding(registeredBinding, editorBinding)}>
       {!valid && reading && visible ? <EditorLoading fileName={fileName} stage="resolve" /> : valid?.kind === "unsupported" ? <p role="status">此格式暂不支持应用内预览或编辑；文件身份和版本仍保留。可使用工具栏在外部应用打开当前原件。</p>
-        : valid?.kind === "office" ? (officeHostError ? <p role="alert">{officeHostError}</p> : OfficeFileContent ? <OfficeFileContent visible={visible} fileName={valid.renderName} toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty => editorDirtyChanged(valid, dirty)} onSaved={editorSaved} /> : <EditorLoading fileName={valid.renderName} stage="runtime" />)
+        : valid?.kind === "office" ? (officeHostError ? <div>{hostErrorDismissed ? null : <><p role="alert">{officeHostError}</p><button type="button" onClick={() => setHostErrorDismissed(true)}>关闭提示</button></>}<button type="button" onClick={() => { setOfficeHostError(undefined); setReload(value => value + 1); }}>重试加载编辑器</button></div> : OfficeFileContent ? <OfficeFileContent visible={visible} fileName={valid.renderName} toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty => editorDirtyChanged(valid, dirty)} onSaved={editorSaved} /> : <EditorLoading fileName={valid.renderName} stage="runtime" />)
         : valid?.kind === "markdown" ? <Suspense fallback={<EditorLoading format="markdown" stage="runtime" />}><MarkdownFileContent toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} text={valid.text!} resources={valid.resources} resolveResource={valid.resolveResource} line={line} sourceMode={source} initialView={initialView || views.current.has(valid.version) ? {...initialView,...views.current.get(valid.version)} : undefined} onViewChange={viewChanged} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty=>editorDirtyChanged(valid, dirty)} onSaved={editorSaved}/></Suspense>
         : valid?.kind === "html" && !showSource ? <HtmlWebviewContent key={`${valid.version}:${valid.rendererId}`} binding={valid.binding} input={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} historical={selection !== undefined} visible={visible} />
         : valid ? <DshFilePreview key={`${valid.version}:${valid.rendererId}:${valid.kind}:${showSource}`} kind={showSource ? "text" : valid.kind} name={valid.renderName} text={valid.text} bytes={showSource ? undefined : valid.bytes} resources={valid.resources} signal={valid.signal} line={line} page={page} initialView={initialView || views.current.has(valid.version) ? { ...initialView, ...views.current.get(valid.version) } : undefined} onViewChange={viewChanged} /> : null}

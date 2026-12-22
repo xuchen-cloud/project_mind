@@ -34,3 +34,9 @@ describe("fixed File version bytes", () => {
     expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_open_with", { binding, object, applicationId: "native-handler" });
   });
 });
+it("binds missing recovery and manual rescans to the workspace", async () => {
+  await projectFileApi.recoverMissing(binding, object, 3, "hash");
+  expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_recover_missing", { binding, object, expectedVersionNumber: 3, expectedContentHash: "hash" });
+  await projectFileApi.rescan(binding, 2);
+  expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_rescan", { binding, projectId: 2 });
+});

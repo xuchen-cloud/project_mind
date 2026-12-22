@@ -120,3 +120,24 @@ it("uses named important archive labels in selection, preview, comparison and re
   fireEvent.click(screen.getByRole("button", { name: "恢复此版本" }));
   await waitFor(() => expect(desktopApi.confirm).toHaveBeenCalledWith(expect.stringContaining("v2 · 评审稿 · 重要版本"), "恢复文件版本"));
 });
+
+it("allows closing while confirmation is pending without restoring after dismissal", async () => {
+  let answer!: (confirmed: boolean) => void;
+  vi.mocked(desktopApi.confirm).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const panel = render(<FileVersions {...props} onClose={() => panel.unmount()} />);
+  await selectOld();
+  fireEvent.click(screen.getByRole("button", { name: "恢复此版本" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  answer(true);
+  await Promise.resolve();
+  expect(fileDocumentApi.restore).not.toHaveBeenCalled();
+});
+it("can retry failed history loading and clears the stale failure", async () => {
+  vi.mocked(fileDocumentApi.versionsList).mockRejectedValueOnce(new Error("历史读取失败"));
+  render(<FileVersions {...props}/>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("历史读取失败");
+  fireEvent.click(screen.getByRole("button", { name: "重试读取历史" }));
+  await screen.findByRole("button", { name: /^查看 v2/ });
+  expect(screen.queryByRole("alert")).toBeNull();
+});

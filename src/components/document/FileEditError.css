@@ -1,0 +1,3 @@
+.file-edit-error { flex:none; margin:8px 12px; font-size:12px; line-height:1.5; }
+.file-edit-error p { margin:0; color:var(--color-danger); overflow-wrap:anywhere; }
+.file-edit-error__actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }

@@ -734,7 +734,7 @@ export function ProjectSidebar({
       aria-label={filesOnly ? (ownerId === null ? "工作区文件" : "项目文件") : "项目导航侧边栏"}
     >
       {activeTab === "files" && !project?.isArchived ? <FileDropSurface key={fileContent ? "tree" : "flat"}
-        workspaceRoot={moveWorkspaceRoot} fileRootPath={owner.rootPath} projectId={ownerId} elementRef={rootRef} /> : null}
+        workspaceRoot={moveWorkspaceRoot} binding={fileBinding} fileRootPath={owner.rootPath} projectId={ownerId} elementRef={rootRef} /> : null}
       {!filesOnly ? <>
       <ResizeHandle
         label="调整项目侧边栏宽度"

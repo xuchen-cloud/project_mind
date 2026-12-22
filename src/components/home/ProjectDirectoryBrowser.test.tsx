@@ -10,10 +10,10 @@ import { HomeProjectFiles } from "./HomeProjectFiles";
 import { projectDirectoryApi, type ProjectDirectoryEntry } from "../../services/projectDirectoryApi";
 
 const native = vi.hoisted(() => ({binding:vi.fn(),listen:vi.fn()}));
-const fileActions = vi.hoisted(() => ({ register: vi.fn(), projectPage: vi.fn(), workspacePage: vi.fn() }));
+const fileActions = vi.hoisted(() => ({ register: vi.fn(), rescan: vi.fn(), projectPage: vi.fn(), workspacePage: vi.fn() }));
 const trashActions = vi.hoisted(() => ({ capture: vi.fn(), run: vi.fn(), busy: false }));
 vi.mock("./useNavigationTrash", () => ({ useNavigationTrash: () => ({ capture: trashActions.capture, busy: trashActions.busy }) }));
-vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { register: fileActions.register } }));
+vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { register: fileActions.register, rescan: fileActions.rescan } }));
 vi.mock("../../services/projectMindApi", () => ({ projectMindApi: { projectPageGet: fileActions.projectPage, workspacePageGet: fileActions.workspacePage } }));
 vi.mock("../../services/recordDocumentApi", () => ({recordDocumentApi:{bindingGet:native.binding}}));
 vi.mock("../../services/desktopApi", () => ({desktopApi:{listenEvent:native.listen}}));
@@ -1034,4 +1034,20 @@ it("defers parent and child dirty hints while hidden, then confirms deletion bef
   await waitFor(() => expect(screen.queryByRole("button", { name: "generated" })).toBeNull());
   expect(projectDirectoryApi.list.mock.calls).toEqual([[7, ""]]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+it("dismisses a directory read error and exposes a retry that shows fresh failures", async () => {
+  vi.mocked(projectDirectoryApi.list).mockRejectedValueOnce(new Error("目录暂时不可读")).mockRejectedValueOnce(new Error("目录仍不可读"));
+  directoryWithDocuments(); expect(await screen.findByRole("alert")).toHaveTextContent("目录暂时不可读");
+  fireEvent.click(screen.getByRole("button", { name: "关闭目录读取错误" })); expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试读取目录" })); expect(await screen.findByRole("alert")).toHaveTextContent("目录仍不可读");
+  fireEvent.click(screen.getByRole("button", { name: "重试读取目录" })); expect(await screen.findByRole("button", { name: "generated" })).toBeVisible();
+});
+it("dismisses a file menu failure and shows the next explicit operation error", async () => {
+  vi.mocked(projectDirectoryApi.list).mockResolvedValue([{ ...file, relativePath: "result.txt" }]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ProjectDirectoryBrowser projectId={7} rootPath="/project" fileMenu={{ openContextMenu: vi.fn(), renderRenameInput: () => null }} /></QueryClientProvider>);
+  const row = await screen.findByRole("button", { name: "result.txt" }); fireEvent.contextMenu(row);
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作区信息尚未就绪");
+  fireEvent.click(screen.getByRole("button", { name: "关闭文件操作错误" })); expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.contextMenu(row); expect(await screen.findByRole("alert")).toHaveTextContent("工作区信息尚未就绪");
 });

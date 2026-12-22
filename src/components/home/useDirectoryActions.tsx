@@ -115,5 +115,5 @@ export function useDirectoryActions({ projectId, rootPath, workspaceRoot, bindin
     { key: "rename", label: "重命名", icon: Pencil, onSelect: () => beginRename(menu.path) },
     { key: "trash", label: "移入回收站", icon: Trash2, tone: "danger", onSelect: () => trash(menu.path) },
   ]} />, document.body) : null;
-  return { openMenu, renderRenameInput, panel, error, busy, renaming: editing !== null };
+  return { openMenu, renderRenameInput, panel, error, dismissError: () => setError(""), busy, renaming: editing !== null };
 }

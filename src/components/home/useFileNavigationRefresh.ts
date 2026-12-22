@@ -1,3 +1,4 @@
+import { projectFileApi } from "../../services/projectFileApi";
 import { directoryQueryRelativePath, matchesDirectoryQueryBinding } from "../../lib/project-directory-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,8 +20,11 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
   const generation = useRef(0);
   const documentsRef = useRef(documents);
   documentsRef.current = documents;
-  const [presence, setPresence] = useState<{ scope: string; binding?: string; paths: Map<string, { present: boolean; health: ProjectSidebarDocumentItem["health"] }> }>({ scope, paths: new Map() });
+  const [presence, setPresence] = useState<{ scope: string; binding?: string; paths: Map<string, { present: boolean; missingParentHint?: string; health: ProjectSidebarDocumentItem["health"] }> }>({ scope, paths: new Map() });
+  const presenceRef = useRef(presence);
+  presenceRef.current = presence;
   const [error, setError] = useState("");
+  const [discoveryError, setDiscoveryError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const flight = useRef<Promise<void> | undefined>(undefined);
   const pending = useRef<Set<string> | null | undefined>(undefined);
@@ -45,7 +49,7 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     generation.current++;
     flight.current = undefined;
     pending.current = undefined;
-    setError("");
+    setError(""); setDiscoveryError("");
     setRefreshing(false);
     return () => { generation.current++; };
   }, [scope, enabled]);
@@ -99,28 +103,44 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
             const relative = path.slice(root.length);
             const parent = relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "";
             if (dirty !== null && ![...dirty].some(hint => hint === "" || hint === parent || parent.startsWith(`${hint}/`))) return [];
-            return [{ id: item.id, relative, health: item.health }];
+            return [{ id: item.id, relative, parent, health: item.health }];
           });
-          const paths = checked.map(item => item.relative);
           // Read ancestors of registered Files and expanded branches. A failed
           // enumeration is never evidence that descendants have been deleted.
           const listings = new Map<string, Awaited<ReturnType<typeof projectDirectoryApi.list>>>();
+          const childDirectories = new Set<string>();
+          const childFiles = new Set<string>();
           const directories = new Set([""]);
           const addDirectory = (path: string) => {
             const parts = path ? path.split("/") : [];
             while (parts.length) { directories.add(parts.join("/")); parts.pop(); }
           };
-          for (const path of paths) addDirectory(path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+          if (dirty === null) {
+            for (const entry of checked) addDirectory(entry.parent);
+          } else {
+            for (const path of dirty) addDirectory(path);
+            // A parent reappearing needs local verification only for descendants
+            // previously hidden by a successful membership read.
+            const previous = presenceRef.current;
+            for (const entry of checked) {
+              const known = previous.scope === scope && previous.binding === bindingKey
+                ? previous.paths.get(`${entry.id}:${root}${entry.relative}`) : undefined;
+              if (known?.missingParentHint !== undefined && dirty.has(known.missingParentHint)) {
+                addDirectory(entry.parent);
+              }
+            }
+          }
           for (const query of expanded) addDirectory(directoryQueryRelativePath(query.queryKey));
           for (const directory of [...directories].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))) {
             if (!current()) return;
-            if (directory) {
-              const parent = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
-              if (!listings.get(parent)?.some(entry => entry.relativePath === directory && entry.kind === "directory")) continue;
-            }
+            if (directory && !childDirectories.has(directory)) continue;
             const entries = await projectDirectoryApi.list(projectId, directory);
             if (!current()) return;
             listings.set(directory, entries);
+            for (const entry of entries) {
+              if (entry.kind === "directory") childDirectories.add(entry.relativePath);
+              else if (entry.kind === "file") childFiles.add(entry.relativePath);
+            }
           }
           if (binding && workspaceRoot) {
             const after = await recordDocumentApi.bindingGet(workspaceRoot);
@@ -142,14 +162,32 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
               if (directories.has(path)) client.setQueryData(query.queryKey, listings.get(path) ?? []);
             }
           }
-          setPresence(previous => {
+          {
+            const previous = presenceRef.current;
             const next = new Map(previous.scope === scope && previous.binding === bindingKey ? previous.paths : []);
-            for (const { id, relative, health } of checked) {
-              const parent = relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "";
-              next.set(`${id}:${root}${relative}`, { health, present: !!listings.get(parent)?.some(entry => entry.relativePath === relative && entry.kind === "file") });
+            for (const { id, relative, parent, health } of checked) {
+              const key = `${id}:${root}${relative}`;
+              if (listings.has(parent)) {
+                next.set(key, { health, present: childFiles.has(relative) });
+                continue;
+              }
+              // Only a proven missing ancestor can hide an unread descendant.
+              // Remember which listing could later prove its reappearance.
+              let ancestor = "";
+              for (const segment of parent.split("/")) {
+                if (!listings.has(ancestor)) break;
+                const child = ancestor ? `${ancestor}/${segment}` : segment;
+                if (!childDirectories.has(child)) {
+                  next.set(key, { health, present: false, missingParentHint: ancestor });
+                  break;
+                }
+                ancestor = child;
+              }
             }
-            return { scope, binding: bindingKey, paths: next };
-          });
+            const snapshot = { scope, binding: bindingKey, paths: next };
+            presenceRef.current = snapshot;
+            setPresence(snapshot);
+          }
         } catch (reason) {
           if (current()) setError(getErrorMessage(reason, "无法刷新文件列表"));
         }
@@ -161,6 +199,19 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     flight.current = promise;
     return promise;
   };
+  const manualRefresh = async () => {
+    if (!enabled) return;
+    if (workspaceRoot && "__TAURI_INTERNALS__" in window) {
+      const epoch = generation.current;
+      try {
+        const binding = await recordDocumentApi.bindingGet(workspaceRoot);
+        if (epoch !== generation.current) return;
+        await projectFileApi.rescan(binding, projectId);
+        if (epoch !== generation.current) return;
+      } catch (reason) { if (epoch === generation.current) setError(getErrorMessage(reason, "无法请求重新扫描")); return; }
+    }
+    await refresh();
+  };
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
@@ -168,13 +219,15 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     let disposed = false;
     const epoch = generation.current;
     const current = () => !disposed && generation.current === epoch;
-    const early: { binding: AgentWorkspaceBinding; projectId: number | null; relativePaths?: string[] | null }[] = [];
+    const early: { binding: AgentWorkspaceBinding; projectId: number | null; relativePaths?: string[] | null; discoveryError?: string | null }[] = [];
     let unlisten: (() => void) | undefined;
     const changed = (hint: typeof early[number]) => {
-      if (!current() || hint.projectId !== projectId || hint.relativePaths?.length === 0) return;
+      if (!current() || hint.projectId !== projectId) return;
       const binding = observedBinding.current?.scope === scope ? observedBinding.current.value : undefined;
       if (!binding) { early.push(hint); return; }
-      if (hint.binding.workspaceId === binding.workspaceId && hint.binding.generation === binding.generation) void refreshRef.current(hint.relativePaths);
+      if (hint.binding.workspaceId !== binding.workspaceId || hint.binding.generation !== binding.generation) return;
+      if (hint.discoveryError !== undefined) setDiscoveryError(hint.discoveryError ?? "");
+      if (hint.relativePaths?.length !== 0) void refreshRef.current(hint.relativePaths);
     };
     void (async () => {
       unlisten = await desktopApi.listenEvent("mind:project-directory-dirty", changed);
@@ -194,5 +247,10 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
     const known = presence.scope === scope ? presence.paths.get(`${item.id}:${item.managedPath.replaceAll("\\", "/")}`) : undefined;
     return known && known.health === item.health ? known.present : item.health !== "missing";
   });
-  return { refresh, refreshing, error, visibleDocuments, binding: boundWorkspace?.scope === scope ? boundWorkspace.value : undefined };
+  const recoveryDocuments = documents.flatMap(item => {
+    const known = presence.scope === scope ? presence.paths.get(`${item.id}:${item.managedPath.replaceAll("\\", "/")}`) : undefined;
+    if (known && known.health === item.health && !known.present) return [{ ...item, health: "missing" as const }];
+    return item.health !== "normal" ? [item] : [];
+  });
+  return { refresh, manualRefresh, refreshing, error: error || discoveryError, dismissError: () => error ? setError("") : setDiscoveryError(""), visibleDocuments, recoveryDocuments, binding: boundWorkspace?.scope === scope ? boundWorkspace.value : undefined };
 }

@@ -1107,8 +1107,27 @@ fn file_db<T>(
 ) -> Result<T, FileServiceError> {
     bound_file_command(&*state, binding, task)
 }
+
+// Caller authorization is completed before dispatch. Recheck the supplied
+// Workspace binding inside the worker before filesystem or database access.
+async fn file_task<T: Send + 'static>(
+    state: State<'_, AppState>,
+    binding: WorkspaceBinding,
+    task: impl FnOnce(&crate::db::Database, &WorkspaceBinding) -> Result<T> + Send + 'static,
+) -> Result<T, FileServiceError> {
+    let app = state.app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        file_db(app.state::<AppState>(), &binding, |db| task(db, &binding))
+    })
+    .await
+    .map_err(|error| FileServiceError {
+        code: "io_failed",
+        message: error.to_string(),
+    })?
+}
+
 #[tauri::command]
-pub(crate) fn project_file_register(
+pub(crate) async fn project_file_register(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
@@ -1116,32 +1135,33 @@ pub(crate) fn project_file_register(
     relative_path: String,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, project_id)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, binding| {
         db.project_file_register(&binding.workspace_id, project_id, &relative_path)
     })
+    .await
 }
 #[tauri::command]
-pub(crate) fn project_file_resolve(
+pub(crate) async fn project_file_resolve(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
     object: ObjectRef,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
-    file_db(state, &binding, |db| db.project_file_resolve(&object))
+    file_task(state, binding, move |db, _binding| db.project_file_resolve(&object)).await
 }
 #[tauri::command]
-pub(crate) fn project_file_read_bytes(
+pub(crate) async fn project_file_read_bytes(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
     input: FileBytesInput,
 ) -> Result<FileBytesResult, FileServiceError> {
     file_caller(&caller, object_project(&input.object)?)?;
-    file_db(state, &binding, |db| db.project_file_read_bytes(&input))
+    file_task(state, binding, move |db, _binding| db.project_file_read_bytes(&input)).await
 }
 #[tauri::command]
-pub(crate) fn project_file_move(
+pub(crate) async fn project_file_move(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
@@ -1151,7 +1171,7 @@ pub(crate) fn project_file_move(
     expected_content_hash: String,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, _binding| {
         db.project_file_move(
             &object,
             &relative_path,
@@ -1159,9 +1179,10 @@ pub(crate) fn project_file_move(
             &expected_content_hash,
         )
     })
+    .await
 }
 #[tauri::command]
-pub(crate) fn project_file_rename(
+pub(crate) async fn project_file_rename(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
@@ -1171,7 +1192,7 @@ pub(crate) fn project_file_rename(
     expected_content_hash: String,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, _binding| {
         db.project_file_rename(
             &object,
             &name,
@@ -1179,9 +1200,10 @@ pub(crate) fn project_file_rename(
             &expected_content_hash,
         )
     })
+    .await
 }
 #[tauri::command]
-pub(crate) fn project_file_reconcile(
+pub(crate) async fn project_file_reconcile(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
@@ -1192,7 +1214,7 @@ pub(crate) fn project_file_reconcile(
     confirmation: String,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, _binding| {
         db.project_file_reconcile(
             &object,
             &relative_path,
@@ -1201,9 +1223,43 @@ pub(crate) fn project_file_reconcile(
             &confirmation,
         )
     })
+    .await
 }
 #[tauri::command]
-pub(crate) fn project_file_scan(
+pub(crate) async fn project_file_rescan(
+    caller: Webview,
+    state: State<'_, AppState>,
+    binding: WorkspaceBinding,
+    project_id: Option<i64>,
+) -> Result<(), FileServiceError> {
+    file_caller(&caller, project_id)?;
+    file_task(state, binding, move |db, binding| {
+        let root = db.project_file_discovery_root(&binding.workspace_id, project_id)?;
+        invalidate_scope(&DirectoryScope::new(binding, project_id, &root), None, false);
+        crate::project_file_maintenance::rescan(binding, project_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_file_recover_missing(
+    caller: Webview,
+    state: State<'_, AppState>,
+    binding: WorkspaceBinding,
+    object: ObjectRef,
+    expected_version_number: u32,
+    expected_content_hash: String,
+) -> Result<DirectoryFile, FileServiceError> {
+    file_caller(&caller, object_project(&object)?)?;
+    file_task(state, binding, move |db, _binding| {
+        db.project_file_recover_missing(&object, expected_version_number, &expected_content_hash)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_file_scan(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
@@ -1213,7 +1269,7 @@ pub(crate) fn project_file_scan(
     cancelled: Option<bool>,
 ) -> Result<DirectoryScan, FileServiceError> {
     file_caller(&caller, project_id)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, binding| {
         db.project_file_scan(
             &binding.workspace_id,
             project_id,
@@ -1222,10 +1278,11 @@ pub(crate) fn project_file_scan(
             cancelled.unwrap_or(false),
         )
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn project_file_resolve_related(
+pub(crate) async fn project_file_resolve_related(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
@@ -1233,22 +1290,24 @@ pub(crate) fn project_file_resolve_related(
     relative_reference: String,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, _binding| {
         db.project_file_resolve_related(&object, &relative_reference)
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn project_file_open_local(
+pub(crate) async fn project_file_open_local(
     caller: Webview,
     state: State<'_, AppState>,
     binding: WorkspaceBinding,
     object: ObjectRef,
 ) -> Result<(), FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
-    file_db(state, &binding, |db| {
+    file_task(state, binding, move |db, _binding| {
         db.project_file_open_local_with(&object, crate::open_path_with_system_app)
     })
+    .await
 }
 
 // The plan is obtained through the same identity/path guard as opening. OS

@@ -1151,28 +1151,32 @@ impl Database {
     }
     /// The discovery/resolve path must recognize our own persisted bytes without
     /// turning each successful GUI save into an external-history registration.
-    pub(crate) fn file_working_matches_live(&self, object: &ObjectRef) -> anyhow::Result<bool> {
+    /// Only unarchived work can supersede the registered head. After an
+    /// external edit a previously archived working baseline may be stale.
+    pub(super) fn file_working_pending_match(
+        &self,
+        object: &ObjectRef,
+    ) -> anyhow::Result<Option<bool>> {
         let id: i64 = object.id.parse()?;
         self.working_recover_locked(object)
             .map_err(|e| anyhow::anyhow!(e.message))?;
-        if let Some(state) = self
-            .working_state(id)
-            .map_err(|e| anyhow::anyhow!(e.message))?
-        {
-            let doc = self.document_record(id)?;
-            let path = Path::new(&doc.managed_path);
-            if files::path_identity(path)? == state.identity && files::checksum(path)? == state.hash
-            {
-                return Ok(true);
+        let Some(state) = self.working_state(id).map_err(|e| anyhow::anyhow!(e.message))?
+            .filter(|state| state.pending) else {
+            return Ok(None);
+        };
+        let document = self.document_record(id)?;
+        let path = Path::new(&document.managed_path);
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Some(false)),
+            Err(e) => return Err(e.into()),
+            Ok(meta) if !meta.is_file() || meta.len() > crate::file_content::MAX_CONTENT => {
+                return Ok(Some(false));
             }
-            if state.pending {
-                return Err(anyhow::anyhow!(
-                    "External File change conflicts with unarchived working content"
-                ));
-            }
+            Ok(_) => {}
         }
-        Ok(false)
+        Ok(Some(files::path_identity(path)? == state.identity && files::checksum(path)? == state.hash))
     }
+
 }
 #[cfg(test)]
 thread_local! {
@@ -1248,29 +1252,13 @@ impl Database {
     }
 }
 impl Database {
-    /// One recovery copy, overwritten by each successful working save. This is
-    /// never listed as a File Version and never overwrites external content.
-    pub(crate) fn file_working_recovery_read(
-        &self,
-        request: &RequestContext,
-        binding: &WorkspaceBinding,
-        object: &ObjectRef,
-    ) -> AgentResult<crate::file_working::WorkingRecovery> {
-        use base64::{engine::general_purpose::STANDARD, Engine};
+    fn working_saved_bytes(&self, id: i64, state: &State) -> AgentResult<Vec<u8>> {
         use sha2::{Digest, Sha256};
-        let document = self.working_authorize(request, binding, object)?;
-        let _project = self
-            .file_project_lock(document.project_id, false)
-            .map_err(io)?;
-        let _file = self.file_version_lock(document.id).map_err(io)?;
-        let state = self
-            .working_state(document.id)?
-            .ok_or_else(|| error(ErrorCode::NotFound, "No saved working recovery content"))?;
         let bytes: Vec<u8> = self
             .conn
             .query_row(
                 "SELECT bytes FROM file_working_contents WHERE document_id=?1",
-                [document.id],
+                [id],
                 |r| r.get(0),
             )
             .map_err(io)?;
@@ -1282,12 +1270,156 @@ impl Database {
                 "Saved working recovery content failed integrity verification",
             ));
         }
+        Ok(bytes)
+    }
+    pub(crate) fn file_working_recovery_archive(
+        &self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        input: &crate::file_working::WorkingRecoveryArchive,
+    ) -> AgentResult<WorkingStatus> {
+        use std::io::Write;
+        let _durable = Durable::new(&self.conn)?;
+        let object = &input.object;
+        let document = self.working_authorize(request, binding, object)?;
+        let _locks = self.file_recovery_write_locks(document.id).map_err(io)?;
+        let _permit = self.file_commit_permit()?;
+        self.file_working_require_recovered(document.id)?;
+        if let Some(saved) = self.agent_operation_replay(
+            &request.caller.key(),
+            &request.request_id,
+            "file.working.recovery.archive",
+            input,
+        )? {
+            return Ok(saved);
+        }
+        let document = self.working_authorize(request, binding, object)?;
+        let mut state = self
+            .working_state(document.id)?
+            .ok_or_else(|| error(ErrorCode::NotFound, "No saved working recovery content"))?;
+        if !state.pending
+            || state.revision != input.expected_revision
+            || state.hash != input.expected_content_hash
+            || document.current_version_number != input.expected_version_number
+        {
+            return Err(error(
+                ErrorCode::RevisionConflict,
+                "Saved working content or history changed; reopen recovery",
+            ));
+        }
+        let bytes = self.working_saved_bytes(document.id, &state)?;
+        let history = Path::new(&document.history_dir_path);
+        files::create_owned_directories(&self.workspace_root, history).map_err(io)?;
+        let snapshot = history.join(files::token());
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&snapshot)
+            .map_err(io)?;
+        file.write_all(&bytes).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        if files::checksum(&snapshot).map_err(io)? != state.hash {
+            return Err(error(
+                ErrorCode::IoFailed,
+                "Recovery snapshot integrity verification failed",
+            ));
+        }
+        files::sync_directory(history).map_err(io)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(io)?;
+        self.working_authorize(request, binding, object)?;
+        self.file_working_require_recovered(document.id)?;
+        let current = self.working_state(document.id)?.ok_or_else(|| {
+            error(
+                ErrorCode::RevisionConflict,
+                "Saved working content disappeared",
+            )
+        })?;
+        if current.revision != state.revision || current.hash != state.hash || !current.pending {
+            return Err(error(
+                ErrorCode::RevisionConflict,
+                "Saved working content changed",
+            ));
+        }
+        self.working_saved_bytes(document.id, &current)?;
+        let version = document
+            .current_version_number
+            .checked_add(1)
+            .filter(|v| *v <= u32::MAX as i64)
+            .ok_or_else(|| error(ErrorCode::BudgetExceeded, "File version exhausted"))?;
+        let timestamp = super::now_iso();
+        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at) VALUES (?1,?2,?3,?4,?5,?6)", params![document.id,version,document.name,self.encode_path_ref(Path::new(&document.managed_path)),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
+        tx.execute("INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)", params![tx.last_insert_rowid(),state.hash]).map_err(io)?;
+        if tx.execute("UPDATE documents SET current_version_number=?1,version_count=version_count+1,updated_at=?2 WHERE id=?3 AND current_version_number=?4",params![version,timestamp,document.id,input.expected_version_number]).map_err(io)? != 1 { return Err(error(ErrorCode::RevisionConflict, "History changed before recovery archive")); }
+        state.pending = false;
+        tx.execute(
+            "UPDATE file_working_contents SET state=?1 WHERE document_id=?2",
+            params![serde_json::to_string(&state).map_err(io)?, document.id],
+        )
+        .map_err(io)?;
+        let status = self.working_status(object, &state)?;
+        let saved = self.agent_atomic_operation_in_transaction(
+            &tx,
+            &request.caller.key(),
+            &request.request_id,
+            "file.working.recovery.archive",
+            input,
+            |_| {
+                Ok((
+                    status,
+                    Some(super::agent_operations::OperationChange {
+                        object_key: object.key()?,
+                        scope: object.scope.clone(),
+                        revision: format!("recovery:{}:{}", version, state.hash),
+                    }),
+                ))
+            },
+        )?;
+        tx.commit().map_err(io)?;
+        Ok(saved)
+    }
+    #[cfg(test)]
+    pub(crate) fn file_working_recovery_read(
+        &self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        object: &ObjectRef,
+    ) -> AgentResult<crate::file_working::WorkingRecovery> {
+        self.file_working_recovery_read_options(request, binding, object, false)
+    }
+    pub(crate) fn file_working_recovery_read_options(
+        &self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        object: &ObjectRef,
+        metadata_only: bool,
+    ) -> AgentResult<crate::file_working::WorkingRecovery> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let document = self.working_authorize(request, binding, object)?;
+        let _project = self
+            .file_project_lock(document.project_id, false)
+            .map_err(io)?;
+        let _file = self.file_version_lock(document.id).map_err(io)?;
+        let document = self.working_authorize(request, binding, object)?;
+        let state = self
+            .working_state(document.id)?
+            .ok_or_else(|| error(ErrorCode::NotFound, "No saved working recovery content"))?;
+        let base64 = if metadata_only {
+            String::new()
+        } else {
+            STANDARD.encode(self.working_saved_bytes(document.id, &state)?)
+        };
         Ok(crate::file_working::WorkingRecovery {
+            pending_archive: state.pending,
+            archived_version_number: document.current_version_number,
             object: object.clone(),
             revision: state.revision,
             content_hash: state.hash,
             name: document.name,
-            base64: STANDARD.encode(bytes),
+            base64,
         })
     }
 }
