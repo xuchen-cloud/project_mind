@@ -1,6 +1,6 @@
 /* Drag-only controls leave normal row measurements and keyboard order intact. */
-[data-file-drop-update], .file-drop-copy { display:none; }
-[data-file-dragging] :is([data-file-drop-update], .file-drop-copy) {
+[data-file-drop-directory], [data-file-drop-update], .file-drop-copy { display:none; }
+[data-file-dragging] :is([data-file-drop-directory], [data-file-drop-update], .file-drop-copy) {
   display:block;
   flex:none;
   padding:2px 6px;
@@ -12,8 +12,8 @@
   line-height:var(--type-caption-line);
   white-space:nowrap;
 }
-[data-file-dragging] [data-file-drop-target] { position:relative; }
-[data-file-dragging] [data-file-drop-update] {
+[data-file-dragging] :is([data-file-drop-target], .project-directory__entry) { position:relative; }
+[data-file-dragging] :is([data-file-drop-update], [data-file-drop-directory]) {
   position:absolute;
   inset-inline-end:4px;
   top:50%;
@@ -26,7 +26,7 @@
   text-overflow:ellipsis;
   text-align:center;
 }
-[data-file-dragging] :is([data-file-drop-update], .file-drop-copy):hover {
+[data-file-dragging] :is([data-file-drop-directory], [data-file-drop-update], .file-drop-copy):hover {
   background:var(--color-accent-ring);
   border-style:solid;
 }

@@ -61,7 +61,7 @@ export function useFileDropReports(workspaceRoot: string | undefined, fileRootPa
         const existing = prev.findIndex(item => item.id === id);
         if (existing !== -1) return prev.map(item => item.id === id ? report : item);
         return [report, ...prev.filter(item => item.busy || item.retry || item.outcomes.some(outcome =>
-          outcome.status === "error" || outcome.result.cleanupWarning))];
+          outcome.status === "error" || (outcome.status === "success" && outcome.result.cleanupWarning)))];
       });
     }
     async function confirm(rechecking: boolean) {
@@ -69,6 +69,7 @@ export function useFileDropReports(workspaceRoot: string | undefined, fileRootPa
       running = true;
       const feedback = useFeedbackStore.getState();
       let error: string | undefined;
+      const resuming = rechecking && outcomes.length < inputs.length;
       try {
         if (rechecking) {
           const current = client.getQueryData<Report[]>(key)?.find(item => item.id === id);
@@ -84,15 +85,24 @@ export function useFileDropReports(workspaceRoot: string | undefined, fileRootPa
             return;
           }
         }
-        outcomes = await batch.run();
+        const showProgress = (!rechecking || resuming) && (inputs.length > 1 || inputs[0]?.target.kind === "directory");
+        let pausing = false;
+        const progress = (completed: number) => {
+          const pause = () => { pausing = true; batch.pause(); progress(completed); };
+          update({ id, binding:owner, outcomes:[], busy:true, progress:{completed,total:inputs.length},
+            pause: completed + 1 < inputs.length && !pausing ? pause : undefined, pausing });
+        };
+        if (showProgress) progress(outcomes.length);
+        outcomes = await batch.run(showProgress ? progress : undefined);
         if (!rechecking && !isCurrent()) {
           // The original view has gone away. Preserve its receipt under its
           // own binding without refreshing or interrupting the new owner.
           update({ id, binding:owner, outcomes:[...outcomes], busy:false,
-            retry:outcomes.some(needsConfirmation) ? retry : undefined });
+            remaining:inputs.length - outcomes.length,
+            retry:outcomes.length < inputs.length || outcomes.some(needsConfirmation) ? retry : undefined });
           return;
         }
-        if (outcomes.some(item => item.status === "success")) {
+        if (outcomes.some(item => item.status !== "error")) {
           if (!rechecking && (outcomes.length > 1 || outcomes.some(needsConfirmation))) {
             update({ id, binding:owner, outcomes:[...outcomes], busy:true });
           }
@@ -108,27 +118,33 @@ export function useFileDropReports(workspaceRoot: string | undefined, fileRootPa
       } catch (reason) { error = getErrorMessage(reason); }
       finally { running = false; }
 
-      const actionable = !!error || outcomes.some(needsConfirmation);
+      const remaining = inputs.length - outcomes.length;
+      const actionable = remaining > 0 || !!error || outcomes.some(needsConfirmation);
       const failed = outcomes.filter(item => item.status === "error").length;
       const warning = outcomes.some(item => item.status === "success" && item.result.cleanupWarning);
       const single = outcomes.length === 1 ? outcomes[0] : undefined;
-      if (rechecking || !single || failed || warning || actionable) {
-        update({ id, binding:owner, outcomes:[...outcomes], busy:false, error, retry:actionable ? retry : undefined });
+      if (rechecking || !single || single.status === "directory" || failed || warning || actionable) {
+        update({ id, binding:owner, outcomes:[...outcomes], busy:false, remaining, error, retry:actionable ? retry : undefined });
       }
-      const title = single?.releaseError ? "文件编辑会话待释放" : single?.status === "success"
+      const title = remaining ? `已暂停复制 · 剩余 ${remaining} 项` : single?.releaseError ? "文件编辑会话待释放" : single?.status === "success"
         ? single.result.noChange ? `内容未变化，保留 v${single.result.versionNumber}` : `文件已复制 · v${single.result.versionNumber}`
+        : single?.status === "directory" ? "目录已复制"
         : single ? single.uncertain ? "拖入结果待确认" : "拖入文件失败"
         : `拖入结果 · 已完成 ${outcomes.length - failed} / ${outcomes.length}`;
       const detail = single?.releaseError ? getErrorMessage(single.releaseError) : single?.status === "error" ? getErrorMessage(single.error)
         : single?.status === "success" ? single.result.cleanupWarning : undefined;
-      feedback.pushToast({tone: failed || warning || actionable ? "error" : "success", title,
+      feedback.pushToast({tone: failed || warning || error || outcomes.some(needsConfirmation) ? "error" : remaining ? "info" : "success", title,
         detail:error ?? (single ? [single.sourcePath, detail].filter(Boolean).join(" · ") : "可在文件区查看逐项结果。"),
-        action:actionable ? {label:error && !outcomes.some(needsConfirmation) ? "重试刷新" : "重试确认", onClick:retry} : undefined});
+        action:actionable ? {label:remaining ? "继续复制" : error && !outcomes.some(needsConfirmation) ? "重试刷新" : "重试确认", onClick:retry} : undefined});
     }
     await confirm(false);
   }
+  function discard(id:string) {
+    client.setQueryData<Report[]>(key, prev => prev?.filter(item =>
+      item.id !== id || item.busy || !item.remaining || item.outcomes.some(needsConfirmation) || item.error));
+  }
   return {
-    batches, run, clear,
+    batches, run, clear, discard,
     retry: (id:string) => batches.find(report => report.id === id)?.retry?.(),
     lookupFailure: hasReports && !binding ? lookupFailure : "",
     retryLookup: () => setLookupAttempt(value => value + 1),

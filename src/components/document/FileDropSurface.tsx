@@ -9,7 +9,8 @@ import { extractDroppedFilePaths } from "../../lib/document-drop";
 import { planFileDrop } from "../../lib/file-drop-plan";
 import { getErrorMessage } from "../../lib/errors";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
-import type { FileDropInput } from "../../services/fileDropApi";
+import { FileDropPreview } from "./FileDropPreview";
+import { useDropPreview } from "./useDropPreview";
 import { useFeedbackStore } from "../../state/feedback-store";
 
 import "./file-drop.css";
@@ -39,6 +40,9 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
   const { pushToast } = useFeedbackStore();
   const scopeKey = JSON.stringify([workspaceRoot, fileRootPath, projectId, navigationBinding?.workspaceId, navigationBinding?.generation]);
   const target = useFileDropTarget<FileDropRow>({ enabled: true, scopeKey });
+  const directory = useFileDropTarget<{ id: string }>({ enabled: true, scopeKey });
+  const review = useDropPreview(scopeKey, workspaceRoot, projectId, navigationBinding, results.run);
+  const destination = (parent?: string) => [fileRootPath ?? (projectId === null ? "工作区" : "项目"), parent].filter(Boolean).join("/");
   const [active, setActive] = useState(false);
   const hoveredRow = useRef<HTMLElement | null>(null);
   const copyHovered = useRef(false);
@@ -56,12 +60,14 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
     hoveredRow.current = null;
     copyHovered.current = false;
     target.leave();
+    directory.leave();
     root()?.removeAttribute("data-file-dragging");
     setActive(false);
   };
   const updateRow = (element: Element) => element.closest("[data-file-drop-update]")
     ? element.closest<HTMLElement>("[data-file-drop-target]") : null;
-  const blockedHit = (element: Element) => !updateRow(element) && !!element.closest(
+  const folderZone = (element: Element) => element.closest<HTMLElement>("[data-file-drop-directory]");
+  const blockedHit = (element: Element) => !folderZone(element) && !updateRow(element) && !!element.closest(
     "button, input, textarea, select, [role='status'], [role='alert'], [data-file-drop-block], [data-file-drop-target], [data-file-selection-key]",
   );
   const hover = (element: Element | null) => {
@@ -72,43 +78,49 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
       hoveredRow.current = null;
       copyHovered.current = false;
       target.leave();
+      directory.leave();
       setActive(false);
       return;
     }
     root()?.setAttribute("data-file-dragging", "");
     const row = updateRow(element);
-    if (row !== hoveredRow.current) target.leave();
-    hoveredRow.current = row;
-    copyHovered.current = !row && !blockedHit(element);
+    const folder = folderZone(element);
+    const zone = folder ?? row;
+    if (zone !== hoveredRow.current) { target.leave(); directory.leave(); }
+    hoveredRow.current = zone;
+    directory.hover(folder ? { id: folder.dataset.fileDropDirectory! } : null);
+    copyHovered.current = !zone && !blockedHit(element);
     const baseline: FileDropRow | null = row ? JSON.parse(row.dataset.fileDropTarget!) : null;
     target.hover(baseline?.projectId === projectId ? baseline : null);
-    setActive(copyHovered.current || !!row);
+    setActive(copyHovered.current || !!zone);
   };
   const handleDrop = async (paths: string[], element: Element | null) => {
     if (!accepts(element) || blockedHit(element)) { clear(); return; }
     // Re-hit without treating the drop itself as a hover. A removed or
     // uncommitted update affordance must never fall through to creation.
     const row = updateRow(element);
+    const folder = folderZone(element);
+    const parent = directory.consume();
     const ready = target.consume();
     const wasCopy = copyHovered.current;
-    const sameRow = row === hoveredRow.current;
+    const sameRow = (folder ?? row) === hoveredRow.current;
     clear();
-    if (row ? !sameRow || !ready || JSON.parse(row.dataset.fileDropTarget!).id !== ready.id : !wasCopy || ready) {
+    if (folder ? !sameRow || !parent || parent.id !== folder.dataset.fileDropDirectory
+      : row ? !sameRow || !ready || JSON.parse(row.dataset.fileDropTarget!).id !== ready.id : !wasCopy || ready || parent) {
       pushToast({ tone: "error", title: "拖放目标已失效", detail: "请重新拖到复制区域或目标文件的更新区域。" });
       return;
     }
     const plan = planFileDrop(paths, ready);
     if (plan.kind === "reject") { pushToast({ tone: "error", title: "无法拖入文件", detail: plan.message }); return; }
     if (!workspaceRoot) { pushToast({ tone: "error", title: "无法拖入文件", detail: "工作区信息尚未就绪。" }); return; }
+    if (plan.kind === "import") return review.check(plan.paths, parent?.id ?? "");
     const current = generation.current;
     try {
       const binding = await recordDocumentApi.bindingGet(workspaceRoot);
       if (current !== generation.current) return;
-      const inputs: FileDropInput[] = plan.kind === "update"
-        ? [{ sourcePath: plan.sourcePath, target: { kind: "update", documentId: plan.target.documentId,
-            projectId: plan.target.projectId, managedPath: plan.target.managedPath, expectedVersionNumber: plan.target.expectedVersionNumber } }]
-        : plan.paths.map(sourcePath => ({ sourcePath, target: { kind: "new", owner: projectId, name: sourcePath.split(/[\\/]/).pop()! } }));
-      await results.run(binding, inputs, () => current === generation.current);
+      await results.run(binding, [{ sourcePath: plan.sourcePath, target: { kind: "update", documentId: plan.target.documentId,
+        projectId: plan.target.projectId, managedPath: plan.target.managedPath, expectedVersionNumber: plan.target.expectedVersionNumber } }],
+        () => current === generation.current);
     } catch (error) { pushToast({ tone: "error", title: "无法开始拖入", detail: getErrorMessage(error) }); }
   };
   const native = useWindowFileDrop({
@@ -174,12 +186,15 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
     };
   }, [scopeKey, elementRef]);
   return <>
+    {review.preview ? <FileDropPreview parentLabel={destination(review.preview.parent)}
+      plan={review.preview.plan} error={review.preview.error} onCancel={review.close} onConfirm={review.confirm}
+      onRecheck={() => void review.check(review.preview!.paths, review.preview!.parent, true)} /> : null}
     {results.lookupFailure ? <button type="button" data-file-drop-block title={results.lookupFailure} onClick={results.retryLookup}>重试读取拖入结果</button> : null}
-    {results.batches.length ? <FileDropResults key={scopeKey} batches={results.batches} onRetry={results.retry} onClear={results.clear} /> : null}
+    {results.batches.length ? <FileDropResults key={scopeKey} batches={results.batches} onRetry={results.retry} onClear={results.clear} onDiscard={results.discard} onRecheck={(path,parent) => void review.check([path],parent,true)} /> : null}
     {active ? createPortal(<div role="status" data-file-drop-hint className="pointer-events-none fixed bottom-6 left-1/2 z-[100] max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-lg border border-border bg-bg px-4 py-2 text-ui text-text shadow-lg">
     {target.readyTarget
       ? `更新此文件版本 · ${target.readyTarget.managedPath} · v${target.readyTarget.expectedVersionNumber}，源文件保留`
-      : `复制到 ${fileRootPath ?? (projectId === null ? "工作区" : "项目")}，源文件保留`}
+      : `复制到 ${destination(directory.readyTarget?.id)}，源文件保留`}
   </div>, document.body) : null}
   </>;
 }

@@ -81,6 +81,7 @@ fn update(file: &crate::models::DocumentRecord) -> DropTarget {
         document_id: file.id,
         project_id: file.project_id,
         managed_path: file.managed_path.clone(),
+        reviewed_location: None,
         expected_version_number: file.current_version_number as u32,
     }
 }

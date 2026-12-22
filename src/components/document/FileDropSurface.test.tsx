@@ -9,10 +9,15 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onDragDrop
 const native = vi.hoisted(() => ({ ipc: vi.fn(), agent: vi.fn(), binding: vi.fn(async () => ({ workspaceId: "w", generation: "g" })) }));
 vi.mock("../../services/desktopApi", () => ({ desktopApi: { fileCommand: native.ipc, command: native.agent } }));
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: native.binding } }));
+const inspect = vi.hoisted(() => vi.fn());
+vi.mock("../../services/fileDropPlanApi", async original => ({
+  ...await original<typeof import("../../services/fileDropPlanApi")>(), inspectFileDrop: inspect,
+}));
+const plainEntry = (sourcePath: string) => ({sourcePath, relativePath:sourcePath.split("/").pop()!, directory:false, sourceStamp:"stamp", size:1,modifiedMs:null,problem:null,conflict:null});
 const row = { id: 4, name: "brief.md", documentId: 4, projectId: 7, managedPath: "/project/brief.md", expectedVersionNumber: 3 };
 function Panel({ baseline = 3, tree = false, owner = 7 }: { baseline?: number; tree?: boolean; owner?: number | null }) {
   const root = useRef<HTMLDivElement>(null);
-  return <><div ref={root} data-testid="surface" data-file-drop-add><div data-testid="row" data-file-drop-target={JSON.stringify({ ...row, expectedVersionNumber: baseline, projectId: owner })} className={tree ? "tree" : "list"}><span data-file-drop-update>brief.md</span></div><div data-testid="blank">Blank</div></div>
+  return <><div ref={root} data-testid="surface" data-file-drop-add><div data-testid="row" data-file-drop-target={JSON.stringify({ ...row, expectedVersionNumber: baseline, projectId: owner })} className={tree ? "tree" : "list"}><span data-file-drop-update>brief.md</span></div><button data-file-drop-block><span data-file-drop-directory="docs">复制到此目录</span></button><div data-testid="blank">Blank</div></div>
     <FileDropSurface workspaceRoot="/workspace" projectId={owner} elementRef={root} /></>;
 }
 function setup(props = {}) {
@@ -28,6 +33,7 @@ const enter = (element: HTMLElement) => {
 };
 async function settle() { await act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); }); }
 beforeEach(() => {
+  inspect.mockReset().mockImplementation(async (_binding,_owner,_parent,paths:string[]) => ({parentIdentity:"root",entries:paths.map(plainEntry)}));
   listeners.length = 0;
   native.agent.mockImplementation(async (_command, args) => ({ apiVersion: 1, requestId: args.input.requestId, ok: true, data: null }));
   vi.useFakeTimers(); native.agent.mockClear(); native.ipc.mockReset(); native.binding.mockClear(); useFeedbackStore.setState({ toasts: [] });
@@ -52,7 +58,7 @@ it("shows the add hint over blank content and creates a Workspace File", async (
   setup({ owner: null }); enter(screen.getByTestId("blank"));
   expect(screen.getByText("复制到 工作区，源文件保留")).toBeVisible();
   fireEvent.drop(screen.getByTestId("blank"), { dataTransfer: transfer() }); await settle();
-  expect(native.ipc.mock.calls[0][1].target).toEqual({ kind: "new", owner: null, name: "new.md" });
+  expect(native.ipc.mock.calls[0][1].target).toEqual({ kind: "copy_to", owner: null, name: "new.md", sourceStamp:"stamp", parentRelative:"", parentIdentity:"root" });
 });
 it("limits main capture to File surfaces and leaves editor/settings handlers intact", async () => {
   const received = vi.fn();
@@ -302,4 +308,76 @@ it("does not refresh a newly selected owner on late drop completion", async () =
   rendered.rerender(panel(8)); await act(async () => finish()); await settle();
   expect(invalidate).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", {name:"查看拖入结果"})).toBeNull();
+});
+
+it("binds the explicit folder hint and invalidates it on scroll instead of copying to root",async()=>{
+  setup();
+  const zone=screen.getByText("复制到此目录");
+  enter(zone.parentElement!); enter(zone);
+  expect(screen.getByRole("status")).toHaveTextContent("项目/docs");
+  fireEvent.scroll(screen.getByTestId("surface"));
+  fireEvent.drop(screen.getByTestId("blank"),{dataTransfer:transfer()});await settle();
+  expect(inspect).not.toHaveBeenCalled();
+  enter(zone.parentElement!); enter(zone);
+  fireEvent.drop(zone,{dataTransfer:transfer()});await settle();
+  expect(inspect).toHaveBeenCalledWith(expect.anything(),7,"docs",["/source/new.md"]);
+  expect(native.ipc.mock.calls[0][1].target.parentRelative).toBe("docs");
+});
+it("closes an in-flight check and never writes after the dismissed result arrives", async()=>{
+  setup();
+  let finish!:()=>void;
+  inspect.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({parentIdentity:"root",entries:[plainEntry("/new.md")]});}));
+  const blank=screen.getByTestId("blank");
+  enter(blank);fireEvent.drop(blank,{dataTransfer:transfer()});await settle();
+  await act(async()=>vi.advanceTimersByTimeAsync(500));
+  fireEvent.click(screen.getByText("取消"));await act(async()=>finish());await settle();
+  expect(native.ipc).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+it("recovers from inspection failure and updates a conflict only after explicit version confirmation",async()=>{
+  setup();
+  const {id:_,name:__,...baseline}=row;
+  inspect.mockRejectedValueOnce(new Error("网络盘不可用")).mockResolvedValueOnce({parentIdentity:"root",entries:[{
+    ...plainEntry("/source/brief.md"),conflict:{suggestedName:"brief (2).md",reason:"目标同名",size:5,modifiedMs:null,update:{kind:"update",...baseline}}
+  }]});
+  const blank=screen.getByTestId("blank");
+  enter(blank);fireEvent.drop(blank,{dataTransfer:transfer(["/source/brief.md"])});await settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("网络盘不可用");
+  fireEvent.click(screen.getByText("重新检查"));await settle();
+  expect(screen.getByRole("radio",{name:"保留两份"})).toBeChecked();
+  expect(native.ipc).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("radio",{name:/更新现有文件/}));
+  fireEvent.click(screen.getByText("确认更新 1 个文件"));await settle();
+  expect(native.ipc.mock.calls[0][1]).toMatchObject({sourceStamp:"stamp",target:{kind:"update",expectedVersionNumber:3}});
+});
+it("rechecks only the failed item after another process occupies its destination", async()=>{
+  setup();
+  native.ipc.mockRejectedValueOnce({code:"REVISION_CONFLICT",message:"目标已占用"});
+  const blank=screen.getByTestId("blank");
+  enter(blank);fireEvent.drop(blank,{dataTransfer:transfer(["/a","/b"])});await settle();
+  fireEvent.click(screen.getByText("查看拖入结果"));
+  fireEvent.click(screen.getByText("重新检查此项"));await settle();
+  expect(inspect).toHaveBeenLastCalledWith(expect.anything(),7,"",["/a"]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("确认复制文件");
+  fireEvent.click(screen.getByText("确认复制"));await settle();
+  expect(native.ipc.mock.calls.filter(([cmd])=>cmd==="file_drop_prepare").map(([,args])=>args.sourcePath)).toEqual(["/a","/b","/a"]);
+});
+
+it("can stop a batch, close progress, and continue without repeating its completed copy",async()=>{
+  setup();
+  let finish!:()=>void;
+  native.ipc.mockImplementationOnce(async()=>({intentId:"one"})).mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({versionNumber:1,documentId:1,noChange:false,cleanupWarning:null});
+  }));
+  const blank=screen.getByTestId("blank");
+  enter(blank);fireEvent.drop(blank,{dataTransfer:transfer(["/one","/two"])});await settle();
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  fireEvent.click(screen.getByText("暂停后续复制"));
+  fireEvent.keyDown(document,{key:"Escape"});
+  await act(async()=>finish());await settle();
+  expect(native.ipc).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  fireEvent.click(screen.getByText("继续复制剩余 1 项"));await settle();
+  expect(native.ipc.mock.calls.filter(([cmd])=>cmd==="file_drop_prepare").map(([,args])=>args.sourcePath)).toEqual(["/one","/two"]);
+  expect(screen.queryByText(/继续复制剩余/)).toBeNull();
 });

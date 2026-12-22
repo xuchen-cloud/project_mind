@@ -301,7 +301,9 @@ describe("ProjectSidebar", () => {
     documentMutationMocks.documentAddVersionMutation.mutate.mockReset();
     documentMutationMocks.documentAddVersionMutation.mutateAsync.mockReset();
     documentMutationMocks.documentDeleteMutation.mutate.mockReset();
-    desktopApiMocks.fileCommand.mockReset().mockImplementation(async command => command === "file_drop_prepare" ? { intentId: "intent" } : { documentId: 21, versionNumber: 1, contentHash: "h", noChange: false, cleanupWarning: null });
+    desktopApiMocks.fileCommand.mockReset().mockImplementation(async (command,args) => command === "file_drop_plan"
+    ? {parentIdentity:"root",entries:args.paths.map((sourcePath:string)=>({sourcePath,relativePath:sourcePath.split("/").pop(),sourceStamp:"stamp",directory:false,problem:null,conflict:null}))}
+    : command === "file_drop_prepare" ? { intentId: "intent" } : { documentId: 21, versionNumber: 1, contentHash: "h", noChange: false, cleanupWarning: null });
     desktopApiMocks.pickFiles.mockReset();
     desktopApiMocks.openFile.mockReset();
     desktopApiMocks.revealInExplorer.mockReset();
@@ -572,7 +574,7 @@ describe("ProjectSidebar", () => {
     fireEvent.drop(list, { dataTransfer });
     await waitFor(() => expect(desktopApiMocks.fileCommand).toHaveBeenCalledWith("file_drop_prepare", {
       binding: { workspaceId: "w", generation: "g" }, requestId: expect.any(String), sourceDisposition: "copy",
-      sourcePath: "/tmp/external/brief.pdf", target: { kind: "new", owner: 1, name: "brief.pdf" },
+      sourcePath: "/tmp/external/brief.pdf", target: { kind: "copy_to", parentRelative:"",parentIdentity:"root",sourceStamp:"stamp", owner: 1, name: "brief.pdf" },
     }));
     expect(projectMindApiMocks.documentImport).not.toHaveBeenCalled();
   });
