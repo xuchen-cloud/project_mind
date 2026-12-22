@@ -8,6 +8,7 @@ import { recordDocumentApi } from "../../services/recordDocumentApi";
 import type { ProjectSidebarDocumentItem } from "../layout/ProjectSidebar";
 import FileVersions from "../document/FileVersions";
 import { ProjectFileIdentityActions } from "../document/ProjectFileIdentityActions";
+import { FileStoragePreview } from "./FileStoragePreview";
 import { FileRecoveryWorking } from "./FileRecoveryWorking";
 import { HomeSidebarList } from "./HomeSidebarList";
 import { Dialog } from "../../ui/components";
@@ -30,6 +31,7 @@ export function FileRecoveryPanel({ documents, workspaceRoot, projectId, rootPat
     <button type="button" aria-label={`已移除与需要处理的文件（${documents.length}）`} aria-expanded={open} onClick={() => { setSelected(undefined); setOpen(value => !value); }}>
       <History size={14} aria-hidden="true" />已移除与需要处理{documents.length ? <span>{documents.length}</span> : null}
     </button>
+    <FileStoragePreview workspaceRoot={workspaceRoot} projectId={projectId} navigationBinding={navigationBinding}/>
     {open ? <Dialog open title="文件异常处理" description="关闭不会丢弃内容。已提交的操作仍可能完成。" onClose={() => setOpen(false)} widthClassName="max-w-4xl" bodyClassName="file-recovery__dialog-body">
     <div className="file-recovery__panel">
       <header><strong>共 {documents.length} 个文件</strong><button type="button" onClick={() => setOpen(false)}>关闭异常处理</button></header>

@@ -386,6 +386,7 @@ Tag、Internal Reference 与 Contact Mention 在 Todo 和 RichEditor 中使用�
 - 遮罩仅覆盖列表内容，不覆盖固定标题、搜索框、操作按钮或滚动条；不得阻挡点击、拖动、输入和浮层。
 - 增删、完成待办、搜索过滤、展开子任务、切换范围以及容器尺寸变化后，应重新测量遮罩，不依赖用户再次滚动。
 - 验收必查：无溢出、顶部、中间、底部、反向滚动、内容增删和调整尺寸。优先复用 `HomeSidebarList`（待办使用 `variant="todo"`），避免每个页面各写一套规则。
+- 只读统计等没有可聚焦子项的滚动区使用 `<HomeSidebarList keyboardScroll>`，让键盘用户可用 Tab 聚焦视口并用方向键滚动。
 
 ### 右键菜单（统一基准）
 

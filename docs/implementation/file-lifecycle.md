@@ -1,6 +1,8 @@
-# 文件管理第一批交付记录
+# 文件管理分批交付记录
 
-需求见[文件全流程](../requirements/file-lifecycle.md)，总议题 [#320](https://github.com/xuchen-cloud/project_mind/issues/320) 继续跟踪完整验收。基线为 develop 1654f87。下列记录仅覆盖两个子议题。
+需求见[文件全流程](../requirements/file-lifecycle.md)，总议题 [#320](https://github.com/xuchen-cloud/project_mind/issues/320) 继续跟踪完整验收。以下第一批基线为 develop 1654f87，后续进展见文末。
+
+## 第一批
 
 | 议题与提交 | 实际行为及边界 |
 | --- | --- |
@@ -20,8 +22,22 @@
 - 最终组件集成至 1795c91，执行 `vitest run FileDropSurface ProjectSidebar.test ProjectFilePreviewLayer ProjectFileIdentityActions ProjectFileContent.test HomeProjectFiles.test ProjectDirectoryBrowser.test ProjectOverviewPage.test HomeSidebarList.test`，347 通过。覆盖拖动中丢失目标和项目切换、跨间隙到达复制区、同路径复用及取消确认。`tsc --noEmit` 与 `git diff --check` 均通过。
 - Standards 主审自查了原生意图绑定、权限、保存屏障与回执、文件锁和内容校验、异步取消、交互区域和列表遮罩。Spec 主审按 #321 与 #322 的验收逐项核对，修正了再次打开时绕过缺失保护、同路径工作区重新打开后继承旧候选、复制区间隙导致落点消失等问题。本批范围内无剩余阻塞发现。
 
-## 后续验证与未交付项
+## 首批交付时的后续验证与未交付项
 
 - 静默窗口不保证第三方完成写入。首次全树扫描、目录级合并、超过 256 个待处理路径的溢出补扫，以及通知漏报，仍需单独处理。未确认缺失的同路径替换沿用现有外部编辑规则。尚未提供自动跟随、多候选选择、已移除入口或内容冲突副本。
 - 后续包括目录落点、同名决策、可重试的逐项清单、双视图一致性、根事件增量刷新、历史来源及容量管理。保持 #320 打开。
 - 本批没有启动应用窗口。DOM 和模拟 Tauri 事件不能证明 Finder 或 Windows 真实坐标、慢盘写入、文件管理器拖放中滚动、外部编辑器以及系统回收站行为。平台验收仍需单独记录。
+
+## 后续工作包
+
+| 记录 | 交付与验收边界 |
+| --- | --- |
+| [#327](https://github.com/xuchen-cloud/project_mind/pull/327) | [P0 异常恢复](file-recovery-p0.md)覆盖冷启动、目录变更、补查、外部冲突、唯一身份跟随、缺失和已移除找回。不能确定归属与身份时保留人工核对 |
+| [#329](https://github.com/xuchen-cloud/project_mind/pull/329) | [立即保留版本和局部刷新](file-navigation-p1.md)覆盖未保存内容与根层事件 |
+| [#331](https://github.com/xuchen-cloud/project_mind/pull/331)、[#334](https://github.com/xuchen-cloud/project_mind/pull/334) | [拖入结果](file-drop-results.md)和目录复制支持逐项核对，保留目录结构和空目录。同名需要明确处理，禁止静默覆盖 |
+| [#344](https://github.com/xuchen-cloud/project_mind/pull/344) | 同归属文件可多选跨目录移动，保留文件 ID 和历史，重启核对中断日志。外部移入单独确认，目标提交后核对再回收。目录只复制。关闭进度不撤销已提交项，回收中断不重复回收 |
+| [#353](https://github.com/xuchen-cloud/project_mind/pull/353) | 固定版本校验通过后可另存到工作区外的新位置，原件缺失仍可导出。架构版本 44 增加可空来源，旧记录不猜测 |
+| [#356](https://github.com/xuchen-cloud/project_mind/pull/356) | 文件树和平铺共用名称、相对路径及标签过滤。记忆视图和展开目录。树中未登记文件仅匹配当前绑定已发现的内容，不为搜索全盘扫描 |
+| [#347](https://github.com/xuchen-cloud/project_mind/issues/347) | 只读空间与版本预览按实际归属统计。物理文件去重并优先计入原件，工作副本按数据库正文长度另计。保护原因可重叠，缺失和不可用单列。全部版本保留，没有删除接口 |
+
+各包的自动化范围和复测结果见对应 PR。真实 Finder、Windows 文件管理器、回收站、系统保存面板、外部编辑器与慢盘仍需实机验证。当前内部拖动不处理整目录、跨归属或需要复制后删除的跨卷移动。多个候选的集中选择和外部冲突的并排比较仍待后续验收。

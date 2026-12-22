@@ -82,6 +82,7 @@ mod file_flow_migration;
 mod file_version_metadata_tests;
 pub(crate) mod file_imports;
 pub(crate) mod file_scope;
+pub(crate) mod file_storage_preview;
 mod file_metadata;
 mod file_deletions;
 mod file_relocations;
