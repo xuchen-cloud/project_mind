@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import postcss from 'postcss';
-import { dshUiAliases } from './vite-aliases.mjs';
+import { dshUiAliases, isDshFileIconModule } from './vite-aliases.mjs';
 import { scopeTheme } from './scope-styles.mjs';
 const manifest = JSON.parse(await fs.readFile(new URL('./provenance.json', import.meta.url), 'utf8'));
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -82,4 +82,25 @@ test('Office browser Remote is the original upstream contribution without a conv
     assert.equal(sha(await fs.readFile(new URL(file, directory))), hash, file);
   }
   assert.equal(typeof (await import('@deepseek-ai/dsh-office-to-pdf/remote')).default, 'object');
+});
+
+test('browser aliases keep client-only exports separate from host and Remote entries', () => {
+  for (const pkg of manifest.packages) {
+    const base = dshUiAliases.filter(alias => alias.find.test(pkg.name));
+    assert.equal(base.length, pkg.name.startsWith('@deepseek-ai/dsh-client-') ? 1 : 0, pkg.name);
+    for (const suffix of ['/remote', '/client/nested', '/other', '-extra', '/client-extra']) {
+      assert.ok(!dshUiAliases.some(alias => alias.find.test(pkg.name + suffix)), pkg.name + suffix);
+    }
+    assert.ok(!dshUiAliases.some(alias => alias.find.test('prefix' + pkg.name)));
+  }
+});
+
+test('file icon chunk adapter preserves the original upstream path matcher', () => {
+  const base = '/checkout/packages/dsh-ui/upstream/client/ui-primitives/src/';
+  for (const name of ['FileTypeIcon.tsx', 'CodeFileIcon.tsx', 'code-file-icon-artwork.ts', 'code-file-types.ts']) {
+    assert.equal(isDshFileIconModule(base + name), true, name);
+  }
+  for (const id of ['/src/file-icons.ts', '/packages/dsh-ui/adapters/primitives.tsx', '/packages/dsh-ui/upstream/client/other/src/FileTypeIcon.tsx']) {
+    assert.equal(isDshFileIconModule(id), false, id);
+  }
 });

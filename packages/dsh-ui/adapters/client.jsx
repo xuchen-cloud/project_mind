@@ -36,6 +36,7 @@ import { createSlotRenderer } from '../upstream/client/ui-renderer/src/client/sc
 import { FileUploadRuntime } from '../upstream/client/file-upload/src/client/runtime.ts';
 import { GeneralSection } from '../upstream/client/ui-settings-general/src/client/GeneralSection.tsx';
 import { zh, en } from '../upstream/client/ui-settings-general/src/client/locales.ts';
+import { installPluginInventory } from './plugin-inventory.mjs';
 import { ModelPicker } from './model-picker.jsx';
 import { createTauriTransport } from './transport.mjs';
 import { adaptFileReferences, adaptFileMessageRenderer, fileReferenceToken, fixedFileFromPath, resolveFileReference } from './file-references.mjs';
@@ -220,8 +221,11 @@ export async function createDshClient(projectId) {
     };
     try { await install(references).await(); }
     finally { ctx.inputTriggers.registerSource = registerSource; }
-    for (const plugin of [permissions,
-      questions, plugins, settingsPlugins, settingsInventory, settingsAgent, settingsSubagent, settingsShell]) await install(plugin).await();
+    for (const plugin of [permissions, questions, plugins, settingsPlugins]) await install(plugin).await();
+    const inventory = installPluginInventory(ctx, settingsInventory);
+    fibers.push(inventory);
+    await inventory.await();
+    for (const plugin of [settingsAgent, settingsSubagent, settingsShell]) await install(plugin).await();
     await Promise.all(fibers.map(fiber => fiber.await()));
     // Missing inject services otherwise leave a silent, permanently blank component tree.
     for (const fiber of fibers) if (fiber.state === 0) {

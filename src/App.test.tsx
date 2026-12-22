@@ -41,7 +41,7 @@ vi.mock("@project-mind/dsh-ui/adapters", () => ({
   DshSettingsHost: () => <div data-testid="dsh-settings-host" />,
   insertDshFileReference: vi.fn(),
 }));
-vi.mock("../packages/dsh-ui/preview", () => ({
+vi.mock("@project-mind/dsh-ui/preview", () => ({
   DshFilePreview: ({ text }: { text?: string }) => <div>{text}</div>,
 }));
 vi.mock("./services/fileDocumentApi", () => ({ fileDocumentApi: { versionsList: vi.fn(), sourceRead: vi.fn() } }));

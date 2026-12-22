@@ -9,10 +9,25 @@
 |[Node 启动](../../packages/dsh-assistant/scripts/runtime.mjs)|0.3.0-rc.4 官方 base、web-app 和独立浏览器资源，旧 web-app 副本及安装后脚本补丁已删除|profile 层顺序、standard / ptc 内组件、认证入口、临时 overlay、模型和凭据隔离|
 |[会话](../../packages/dsh-assistant/scripts/project-workspace.mjs)|通过 SessionQuery 只读观察，标题修复与内容变更分别计数。保留 Mind 对作用域与文件归属的校验|控制器方法、持久化格式、目录键、归档和跨项目事件|
 |[模型](../../packages/dsh-assistant/scripts/shared-model.mjs)与[来源](../../packages/dsh-assistant/scripts/source-bridge.mjs)|迁移模型目录和选择接口，用公开工具执行后事件投递文件来源|正文块、子工具父标识、策略替换及不可用模型|
-|[客户端](../../packages/dsh-ui/adapters/client.jsx)与[原生通道](../../src-tauri/src/dsh_assistant.rs)|静态 React 源码和根依赖仍是 0.2.0-rc.2。仅适配模型目录读请求，未改已有上游 UI 文件|39 个静态源码入口不会因安装 npm 包自动增加。插件页能列出清单不表示已激活新控件|
+|[客户端](../../packages/dsh-ui/adapters/client.jsx)与[原生通道](../../src-tauri/src/dsh_assistant.rs)|静态 React 源码和浏览器依赖仍是 0.2.0-rc.2。由 dsh-ui 工作区管理。适配模型目录读请求|39 个静态源码入口不会因安装 npm 包自动增加。插件页能列出清单不表示已激活新控件|
 |[分发](../../scripts/stage-dsh-runtime.mjs)|Node 24.24.0，Desktop UI 原有定制和 Office Kit Remote 客户端单独记录来源|生产依赖、许可证、平台二进制、用户 profile 和内置模板分离|
 
 **Office 的演进单独实施。** 本次升级保持原有 Office 接口，保留手工编辑体验。目标是 Mind 只负责显示、选区引用和刷新，DSH 通过 Python 完成文件操作，LibreOffice 按需复算、转换及校样。切换顺序、实测数据和前置条件见 [Office 方案](../technical/office-libreoffice-dsh-20261222.md)。
+
+## 静态客户端边界
+
+[工作包 #350](https://github.com/xuchen-cloud/project_mind/issues/350) 处理当前生产使用的静态 React 客户端。版本没有随 Node 升级。以下指标分别统计编译依赖、源码差异和通信边界，不能把移动依赖视作减少安装体积。
+
+|位置|升级前|本包完成后|
+|---|---|---|
+|主程序直接声明的 DeepSeek 包|37 项|0 项。版本由 [dsh-ui 工作区](../../packages/dsh-ui/package.json) 维护，继续使用根锁文件与同一 React 实例|
+|DSH 客户端引用 Mind 的 src|文件图标和来源类型两处|0 处。宿主传入 FileIcon，来源对象复用[公共协议](../../packages/agent-contracts/source.d.ts)。聊天、设置与浮层共享原有查询缓存|
+|浏览器源码入口|手列 73 项|从[来源清单](../../packages/dsh-ui/provenance.json) 的 39 个包生成。迁移时逐项比对 73 个匹配与目标，无差异。保持 /remote 的原有包解析|
+|上游目录内有本地差异的文件，含新增|27 个|26 个。恢复插件清单页上游原文。仅在静态清单页的单独作用域内提供空的加载状态，有真实模块服务时直接使用它|
+
+后续升级先在包内调整依赖和来源清单。从仓库根运行 npm ci，再执行包内 test:integrity、check:source、check:adapters 及下方真实会话验证。边界测试拒绝宿主直接引用上游或客户端私有文件、客户端反向导入 src 和浏览器引入原生转换引擎。主应用仅使用导出的聊天、设置、图标和预览入口。原生权限、进程、工作区归属、会话数据与业务操作保持原来职责。
+
+仍需跟进的源码差异包括流与上传、会话视图及输入行为、Portal 与样式、文档预览。移除时逐组验证同一窗口内的双栏焦点、草稿、取消、回跳和浮层归属。插件清单只表示宿主已发现相应包，动态 UI 加载和授权按 D、E 单独验收。
 
 ## 决策及职责
 

@@ -1,3 +1,4 @@
+import { FileIcon } from "../document/FileIcon";
 import type { AgentSourceRef } from '../../lib/agent-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -267,7 +268,7 @@ export function DshAssistantPanel({ open, expanded, workspaceRoot, projectId, on
       {ready && !error && onOpenSession ? <div className="dsh-assistant__directory">
         <h3>{sessionLabel}</h3>{sessionList}
       </div> : null}
-      {ready && selectedSession && !onOpenSession ? <DshConversationHost key={syncedKey!} projectId={projectId} sessionId={selectedSession.id} focused={open} {...callbacks} /> : null}
+      {ready && selectedSession && !onOpenSession ? <DshConversationHost FileIcon={FileIcon} key={syncedKey!} projectId={projectId} sessionId={selectedSession.id} focused={open} {...callbacks} /> : null}
     </div>
   </section>;
 }

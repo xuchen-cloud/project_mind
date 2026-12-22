@@ -27,14 +27,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export const NS = 'settings.pluginInventory'
 
 /** Services required by the Settings registration and generated Remote face. */
-export const inject = ['slots', 'locale', 'remote', 'remote.pluginInventory']
-
-// Statically compiled hosts do not reconcile a separate browser module graph.
-const STATIC_CLIENT_STATE = Object.freeze({ syncing: false, failures: Object.freeze([]) })
-const STATIC_CLIENT_SYNC: PluginInventorySettingsTabInjected['hooks']['clientSync'] = {
-  getSnapshot: () => STATIC_CLIENT_STATE,
-  subscribe: () => () => {},
-}
+export const inject = ['slots', 'locale', 'remote', 'remote.pluginInventory', 'modules']
 
 /** Contribute the lazy inventory tab to the Plugins settings section. */
 export function apply(ctx: ClientContext): void {
@@ -53,18 +46,12 @@ export function apply(ctx: ClientContext): void {
   const agentPresetCopy = ctx.locale.bind('settings.agentPreset')
   const presetName: PluginInventorySettingsTabInjected['presetName'] = preset =>
     presetDisplayText(preset, agentPresetCopy).name
-  const injected = (): PluginInventorySettingsTabInjected => {
-    const modules = ctx.get('modules')
-    return {
-      list, presetName,
-      resolveText: text => ctx.locale.resolveText(text),
-      hooks: { clientSync: modules?.entries.state ?? STATIC_CLIENT_SYNC },
-      retryClient: () => {
-        if (modules === undefined) return
-        void modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) })
-      },
-    }
-  }
+  const injected = (): PluginInventorySettingsTabInjected => ({
+    list, presetName,
+    resolveText: text => ctx.locale.resolveText(text),
+    hooks: { clientSync: ctx.modules.entries.state },
+    retryClient: () => { void ctx.modules.entries.retry().catch((error: unknown) => { ctx.logger.error(error) }) },
+  })
 
   ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
     name: 'settings.plugins.tab',

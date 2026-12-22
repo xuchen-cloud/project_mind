@@ -1,4 +1,5 @@
-import type { AgentSourceRef } from '../../../src/lib/agent-types';
+import type { AgentSourceRef } from '../../agent-contracts/source';
+import type { HostFileIcon } from './host-file-icon';
 import type { ReactElement } from 'react';
 export interface DshSessionModel {
   sessionId: string;
@@ -7,6 +8,7 @@ export interface DshSessionModel {
   reasoningEffort?: string;
 }
 export interface DshConversationHostProps {
+  FileIcon?: HostFileIcon;
   projectId: number | null;
   sessionId: string;
   focused?: boolean;
@@ -21,6 +23,6 @@ export interface DshConversationHostProps {
   onModelChange?: (model: DshSessionModel) => void;
 }
 export function DshConversationHost(props: DshConversationHostProps): ReactElement;
-export function DshSettingsHost(props: { projectId: number | null; mode: 'settings' | 'plugins'; onError?: (message: string) => void }): ReactElement;
+export function DshSettingsHost(props: { FileIcon?: HostFileIcon; projectId: number | null; mode: 'settings' | 'plugins'; onError?: (message: string) => void }): ReactElement;
 export function insertDshFileReference(projectId: number | null, sessionId: string, path: string, sourceRef?: AgentSourceRef, selection?: {selectionId:string;format:'docx'|'xlsx'|'pptx'}): Promise<void>;
 export function disposeDshClients(): Promise<void>;
