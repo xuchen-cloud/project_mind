@@ -1394,14 +1394,14 @@ describe("RichEditor images", () => {
     const imageMenu = await screen.findByRole("menu", { name: "图片操作" });
     expect(within(imageMenu).queryByRole("menuitem", { name: "浏览图片" })).not.toBeInTheDocument();
     expect(within(imageMenu).queryByRole("menuitem", { name: "在系统中打开原图" })).not.toBeInTheDocument();
-    expect(within(imageMenu).getByText("技能")).toBeInTheDocument();
+    expect(within(imageMenu).getByText("快捷操作")).toBeInTheDocument();
     const skillGroup = within(imageMenu).getByRole("group", { name: "图片 快捷操作列表" });
     expect(skillGroup).toHaveStyle({ maxHeight: "102px" });
     expect(within(skillGroup).getAllByRole("menuitem")).toHaveLength(4);
     expect(within(imageMenu).getAllByRole("menuitem").map((item) => item.textContent?.trim())).toEqual([
       "复制图片",
       "打开图片所在位置",
-      "OCR 文字提取",
+      "文字提取",
       "总结图片",
       "识别表格",
       "检查细节",
@@ -4092,7 +4092,7 @@ describe("RichEditor context menus", () => {
         expect(button).toHaveTextContent("");
       });
     expect(within(menu).getByRole("group", { name: "常用块样式" })).toBeInTheDocument();
-    expect(within(menu).getByText("技能")).toBeInTheDocument();
+    expect(within(menu).getByText("快捷操作")).toBeInTheDocument();
     const aiSkillGroup = within(menu).getByRole("group", {
       name: "快捷操作列表",
     });
@@ -4143,7 +4143,7 @@ describe("RichEditor context menus", () => {
     expect(within(insertBlockGroup).queryByRole("button", { name: "待办事项" })).not.toBeInTheDocument();
     expect(within(insertBlockGroup).queryByRole("button", { name: "更多区块" })).not.toBeInTheDocument();
     expect(within(insertBlockGroup).queryByRole("button", { name: "页面" })).not.toBeInTheDocument();
-    expect(within(menu).queryByText("技能")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("快捷操作")).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: /使用 AI 编辑/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("menu", { name: "图片操作" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menu", { name: "表格操作" })).not.toBeInTheDocument();
@@ -4422,7 +4422,7 @@ describe("RichEditor context menus", () => {
     expect(menuText.indexOf("复制")).toBeLessThan(menuText.indexOf("移动到记录"));
     expect(menuText.indexOf("粘贴")).toBeLessThan(menuText.indexOf("移动到记录"));
     expect(menuItems.slice(0, 2)).toEqual(["移动到记录", "普通文本"]);
-    expect(within(menu).getByText("技能")).toBeInTheDocument();
+    expect(within(menu).getByText("快捷操作")).toBeInTheDocument();
     expect(within(menu).queryByRole("group", { name: "新增区块" })).not.toBeInTheDocument();
   });
 
@@ -4533,7 +4533,7 @@ describe("RichEditor context menus", () => {
     });
 
     const menu = await screen.findByRole("menu", { name: "文本操作" });
-    expect(within(menu).getByText("技能")).toBeInTheDocument();
+    expect(within(menu).getByText("快捷操作")).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "润色" })).toBeEnabled();
     expect(within(menu).queryByRole("group", { name: "新增区块" })).not.toBeInTheDocument();
 
@@ -4541,7 +4541,7 @@ describe("RichEditor context menus", () => {
     const aiMenu = await screen.findByRole("dialog", { name: "AI 编辑菜单" });
     expect(within(aiMenu).getByPlaceholderText("使用 AI 编辑")).toBeInTheDocument();
     expect(within(aiMenu).queryByRole("toolbar")).not.toBeInTheDocument();
-    expect(within(aiMenu).queryByText("技能")).not.toBeInTheDocument();
+    expect(within(aiMenu).queryByText("快捷操作")).not.toBeInTheDocument();
     expect(within(aiMenu).queryByRole("button", { name: "修改原文" })).not.toBeInTheDocument();
     expect(within(aiMenu).queryByRole("button", { name: "生成回答" })).not.toBeInTheDocument();
   });

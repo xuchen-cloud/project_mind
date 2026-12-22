@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { SectionHeader } from "../../ui/components";
 import { useUiStore, type PageWidthMode } from "../../state/ui-store";
 
 const PAGE_WIDTH_OPTIONS: { value: PageWidthMode; label: string; description: string }[] = [
@@ -10,15 +12,16 @@ const PAGE_WIDTH_OPTIONS: { value: PageWidthMode; label: string; description: st
 export function PageWidthSettingsPanel() {
   const pageWidthMode = useUiStore((state) => state.pageWidthMode);
   const setPageWidthMode = useUiStore((state) => state.setPageWidthMode);
+  const [applied, setApplied] = useState(false);
   const current = PAGE_WIDTH_OPTIONS.find((option) => option.value === pageWidthMode)!;
 
   return (
-    <section data-testid="page-width-settings-panel" className="grid gap-4 border-b border-border pb-4">
-      <h2 className="text-title font-medium text-text">编辑器外观</h2>
+    <section data-testid="page-width-settings-panel" className="settings-stack border-b border-border pb-5">
+      <SectionHeader title="编辑器外观" description="页面宽度在本机立即生效。笔记排版可以先预览，应用后更新工作区的所有笔记。" />
       <div className="editor-width">
         <div>
           <h3 className="text-body font-medium">页面宽度</h3>
-          <p className="mt-1 text-ui text-text-muted">立即应用到本机的工作区、项目首页和笔记页。</p>
+          <p className="mt-1 text-ui text-text-muted">{current.description}。{applied && <span role="status">已自动保存到本机</span>}</p>
         </div>
         <div className="editor-width__choices" role="group" aria-label="页面宽度">
           {PAGE_WIDTH_OPTIONS.map((option) => (
@@ -27,16 +30,13 @@ export function PageWidthSettingsPanel() {
               type="button"
               title={option.description}
               aria-pressed={option.value === pageWidthMode}
-              onClick={() => setPageWidthMode(option.value)}
+              onClick={() => { setPageWidthMode(option.value); setApplied(true); }}
             >
               {option.label}
             </button>
           ))}
         </div>
       </div>
-      <p className="text-ui text-text-soft" role="note">
-        {current.description}。
-      </p>
     </section>
   );
 }

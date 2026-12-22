@@ -8,19 +8,20 @@ import {
   StretchHorizontal,
   BookOpen,
   Mic,
-  Bot,
-  MessagesSquare,
+  FolderSync,
+  Puzzle,
 } from "lucide-react";
 import { Suspense, lazy, useEffect, useState, type ComponentType } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import type { SettingsSection } from "../../state/ui-store";
 import { useUiStore } from "../../state/ui-store";
-import { Dialog } from "../../ui/components";
+import { Dialog, SearchField } from "../../ui/components";
 import { HomeSidebarList } from "../home/HomeSidebarList";
 import "../home/home.css";
 import "./settings-layout.css";
 import { cn } from "../../ui/lib/cn";
+import { SettingsDraftBoundary } from "./useSettingsDraft";
 import { PageWidthSettingsPanel } from "./PageWidthSettingsPanel";
 
 const ScheduledTasksPanel = lazy(() =>
@@ -83,7 +84,7 @@ const SETTINGS_GROUPS: {
     ],
   },
   {
-    label: "AI 工具",
+    label: "模型与编辑",
     sections: [
       {
         value: "ai-models",
@@ -92,26 +93,21 @@ const SETTINGS_GROUPS: {
         terms: "服务商 提供商 密钥 provider api key 连接 代理 网络 并发 默认用途 绑定 图片 对话",
       },
       { value: "ai-rewrite", label: "编辑器快捷操作", icon: Pencil, terms: "AI 技能 改写 润色 图片 右键" },
-      { value: "skills", label: "助手技能包", icon: BookOpen, terms: "Skills 技能包 导入 安装" },
     ],
   },
   {
     label: "助手与任务",
     sections: [
-      { value: "agent", label: "工作区自动化", icon: Bot, terms: "工作区助手 命令行 维护 知识 执行模式" },
-      {
-        value: "dsh-assistant",
-        label: "对话与插件",
-        icon: MessagesSquare,
-        terms: "DSH 助手 DH助手 会话 聊天",
-      },
+      { value: "skills", label: "助手技能", icon: BookOpen, terms: "助手技能包 Skills 技能包 导入 安装" },
+      { value: "dsh-assistant", label: "助手插件", icon: Puzzle, terms: "对话与插件 DSH 助手 DH助手 会话 聊天 偏好 终端 工具 扩展" },
+      { value: "agent", label: "资料自动整理", icon: FolderSync, terms: "工作区自动化 工作区助手 命令行 维护 知识 执行模式 权限" },
       { value: "scheduled-tasks", label: "定时任务", icon: Clock, terms: "计划 自动化 调度" },
     ],
   },
   {
     label: "应用",
     sections: [
-      { value: "external-connections", label: "外部连接", icon: Cable, terms: "集成 授权" },
+      { value: "external-connections", label: "外部应用授权", icon: Cable, terms: "外部连接 集成 授权 终端 命令行 MCP CLI" },
       { value: "updates", label: "应用更新", icon: RefreshCw, terms: "版本 升级" },
     ],
   },
@@ -133,7 +129,7 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
     ),
   })).filter((group) => group.sections.length);
 
-  const activePanel = (() => {
+  const activePanel = (changeSection: (section: SettingsSection) => void) => {
     switch (activeSection) {
       case "scheduled-tasks":
         return (
@@ -156,7 +152,7 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
       case "agent":
         return (
           <Suspense fallback={<SettingsPanelFallback />}>
-            <AgentSettingsPanel open={open} />
+            <AgentSettingsPanel open={open} onModels={() => changeSection("ai-models")} />
           </Suspense>
         );
       case "editor-appearance":
@@ -205,19 +201,22 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
           </Suspense>
         );
     }
-  })();
+  };
 
-  return (
-    <Dialog
+  return <SettingsDraftBoundary>{(requestLeave) => {
+    const changeSection = (section: SettingsSection) => {
+      if (section !== activeSection) requestLeave(() => onSectionChange(section));
+    };
+    return <Dialog
       open={open}
-      onClose={onClose}
+      onClose={() => requestLeave(onClose)}
       title="设置"
       widthClassName="max-w-6xl"
       bodyClassName="settings-layout__body"
     >
       <div className="settings-layout">
         <aside className="settings-layout__sidebar">
-          <input
+          <SearchField
             type="search"
             aria-label="搜索设置"
             placeholder="搜索设置…"
@@ -261,11 +260,11 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
                             ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg))] text-text"
                             : "border-transparent bg-transparent text-text-muted hover:border-border hover:bg-bg hover:text-text",
                         )}
-                        onClick={() => onSectionChange(section.value)}
+                        onClick={() => changeSection(section.value)}
                       >
                         <div className="flex items-center gap-2">
                           <Icon size={14} className={active ? "text-accent" : "text-text-soft"} />
-                          <span className="text-body font-medium">{section.label}</span>
+                          <span className="font-medium">{section.label}</span>
                         </div>
                       </button>
                     );
@@ -285,14 +284,14 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
           <HomeSidebarList key={activeSection} label="设置内容">
             <div className="settings-layout__content">
               <section aria-label={SETTINGS_SECTIONS.find((item) => item.value === activeSection)?.label}>
-                {activePanel}
+                {activePanel(changeSection)}
               </section>
             </div>
           </HomeSidebarList>
         </div>
       </div>
-    </Dialog>
-  );
+    </Dialog>;
+  }}</SettingsDraftBoundary>;
 }
 
 function SettingsPanelFallback() {

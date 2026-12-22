@@ -1,3 +1,5 @@
+import { SettingsSelect } from "./SettingsSelect";
+import { useSettingsDraft } from "./useSettingsDraft";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -6,13 +8,11 @@ import { queryKeys } from "../../lib/queryKeys";
 import type { AiNetworkSettings, AiProxyMode, AiSettingsSnapshot } from "../../lib/types";
 import { projectMindApi } from "../../services/projectMindApi";
 import { useFeedbackStore } from "../../state/feedback-store";
-import { Button, SectionHeader, SurfaceCard, TextField } from "../../ui/components";
+import { Button, TextField } from "../../ui/components";
 import {
-  settingsCardClassName,
   settingsFieldClassName,
   settingsFieldHintClassName,
   settingsFieldLabelClassName,
-  settingsSelectClassName,
 } from "./shared";
 
 export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings }) {
@@ -23,6 +23,7 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
   const [username, setUsername] = useState(network.username ?? "");
   const [password, setPassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [savePending, setSavePending] = useState(false);
 
   useEffect(() => {
@@ -34,6 +35,7 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
   }, [network.mode, network.proxyUrl, network.username, network.hasStoredPassword]);
 
   const save = async () => {
+    setSavedNotice(false);
     setSavePending(true);
     let saved: AiNetworkSettings;
     try {
@@ -54,6 +56,7 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
     }
     setPassword("");
     setClearPassword(false);
+    setSavedNotice(true);
     queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
       current ? { ...current, network: saved } : current,
     );
@@ -71,25 +74,23 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
       clearPassword
     ));
 
+  useSettingsDraft(dirty, savePending);
+
   return (
-    <SurfaceCard subtle className={settingsCardClassName}>
-      <SectionHeader title="AI 连接" />
+    <section className="border-b border-border pb-4">
+      <h3>网络代理</h3>
       <p className="mt-2 text-body text-text-muted">
-        应用于工作区内的 AI 请求，包括对话和后台任务。保存后新请求使用此设置，正在进行的请求不受影响。
+        保存后用于新的 AI 请求，正在进行的对话和后台任务不受影响。
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-2.5">
         <label className={`${settingsFieldClassName} min-w-44 flex-1`}>
           <span className={settingsFieldLabelClassName}>连接方式</span>
-          <select
-            className={settingsSelectClassName}
-            value={mode}
-            disabled={savePending}
-            onChange={(event) => setMode(event.target.value as AiProxyMode)}
-          >
-            <option value="system">系统代理（默认）</option>
-            <option value="custom">自定义代理</option>
-            <option value="direct">直连</option>
-          </select>
+          <SettingsSelect label="连接方式" value={mode} disabled={savePending}
+            options={[
+              {value: "system", label: "系统代理（默认）"},
+              {value: "custom", label: "自定义代理"},
+              {value: "direct", label: "直连"},
+            ]} onChange={value => setMode(value as AiProxyMode)} />
         </label>
         {mode === "custom" ? (
           <label className={`${settingsFieldClassName} min-w-56 flex-[2]`}>
@@ -144,7 +145,16 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
           ) : null}
         </div>
       ) : null}
-      <div className="mt-2.5 flex justify-end">
+      <div className="mt-2.5 flex flex-wrap justify-end items-center gap-2">
+        <span className="mr-auto text-ui text-text-muted" role="status">{dirty ? "有未保存的更改" : savedNotice ? "连接方式已保存" : ""}</span>
+        {dirty && <Button size="sm" disabled={savePending} onClick={() => {
+          setMode(network.mode);
+          setProxyUrl(network.proxyUrl ?? "");
+          setUsername(network.username ?? "");
+          setPassword("");
+          setClearPassword(false);
+          setSavedNotice(false);
+        }}>取消</Button>}
         <Button
           type="button"
           size="sm"
@@ -162,6 +172,6 @@ export function AiNetworkSettingsPanel({ network }: { network: AiNetworkSettings
             ? "支持 HTTP/HTTPS 代理地址，可在地址或下方单独填写凭据；密码保存在本地且不会回显。更换地址或用户名时，留空会清除原密码。可用接入配置的“测试”检查连接。"
             : "AI 请求将直接连接服务商；可用下方接入配置的“测试”检查连接。"}
       </p>
-    </SurfaceCard>
+    </section>
   );
 }

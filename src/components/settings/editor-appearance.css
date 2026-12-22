@@ -37,7 +37,8 @@
   width: 100%;
   padding: 8px 0;
   text-align: left;
-  font-size: 14px;
+  font-size: var(--type-label-size);
+  font-weight: var(--weight-medium);
   color: var(--color-text);
 }
 .editor-appearance__chevron { margin-left: auto; transition: transform var(--duration-standard) var(--ease-soft); }

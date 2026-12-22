@@ -86,7 +86,7 @@ describe("SkillsPanel", () => {
     expect(mocks.manage).toHaveBeenLastCalledWith(null, "/skills/Notes", "delete");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("permission denied");
     await userEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
-    expect(await screen.findByText("未发现技能包。")).toBeInTheDocument();
+    expect(await screen.findByText("此范围暂无技能。导入技能包后，助手即可在对话中使用。")).toBeInTheDocument();
   });
   it("shows management errors without changing state and blocks duplicate operations while pending", async () => {
     const pending = deferred<typeof catalog>();
@@ -106,11 +106,12 @@ describe("SkillsPanel", () => {
     mount();
     await userEvent.click(await screen.findByRole("button", { name: "禁用 CLI" }));
     mocks.list.mockResolvedValue({ ...catalog, skills: [{ ...catalog.skills[0], name: "Project skill" }] });
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
+    await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Native Project" }));
     expect(await screen.findByText("Project skill")).toBeInTheDocument();
     await act(async () => pending.resolve({ ...catalog, skills: [] }));
     expect(screen.getByText("Project skill")).toBeInTheDocument();
-    expect(screen.queryByText("未发现技能包。")).not.toBeInTheDocument();
+    expect(screen.queryByText("此范围暂无技能。导入技能包后，助手即可在对话中使用。")).not.toBeInTheDocument();
   });
   it("pins bundled skills in their original order and labels them beside their names", async () => {
     const skill = (name: string, source: string) => ({ ...catalog.skills[0], name, source, description: "", path: `/${name}/SKILL.md` });
@@ -153,16 +154,16 @@ describe("SkillsPanel", () => {
     const pending = deferred<typeof catalog>();
     mocks.list.mockReturnValueOnce(pending.promise);
     mount();
-    expect(await screen.findByText("正在发现技能包…")).toBeInTheDocument();
+    expect(await screen.findByText("正在读取技能包…")).toBeInTheDocument();
     await act(async () => pending.reject(new Error("discovery failed")));
     expect(await screen.findByRole("alert")).toHaveTextContent("discovery failed");
     mocks.list.mockResolvedValue({ ...catalog, complete: false });
     await userEvent.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByText(/发现尚未完成/)).toBeInTheDocument();
+    expect(await screen.findByText(/读取尚未完成/)).toBeInTheDocument();
     expect(screen.getByText("CLI")).toBeInTheDocument();
     mocks.list.mockResolvedValue(catalog);
     await userEvent.click(screen.getByRole("button", { name: "刷新" }));
-    await waitFor(() => expect(screen.queryByText(/发现尚未完成/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/读取尚未完成/)).not.toBeInTheDocument());
     expect(mocks.list).toHaveBeenCalledTimes(3);
   });
   it("defaults to the route project and switches discovery to the selected native project", async () => {
@@ -170,9 +171,11 @@ describe("SkillsPanel", () => {
     mount("/projects/7");
     await screen.findByText("CLI");
     expect(mocks.list).toHaveBeenCalledWith(7, expect.objectContaining({ requestId: expect.any(String) }));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "");
+    await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "工作区" }));
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(null, expect.objectContaining({ requestId: expect.any(String) })));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
+    await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Native Project" }));
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(7, expect.objectContaining({ requestId: expect.any(String) })));
   });
   it("discards old catalog and open errors after workspace changes", async () => {
@@ -195,13 +198,14 @@ describe("SkillsPanel", () => {
     mocks.workspace.mockResolvedValue({ currentWorkspace: { rootPath: "/workspace" } });
     const { client } = mount();
     await screen.findByText("CLI");
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
+    await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Native Project" }));
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(7, expect.objectContaining({ requestId: expect.any(String) })));
     const calls = mocks.list.mock.calls.length;
     act(() => { client.setQueryData(queryKeys.workspaceStatus, { currentWorkspace: { rootPath: "/workspace" } }, { updatedAt: Date.now() + 1000 }); });
     await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(calls + 1));
     expect(mocks.list).toHaveBeenLastCalledWith(7, expect.objectContaining({ requestId: expect.any(String) }));
-    expect(screen.getByRole("combobox", { name: "发现范围" })).toHaveValue("7");
+    expect(screen.getByRole("combobox", { name: "使用范围" })).toHaveValue("7");
   });
   it("ignores stale discovery and opening failures when switching projects", async () => {
     mocks.workspace.mockResolvedValue({ currentWorkspace: { rootPath: "/workspace" } });
@@ -213,7 +217,8 @@ describe("SkillsPanel", () => {
     mocks.list.mockReturnValueOnce(old.promise);
     await userEvent.click(screen.getByRole("button", { name: "刷新" }));
     mocks.list.mockResolvedValue({ ...catalog, skills: [{ ...catalog.skills[0], name: "Project skill" }] });
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
+    await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Native Project" }));
     expect(await screen.findByText("Project skill")).toBeInTheDocument();
     await act(async () => { old.resolve(catalog); opening.reject(new Error("outdated open")); });
     expect(screen.queryByText("CLI")).not.toBeInTheDocument();
@@ -246,8 +251,8 @@ it("cancels an unfinished discovery on scope change and forces each explicit ref
   await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
   const options = mocks.list.mock.calls[0][1];
   expect(options.requestId).toEqual(expect.any(String));
-  await screen.findByRole("option", { name: "Native Project" });
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
+  await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Native Project" }));
   expect(mocks.cancel).toHaveBeenCalledWith(options.requestId);
   await screen.findByText("CLI");
   await userEvent.click(screen.getByRole("button", { name: "刷新" }));
@@ -283,10 +288,11 @@ it("hides old scope data immediately while the new catalog is pending", async ()
   await screen.findByText("CLI");
   const pending = deferred<typeof catalog>();
   mocks.list.mockReturnValueOnce(pending.promise);
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "发现范围" }), "7");
+  await userEvent.click(screen.getByRole("combobox", { name: "使用范围" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Native Project" }));
   expect(screen.queryByText("CLI")).toBeNull();
-  expect(screen.getByText("正在发现技能包…")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "发现范围" })).toBeEnabled();
+  expect(screen.getByText("正在读取技能包…")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "使用范围" })).toBeEnabled();
   await act(async () => pending.resolve({ ...catalog, skills: [{ ...catalog.skills[0], name: "Project skill" }] }));
   expect(await screen.findByText("Project skill")).toBeVisible();
 });
@@ -312,7 +318,7 @@ it("replaces an initial pending discovery on explicit refresh and ignores its la
   const pending = deferred<typeof catalog>();
   mocks.list.mockReturnValueOnce(pending.promise);
   mount();
-  await screen.findByText("正在发现技能包…");
+  await screen.findByText("正在读取技能包…");
   const requestId = mocks.list.mock.calls[0][1].requestId;
   await userEvent.click(screen.getByRole("button", { name: "刷新" }));
   expect(await screen.findByText("CLI")).toBeVisible();
@@ -327,4 +333,12 @@ it("copies only allowlisted sanitized diagnostic fields", () => {
  expect(safeSkillsDiagnostic(`failure\nMIND_SKILLS_DIAGNOSTIC:${JSON.stringify(value)}`)).not.toContain("private token");
  expect(safeSkillsDiagnostic(`failure\nMIND_SKILLS_DIAGNOSTIC:${JSON.stringify({...value,category:"secret token"})}`)).toBeNull();
  expect(safeSkillsDiagnostic("arbitrary secret path")).toBeNull();
+});
+
+
+it("disables scope selection when only the workspace is available", async () => {
+  mocks.workspace.mockResolvedValue({ currentWorkspace: { rootPath: "/workspace" } });
+  mocks.projects.mockResolvedValue([]);
+  mount();
+  expect(await screen.findByRole("combobox", {name:"使用范围"})).toBeDisabled();
 });

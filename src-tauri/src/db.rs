@@ -9980,6 +9980,15 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
     }
 
     #[test]
+    fn ai_editor_skills_seed_named_icons() {
+        let skills = default_ai_editor_skills();
+        assert_eq!(
+            skills.iter().map(|skill| skill.icon.as_deref().unwrap()).collect::<Vec<_>>(),
+            ["write", "check", "explain", "format", "scan"]
+        );
+    }
+
+    #[test]
     fn ai_editor_skills_can_be_upserted_deleted_and_reordered() {
         let (_harness, mut database) = setup_database();
 
@@ -13331,7 +13340,7 @@ fn default_ai_editor_skills() -> Vec<AiEditorSkillRecord> {
         AiEditorSkillRecord {
             id: "improve-writing".to_string(),
             name: "改进写作".to_string(),
-            icon: Some("📝".to_string()),
+            icon: Some("write".to_string()),
             description: Some("优化表达，使文字更清晰、自然、专业。".to_string()),
             prompt: "请优化这段文字的表达，使其更清晰、自然、专业。".to_string(),
             result_mode: "modify".to_string(),
@@ -13346,7 +13355,7 @@ fn default_ai_editor_skills() -> Vec<AiEditorSkillRecord> {
         AiEditorSkillRecord {
             id: "proofread".to_string(),
             name: "校对".to_string(),
-            icon: Some("✅".to_string()),
+            icon: Some("check".to_string()),
             description: Some("检查错别字、语法、标点和表达问题。".to_string()),
             prompt: "请检查这段文字中的错别字、语法、标点和表达问题，并直接返回修正后的版本。"
                 .to_string(),
@@ -13362,7 +13371,7 @@ fn default_ai_editor_skills() -> Vec<AiEditorSkillRecord> {
         AiEditorSkillRecord {
             id: "explain".to_string(),
             name: "解释".to_string(),
-            icon: Some("💬".to_string()),
+            icon: Some("explain".to_string()),
             description: Some("解释选中文字的含义。".to_string()),
             prompt: "请解释这段文字的含义，并用更容易理解的方式说明。".to_string(),
             result_mode: "answer".to_string(),
@@ -13377,7 +13386,7 @@ fn default_ai_editor_skills() -> Vec<AiEditorSkillRecord> {
         AiEditorSkillRecord {
             id: "reformat".to_string(),
             name: "重排格式".to_string(),
-            icon: Some("✨".to_string()),
+            icon: Some("format".to_string()),
             description: Some("整理文字格式，使结构更清晰。".to_string()),
             prompt: "请重新整理这段文字的格式，使结构更清晰，但不要改变原意。".to_string(),
             result_mode: "modify".to_string(),
@@ -13398,7 +13407,7 @@ fn default_image_text_extraction_skill(sort_order: i64) -> AiEditorSkillRecord {
     AiEditorSkillRecord {
         id: "extract-image-text".to_string(),
         name: "文字提取".to_string(),
-        icon: Some("🔤".to_string()),
+        icon: Some("scan".to_string()),
         description: Some("尽量提取图片中的文字并整理为易读正文。".to_string()),
         prompt: "尽量完整提取图片中可见的文字，结合版面关系做合理纠错并整理为易读的 Markdown。不要翻译、解释或摘要；无法辨认的内容请明确标记。".to_string(),
         result_mode: "modify".to_string(),

@@ -130,8 +130,9 @@ describe("RichTextStylePanel", () => {
     expect(mockListSystemFontFamilies).not.toHaveBeenCalled();
     await user.click(advanced);
     const bodyFontField = (await screen.findAllByRole("combobox"))[0];
-    await waitFor(() => expect(screen.getAllByRole("option", { name: "Segoe UI" })).toHaveLength(3));
-    await user.selectOptions(bodyFontField, "system:Segoe UI");
+    await waitFor(() => expect(mockListSystemFontFamilies).toHaveBeenCalled());
+    await user.click(bodyFontField);
+    await user.click(await screen.findByRole("option", { name: "系统字体 / Segoe UI" }));
     expect(mockRichTextStyleUpsert).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("自定义");
     await user.click(screen.getByRole("button", { name: "应用排版" }));

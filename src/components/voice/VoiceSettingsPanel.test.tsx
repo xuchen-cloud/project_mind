@@ -71,6 +71,29 @@ describe("VoiceSettingsPanel", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("preserves failed drafts and resets changes without writing settings", async () => {
+    renderPanel();
+    const save = await screen.findByRole("button", { name: "保存设置" });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByRole("combobox", { name: "语音识别引擎" }));
+    fireEvent.click(await screen.findByRole("option", { name: "仅录音（无字幕和转写）" }));
+    expect(save).toBeEnabled();
+    mocks.settingsUpsert.mockRejectedValueOnce(new Error("write failed"));
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.pushToast).toHaveBeenCalledWith(expect.objectContaining({ title: "保存语音设置失败" })));
+    expect(screen.getByText("有未保存的更改")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "取消更改" }));
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "语音识别引擎" })).toHaveValue("paraformer");
+  });
+
+  it("disables model choices when no supported models are configured", async () => {
+    mocks.aiSettingsGet.mockResolvedValue({profiles:[]});
+    renderPanel();
+    expect(await screen.findByRole("combobox", {name:"会议纪要和 AI 标题模型"})).toBeDisabled();
+    expect(screen.getByRole("combobox", {name:"密钥配置"})).toBeDisabled();
+  });
+
   it("keeps model files and manual downloads out of the initial speaker setup", async () => {
     renderPanel();
     const speaker = await screen.findByRole("region", { name: "本地说话人模型" });
@@ -223,7 +246,8 @@ describe("VoiceSettingsPanel", () => {
   it("tests Paraformer with the selected saved credential without exposing its key", async () => {
     renderPanel();
     const select = await screen.findByRole("combobox", { name: "密钥配置" });
-    fireEvent.change(select, { target: { value: "7" } });
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole("option", { name: /DashScope/ }));
     fireEvent.click(screen.getByRole("button", { name: "测试 Paraformer 连接" }));
     expect(mocks.profileTest).toHaveBeenCalledWith({
       endpoint: "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
@@ -244,7 +268,8 @@ describe("VoiceSettingsPanel", () => {
   it("saves the text profile for minutes and AI title", async () => {
     renderPanel();
     const select = await screen.findByRole("combobox", { name: "会议纪要和 AI 标题模型" });
-    fireEvent.change(select, { target: { value: "7" } });
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole("option", { name: /DashScope/ }));
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
     await waitFor(() => expect(mocks.settingsUpsert).toHaveBeenCalledWith(expect.objectContaining({ textProfileId: 7 })));
   });
@@ -304,7 +329,8 @@ it("shows active degraded inference off while preserving the saved default on un
   renderPanel();
   const toggle = await screen.findByRole("checkbox", { name: /实时转写（/ });
   expect(toggle).not.toBeChecked();
-  expect(screen.getByRole("status")).toHaveTextContent("录音正常，文字稍后补齐");
+  expect(screen.getAllByRole("status").some(element => element.textContent?.includes("录音正常，文字稍后补齐"))).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "识别时参考当前工作区内容" }));
   fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
   await waitFor(() => expect(mocks.settingsUpsert).toHaveBeenCalledWith(expect.objectContaining({ liveTranscriptionEnabled: true })));
   expect(mocks.liveTranscriptionSet).not.toHaveBeenCalled();
@@ -342,7 +368,7 @@ it("keeps the ending session authoritative and disables inference changes until 
   const toggle = await screen.findByRole("checkbox", { name: /实时转写（/ });
   expect(toggle).not.toBeChecked();
   expect(toggle).toBeDisabled();
-  expect(screen.getByRole("status")).toHaveTextContent("音频待保存：保存待重试");
+  expect(screen.getAllByRole("status").some(element => element.textContent?.includes("音频待保存：保存待重试"))).toBe(true);
   expect(screen.queryByText(/录音正常/)).not.toBeInTheDocument();
   fireEvent.click(toggle);
   expect(mocks.liveTranscriptionSet).not.toHaveBeenCalled();

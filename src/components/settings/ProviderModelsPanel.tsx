@@ -1,3 +1,5 @@
+import { SettingsSelect } from "./SettingsSelect";
+import { useSettingsDraft } from "./useSettingsDraft";
 import { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { bindingForCapability, isAiCapabilityConfigured } from "../../lib/ai";
@@ -13,7 +15,7 @@ import type {
 } from "../../lib/types";
 import { projectMindApi } from "../../services/projectMindApi";
 import { Button, TextField, SectionHeader, Dialog } from "../../ui/components";
-import { settingsFieldClassName, settingsFieldLabelClassName, settingsSelectClassName } from "./shared";
+import { settingsFieldClassName, settingsFieldLabelClassName } from "./shared";
 import { AiNetworkSettingsPanel } from "./AiNetworkSettingsPanel";
 import { HomeSidebarList } from "../home/HomeSidebarList";
 import { affectedUses, parseModelIds, providerSaveDraft } from "./provider-models";
@@ -23,6 +25,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
   const [filter, setFilter] = useState("");
   const [paste, setPaste] = useState("");
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState<"provider" | "binding" | "execution" | null>(null);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState<number | null>(null);
   const [results, setResults] = useState<Record<number, string>>({});
@@ -40,7 +43,12 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
     if (existing) existing.push(model);
     else groups.set(id, [model]);
   }
+  const initial = draft?.providerId ? groups.get(draft.providerId) ?? [] : [];
+  const changed = !!draft && JSON.stringify(draft) !== JSON.stringify(providerSaveDraft(initial));
+  const pendingModels = !!(paste.trim() || selectedModels.length);
+  useSettingsDraft(!!draft && (changed || pendingModels), busy);
   const change = (next: AiProviderSaveInput) => {
+    setSaved(null);
     setError("");
     setFilter("");
     if (
@@ -59,11 +67,13 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
   };
   const save = async (input: AiProviderSaveInput) => {
     setBusy(true);
+    setSaved(null);
     setError("");
     try {
       const next = await projectMindApi.aiProviderSave(input);
       client.setQueryData(queryKeys.aiSettings, next);
       setDraft(null);
+      setSaved("provider");
       setConfirmation(null);
     } catch (e) {
       setError(getErrorMessage(e, "保存失败，草稿已保留"));
@@ -110,6 +120,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
   };
   const bind = async (capability: AiCapability, value: string) => {
     setBusy(true);
+    setSaved(null);
     setError("");
     try {
       const binding = await projectMindApi.aiBindingUpsert({
@@ -129,6 +140,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
           hasUsableImageDefault: isAiCapabilityConfigured(updated, "image_default"),
         };
       });
+      setSaved("binding");
     } catch (e) {
       setError(getErrorMessage(e, "保存用途失败"));
     } finally {
@@ -188,16 +200,16 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
     draft.models.length > 0 &&
     draft.models.every((m) => m.defaultModel.trim());
   return (
-    <div className="grid gap-5 model-settings">
+    <div className="settings-stack model-settings">
       <section aria-label="服务商与模型" className="grid gap-3">
         <SectionHeader
-          title="服务商与模型"
-          description="每个服务商只需填写一次地址和密钥，添加的模型可分别用于不同任务。"
+          title="AI 模型配置"
+          description="每个服务商只需填写一次地址和密钥。添加模型后，在下方选择各项功能使用的模型。"
           actions={
             !draft && (
               <Button
                 size="sm"
-                variant="primary"
+                variant="secondary"
                 disabled={busy}
                 onClick={() => {
                   change(providerSaveDraft([]));
@@ -209,6 +221,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
             )
           }
         />
+        {saved === "provider" && <p role="status" className="text-ui text-success">服务商与模型已更新</p>}
         {error && (
           <p ref={errorRef} role="alert" className="text-body text-danger">
             {error}
@@ -265,7 +278,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
                               .join("、")}
                       </span>
                       <Button
-                        variant="ghost"
+                        variant="danger"
                         className="ml-auto"
                         size="sm"
                         aria-label={"删除模型 " + m.defaultModel}
@@ -292,6 +305,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
           >
             <legend className="pr-2 text-body font-medium">
               {draft.providerId ? "编辑服务商" : "添加服务商"}
+              {(changed || pendingModels) && <span role="status" className="ml-3 text-ui text-text-muted">有未保存的更改</span>}
             </legend>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className={settingsFieldClassName}>
@@ -300,25 +314,13 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
               </label>
               <label className={settingsFieldClassName}>
                 <span className={settingsFieldLabelClassName}>协议</span>
-                <select
-                  className={settingsSelectClassName}
-                  value={draft.providerFamily}
-                  onChange={(e) =>
-                    change({
-                      ...draft,
-                      providerFamily: e.target.value as AiProviderFamily,
-                      baseUrl:
-                        AI_PROVIDER_FAMILY_OPTIONS.find((o) => o.value === e.target.value)?.baseUrl ?? "",
-                      apiKey: "",
-                    })
-                  }
-                >
-                  {AI_PROVIDER_FAMILY_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                <SettingsSelect label="协议" value={draft.providerFamily} options={AI_PROVIDER_FAMILY_OPTIONS}
+                  onChange={value => change({
+                    ...draft,
+                    providerFamily: value as AiProviderFamily,
+                    baseUrl: AI_PROVIDER_FAMILY_OPTIONS.find(o => o.value === value)?.baseUrl ?? "",
+                    apiKey: "",
+                  })} />
               </label>
               <label className={settingsFieldClassName}>
                 <span className={settingsFieldLabelClassName}>服务地址</span>
@@ -520,9 +522,14 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
               <Button size="sm" disabled={!paste.trim()} onClick={() => addModels(parseModelIds(paste))}>
                 添加到模型列表
               </Button>
-              <Button size="sm" variant="primary" disabled={!canSave} onClick={() => requestSave(draft)}>
-                保存连接
-              </Button>
+              {pendingModels && <p className="self-center text-ui text-text-muted">请先将已选或粘贴的模型添加到列表。</p>}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+              {draft.providerId && (
+                <Button size="sm" variant="danger" className="mr-auto" onClick={() => requestSave({ ...draft, models: [] })}>
+                  删除服务商
+                </Button>
+              )}
               <Button
                 size="sm"
                 onClick={() => {
@@ -533,16 +540,14 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
               >
                 取消
               </Button>
-              {draft.providerId && (
-                <Button size="sm" variant="danger" onClick={() => requestSave({ ...draft, models: [] })}>
-                  删除服务商
-                </Button>
-              )}
+              <Button size="sm" variant="primary" disabled={!canSave || !changed || pendingModels} onClick={() => requestSave(draft)}>
+                保存连接
+              </Button>
             </div>
           </fieldset>
         )}
         {confirmation && (
-          <Dialog
+          <Dialog bodyClassName="settings-form-body"
             open
             title={confirmation.models.length ? "确认模型变更" : "删除服务商及其模型"}
             onClose={() => {
@@ -593,7 +598,10 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
         )}
       </section>
       <section className="grid gap-4" aria-label="默认用途">
-        <h2 className="text-title font-medium">默认用途</h2>
+        <div className="settings-row">
+          <h3>默认用途</h3>
+          <span role="status" className="text-ui text-text-muted">{saved === "binding" ? "默认用途已自动保存" : "选择后自动保存"}</span>
+        </div>
         {AI_CAPABILITY_OPTIONS.map((o) => {
           const binding = bindingForCapability(snapshot, o.value);
           const effective = binding.useDefault ? bindingForCapability(snapshot, "default") : binding;
@@ -622,7 +630,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
                 <span className="mt-1 block text-ui text-text-soft">
                   {
                     {
-                      default: "文本处理与工作区自动化",
+                      default: "文本处理与资料自动整理",
                       image_default: "识别图片、提取文字",
                       assistant_default: "新对话使用，可在会话内切换",
                     }[o.value]
@@ -630,75 +638,54 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
                 </span>
               </span>
               <span className="min-w-0">
-                <select
-                  aria-label={o.label}
-                  className={settingsSelectClassName + " w-full"}
-                  disabled={busy}
-                  value={binding.useDefault ? "follow" : (binding.profileId ?? "")}
-                  onChange={(e) => void bind(o.value, e.target.value)}
-                >
-                  <option value="">关闭</option>
-                  {o.value === "assistant_default" && <option value="follow">跟随通用默认模型</option>}
-                  {binding.profileId && (!resolved || !compatible(resolved)) && (
-                    <option disabled value={binding.profileId}>
-                      原模型不可用
-                    </option>
-                  )}
-                  {[...groups].map(([id, models]) => {
-                    const options = models.filter(compatible);
-                    return (
-                      options.length > 0 && (
-                        <optgroup key={id} label={models[0].name}>
-                          {options.map((m) => (
-                            <option key={m.id} disabled={m.keyReadable === false} value={m.id}>
-                              {m.name} / {m.defaultModel}
-                              {m.keyReadable === false ? " · 密钥需更新" : ""}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )
-                    );
-                  })}
-                </select>
+                <SettingsSelect label={o.label} disabled={busy}
+                  value={binding.useDefault ? "follow" : String(binding.profileId ?? "")}
+                  onChange={value => void bind(o.value, value)}
+                  options={[
+                    {value: "", label: "关闭"},
+                    ...(o.value === "assistant_default" ? [{value: "follow", label: "跟随通用默认模型"}] : []),
+                    ...(binding.profileId && (!resolved || !compatible(resolved))
+                      ? [{value: String(binding.profileId), label: "原模型不可用", disabled: true}] : []),
+                    ...[...groups.values()].flatMap(models => models.filter(compatible).map(model => ({
+                      group: model.name, value: String(model.id), disabled: model.keyReadable === false,
+                      label: model.defaultModel + (model.keyReadable === false ? " · 密钥需更新" : ""),
+                    }))),
+                  ]} />
                 {hint && <span className="mt-1 block text-ui text-text-muted">{hint}</span>}
               </span>
             </label>
           );
         })}
       </section>
-      <details className="border-t border-border pt-3">
-        <summary className="cursor-pointer text-body">高级设置 · 网络与并发</summary>
-        <div className="mt-3 grid gap-3">
+      <details className="settings-disclosure">
+        <summary>高级设置 · 网络与并发</summary>
+        <div className="settings-block">
           <AiNetworkSettingsPanel network={snapshot.network} />
           <label className={settingsFieldClassName}>
             <span className={settingsFieldLabelClassName}>并发任务</span>
-            <select
-              className={settingsSelectClassName}
-              value={snapshot.execution.maxConcurrency}
-              disabled={busy}
-              onChange={async (e) => {
+            <span role="status" className="text-ui text-text-muted">{saved === "execution" ? "并发设置已自动保存" : "选择后自动保存"}</span>
+            <SettingsSelect label="并发任务" disabled={busy} value={String(snapshot.execution.maxConcurrency)}
+              options={[1, 2, 3, 4].map(n => ({value: String(n), label: n === 1 ? "串行" : n + " 个任务"}))}
+              onChange={async (value) => {
                 setBusy(true);
+                setError("");
+                setSaved(null);
                 try {
                   const execution = await projectMindApi.aiExecutionSettingsUpsert({
-                    maxConcurrency: Number(e.target.value) as 1 | 2 | 3 | 4,
+                    maxConcurrency: Number(value) as 1 | 2 | 3 | 4,
                   });
                   client.setQueryData<AiSettingsSnapshot>(
                     queryKeys.aiSettings,
                     (current) => current && { ...current, execution },
                   );
+                  setSaved("execution");
                 } catch (e) {
                   setError(getErrorMessage(e, "保存并发设置失败"));
                 } finally {
                   setBusy(false);
                 }
               }}
-            >
-              {[1, 2, 3, 4].map((n) => (
-                <option key={n} value={n}>
-                  {n === 1 ? "串行" : `${n} 个任务`}
-                </option>
-              ))}
-            </select>
+            />
           </label>
         </div>
       </details>

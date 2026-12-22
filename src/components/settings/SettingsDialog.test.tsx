@@ -57,7 +57,7 @@ describe("SettingsDialog", () => {
     await userEvent.clear(screen.getByRole("searchbox", { name: "搜索设置" }));
     expect(screen.getByRole("button", { name: "联系人" })).toBeInTheDocument();
   });
-  it.each([["DSH 助手", "对话与插件"], ["Skills", "助手技能包"], ["AI 技能", "编辑器快捷操作"], ["代理", "AI 模型配置"], ["工作区助手", "工作区自动化"]])("finds %s under %s", async (term, label) => {
+  it.each([["DSH 助手", "助手插件"], ["对话与插件", "助手插件"], ["外部连接", "外部应用授权"], ["工作区自动化", "资料自动整理"], ["Skills", "助手技能"], ["AI 技能", "编辑器快捷操作"], ["代理", "AI 模型配置"], ["工作区助手", "资料自动整理"]])("finds %s under %s", async (term, label) => {
     render(<SettingsDialog open activeSection="editor-appearance" onSectionChange={() => {}} onClose={() => {}} />);
     await userEvent.type(screen.getByRole("searchbox"), term);
     expect(screen.getByRole("button", {name:label})).toBeVisible();
@@ -69,7 +69,7 @@ describe("SettingsDialog", () => {
     }
     render(<Harness />);
     expect(screen.queryByTestId("skills-panel")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "助手技能包", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "助手技能", exact: true }));
     expect(await screen.findByTestId("skills-panel")).toBeInTheDocument();
   });
   it("routes /settings/skills to the Skills settings section", async () => {
@@ -87,7 +87,7 @@ describe("SettingsDialog", () => {
       return <SettingsDialog open activeSection={section} onSectionChange={setSection} onClose={() => {}} />;
     }
     render(<Harness />);
-    await userEvent.click(screen.getByRole("button", { name: "对话与插件", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "助手插件", exact: true }));
     expect(await screen.findByTestId("dsh-settings-panel")).toHaveTextContent("项目 DSH 设置");
   });
   it("lets the user open the application update section", async () => {

@@ -1,3 +1,5 @@
+import { SettingsSelect } from "./SettingsSelect";
+import { useSettingsDraft } from "./useSettingsDraft";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, LoaderCircle, RotateCcw } from "lucide-react";
@@ -18,13 +20,11 @@ import { useFeedbackStore } from "../../state/feedback-store";
 import {
   Button,
   EmptyState,
-  SectionHeader,
   TextField,
 } from "../../ui/components";
 import {
   settingsFieldClassName,
   settingsFieldLabelClassName,
-  settingsSelectClassName,
 } from "./shared";
 
 import { EDITOR_STYLE_PRESETS } from "./style-presets";
@@ -103,6 +103,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
     },
   });
 
+  useSettingsDraft(open && isDirty, saveMutation.isPending);
   const selectedPreset = EDITOR_STYLE_PRESETS.find((preset) => styleSignature(preset.settings) === draftSignature);
 
   if (richTextStyleQuery.isLoading && !richTextStyleQuery.data) {
@@ -175,13 +176,13 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-ui text-text-soft">应用后更新所有笔记的排版。</p>
+        <p className="text-ui text-text-soft">{isDirty ? "有未保存的更改，点击「应用排版」保存。" : ""}</p>
         <div className="flex gap-2">
           <Button type="button" variant="secondary" size="sm" disabled={!isDirty || saveMutation.isPending}
             onClick={() => { setDraft(cloneRichTextStyleSettings(snapshot)); saveMutation.reset(); }}>
             <RotateCcw size={13} />恢复已保存
           </Button>
-          <Button type="button" size="sm" disabled={!isDirty || saveMutation.isPending}
+          <Button type="button" variant="primary" size="sm" disabled={!isDirty || saveMutation.isPending}
             onClick={() => saveMutation.mutate(cloneRichTextStyleSettings(draft))}>
             {saveMutation.isPending ? <LoaderCircle className="spin" size={13} /> : null}应用排版
           </Button>
@@ -197,7 +198,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
         <div id="editor-appearance-advanced" className="editor-appearance__advanced" data-open={advancedOpen} aria-hidden={!advancedOpen} inert={!advancedOpen}>
           <div className="editor-appearance__advanced-inner">
             <fieldset disabled={saveMutation.isPending} className="grid min-w-0 gap-4 pt-3">
-          <StyleSectionCard eyebrow="Reading" title="正文" description="连续阅读的排版基准">
+          <StyleSectionCard title="正文" description="连续阅读的排版基准">
             <div className="grid gap-2.5">
               <CompactFieldRow>
                 <FontSelectionField
@@ -267,7 +268,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
             </div>
           </StyleSectionCard>
 
-          <StyleSectionCard eyebrow="Hierarchy" title="标题层级" description="四级标题共用字体、行距与段距">
+          <StyleSectionCard title="标题层级" description="四级标题共用字体、行距与段距">
             <div className="grid gap-2.5">
               <CompactFieldRow className="md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                 <FontSelectionField
@@ -385,7 +386,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
             </div>
           </StyleSectionCard>
 
-          <StyleSectionCard eyebrow="Lists" title="列表" description="项目符号、有序列表与 Todo">
+          <StyleSectionCard title="列表" description="项目符号、有序列表与待办">
             <div className="grid gap-2.5">
               <CompactFieldRow>
                 <FontSelectionField
@@ -467,14 +468,13 @@ function StyleSectionCard({
   description,
   children,
 }: {
-  eyebrow: string;
   title: string;
   description: string;
   children: ReactNode;
 }) {
   return (
     <section className="settings-section">
-      <SectionHeader title={title} description={description} />
+      <h3>{title}</h3><p className="mt-1 text-ui text-text-muted">{description}</p>
       <div className="mt-4 border-t border-border pt-4">{children}</div>
     </section>
   );
@@ -513,35 +513,13 @@ function FontSelectionField({
   return (
     <label className={settingsFieldClassName}>
       <span className={settingsFieldLabelClassName}>{label}</span>
-      <select
-        value={selectionValue}
-        onChange={(event) => onChange(parseFontSelection(event.target.value))}
-        className={settingsSelectClassName}
-      >
-        <optgroup label="预设字体">
-          {RICH_TEXT_FONT_PRESET_OPTIONS.map((option) => (
-            <option
-              key={option.value}
-              value={serializeFontSelection(createPresetFontSelection(option.value))}
-            >
-              {option.label}
-            </option>
-          ))}
-        </optgroup>
-        <optgroup label="系统字体">
-          {currentSystemFontMissing ? (
-            <option value={selectionValue}>{value.value}（当前设置）</option>
-          ) : null}
-          {systemFontFamilies.map((fontFamily) => (
-            <option
-              key={fontFamily}
-              value={serializeFontSelection(createSystemFontSelection(fontFamily))}
-            >
-              {fontFamily}
-            </option>
-          ))}
-        </optgroup>
-      </select>
+      <SettingsSelect label={label} value={selectionValue}
+        onChange={next => onChange(parseFontSelection(next))}
+        options={[
+          ...RICH_TEXT_FONT_PRESET_OPTIONS.map(option => ({ value: serializeFontSelection(createPresetFontSelection(option.value)), label: option.label, group: "预设字体" })),
+          ...(currentSystemFontMissing ? [{ value: selectionValue, label: `${value.value}（当前设置）`, group: "系统字体" }] : []),
+          ...systemFontFamilies.map(fontFamily => ({ value: serializeFontSelection(createSystemFontSelection(fontFamily)), label: fontFamily, group: "系统字体" })),
+        ]} />
       {systemFontsState !== "success" || currentSystemFontMissing ? (
         <span className="text-ui text-text-soft">
           {systemFontsState === "pending"

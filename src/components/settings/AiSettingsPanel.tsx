@@ -1,3 +1,5 @@
+import { SettingsSelect } from "./SettingsSelect";
+import { editorSkillIcon, editorSkillIconOptions, editorSkillIconValue } from "../../ui/components/editorSkillIcons";
 import { isAiCapabilityConfigured } from "../../lib/ai";
 import type { Dispatch, SetStateAction } from "react";
 import type { AiProviderProfileRecord } from "../../lib/types";
@@ -25,6 +27,7 @@ import { useFeedbackStore } from "../../state/feedback-store";
 import { cancelListLayoutMotion, commitListLayoutChange } from "../../ui/listLayoutMotion";
 import {
   Button,
+  IconButton,
   DisclosurePresence,
   EmptyState,
   SectionHeader,
@@ -36,8 +39,9 @@ import {
   settingsFieldClassName,
   settingsFieldHintClassName,
   settingsFieldLabelClassName,
-  settingsSelectClassName,
 } from "./shared";
+
+import { useSettingsDraft } from "./useSettingsDraft";
 
 const EDITOR_SKILL_LIMIT = 24;
 
@@ -114,10 +118,12 @@ export function AiSettingsPanel({
 
   const saveEditorSkillMutation = useMutation({
     mutationFn: projectMindApi.aiEditorSkillUpsert,
-    onSuccess: async (skill) => {
+    onSuccess: async (skill, input) => {
       setStatus({ tone: "success", label: "Saved", message: "快捷操作已保存" });
-      setIsCreatingSkill(false);
-      setSkillDraft(createEditorSkillDraft());
+      if (!input.id) {
+        setIsCreatingSkill(false);
+        setSkillDraft(createEditorSkillDraft());
+      }
       queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
         current
           ? {
@@ -134,9 +140,9 @@ export function AiSettingsPanel({
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiSettings });
     },
     onError: (error) => {
-      const detail = getErrorMessage(error, "保存 快捷操作失败");
-      setStatus({ tone: "error", label: "Error", message: "保存 快捷操作失败" });
-      pushToast({ tone: "error", title: "保存 快捷操作失败", detail });
+      const detail = getErrorMessage(error, "保存快捷操作失败");
+      setStatus({ tone: "error", label: "Error", message: "保存快捷操作失败" });
+      pushToast({ tone: "error", title: "保存快捷操作失败", detail });
     },
   });
   const deleteEditorSkillMutation = useMutation({
@@ -162,6 +168,7 @@ export function AiSettingsPanel({
   const reorderEditorSkillMutation = useMutation({
     mutationFn: projectMindApi.aiEditorSkillReorder,
     onSuccess: async (skills) => {
+      setStatus({ tone: "success", label: "Saved", message: "操作顺序已保存" });
       queryClient.setQueryData<AiSettingsSnapshot>(queryKeys.aiSettings, (current) =>
         current
           ? {
@@ -178,6 +185,9 @@ export function AiSettingsPanel({
     },
   });
 
+  const createDirty = isCreatingSkill && JSON.stringify(skillDraft) !== JSON.stringify(createEditorSkillDraft());
+  useSettingsDraft(createDirty, saveEditorSkillMutation.isPending);
+
   const editorSkillsBusy =
     saveEditorSkillMutation.isPending ||
     deleteEditorSkillMutation.isPending ||
@@ -187,7 +197,6 @@ export function AiSettingsPanel({
 
   const beginCreateSkill = useCallback(() => {
     setIsCreatingSkill(true);
-    setSkillDraft(createEditorSkillDraft());
   }, []);
   const closeCreateSkill = useCallback(() => {
     setIsCreatingSkill(false);
@@ -226,28 +235,24 @@ export function AiSettingsPanel({
         <section>
           <SectionHeader
             title="编辑器快捷操作"
-            description="选中文字或右键点击图片时，可以直接调用这里的操作，例如润色、翻译或提取图片文字。"
+            description="在笔记中选中文字或右键点击图片，使用润色、翻译、提取文字等操作。"
             actions={
               <div className="flex flex-wrap items-center gap-1.5">
                 <StatusBadge tone={editorSkillsBusy ? "warning" : "neutral"}>
                   {editorSkillsBusy ? "保存中" : `${editorSkills.length}/${EDITOR_SKILL_LIMIT} 个操作`}
                 </StatusBadge>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  leadingIcon={<Plus size={14} />}
-                  disabled={!canCreateSkill && !isCreatingSkill}
-                  onClick={() => {
-                    if (isCreatingSkill) {
-                      closeCreateSkill();
-                      return;
-                    }
-                    beginCreateSkill();
-                  }}
-                >
-                  {isCreatingSkill ? "取消" : "新增操作"}
-                </Button>
+                {!isCreatingSkill && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    leadingIcon={<Plus size={14} />}
+                    disabled={editorSkillsBusy || !canCreateSkill}
+                    onClick={beginCreateSkill}
+                  >
+                    新增操作
+                  </Button>
+                )}
               </div>
             }
           />
@@ -266,6 +271,7 @@ export function AiSettingsPanel({
 
             {isCreatingSkill ? (
               <EditorSkillEditor
+                dirty={createDirty}
                 draft={skillDraft}
                 setDraft={setSkillDraft}
                 busy={editorSkillsBusy}
@@ -303,7 +309,7 @@ export function AiSettingsPanel({
               <EmptyState
                 compact
                 className="min-h-36"
-                text="还没有 快捷操作。新增后，右键文本选区就能直接调用。"
+                text="还没有快捷操作。点击「新增操作」创建第一个操作。"
               />
             ) : null}
           </div>
@@ -427,74 +433,68 @@ function EditorSkillRow({
     createEditorSkillDraft(skill),
   );
 
+  const baseline = createEditorSkillDraft(skill);
+  const comparable = (value: EditorSkillDraft) => JSON.stringify({ ...value, sortOrder: 0 });
+  const baselineKey = comparable(baseline);
+  const previousBaseline = useRef(baselineKey);
   useEffect(() => {
-    setDraft(createEditorSkillDraft(skill));
-  }, [skill]);
+    if (previousBaseline.current !== baselineKey) {
+      setDraft(createEditorSkillDraft(skill));
+      previousBaseline.current = baselineKey;
+    }
+  }, [baselineKey, skill]);
+  const dirty = comparable(draft) !== baselineKey;
+  useSettingsDraft(dirty, busy);
 
   return (
     <article
       data-layout-motion-id={`editor-skill-${skill.id}`}
-      className={[
-        "rounded-[var(--radius-8)] border bg-bg transition-[border-color,background-color] duration-[var(--duration-standard)] ease-[var(--ease-soft)]",
-        expanded
-          ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-bg))]"
-          : "border-border hover:border-border-strong",
-      ].join(" ")}
+      className="border-b border-border"
     >
-      <div
-        className="flex w-full items-start justify-between gap-3 px-3 py-3 text-left"
-      >
+      <div className="flex w-full flex-wrap items-start justify-between gap-3 py-3 text-left">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-8)] border border-border bg-bg-muted text-ui">
-              {skill.icon?.trim() || "✦"}
+            <SkillIcon value={skill.icon} resultMode={skill.resultMode} />
+            <h3 className="break-words">{skill.name}</h3>
+            {!skill.enabled && <StatusBadge tone="warning">停用</StatusBadge>}
+            <span className="text-ui text-text-muted">
+              {skill.showInTextMenu && skill.showInImageMenu ? "文字和图片" : skill.showInTextMenu ? "文字" : skill.showInImageMenu ? "图片" : "已隐藏"}
+              {" · "}{skill.resultMode === "modify" ? "修改内容" : skill.resultMode === "answer" ? "生成回答" : "自动判断"}
             </span>
-            <p className="truncate text-body font-medium text-text">{skill.name}</p>
-            <StatusBadge tone={skill.resultMode === "modify" ? "neutral" : "success"}>
-              {skill.resultMode === "modify" ? "修改内容" : skill.resultMode === "answer" ? "生成回答" : "自动判断"}
-            </StatusBadge>
-            <StatusBadge tone={skill.enabled ? "success" : "warning"}>
-              {skill.enabled ? "启用" : "停用"}
-            </StatusBadge>
-            <StatusBadge tone={skill.showInTextMenu ? "neutral" : "warning"}>
-              {skill.showInTextMenu ? "文本菜单" : "已隐藏"}
-            </StatusBadge>
-            {skill.showInImageMenu ? <StatusBadge tone="neutral">图片菜单</StatusBadge> : null}
           </div>
           <p className="mt-1 line-clamp-2 text-ui text-text-soft">
             {skill.description?.trim() || skill.prompt}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <button
+          <IconButton
             type="button"
-            className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-8)] text-text-soft hover:bg-bg-hover hover:text-text disabled:cursor-not-allowed disabled:text-text-disabled"
             aria-label="上移操作"
-            disabled={busy || !canMoveUp}
+            disabled={busy || dirty || !canMoveUp}
             onClick={(event) => {
               event.stopPropagation();
               onMove("up");
             }}
           >
             <ArrowUp size={14} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton
             type="button"
-            className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-8)] text-text-soft hover:bg-bg-hover hover:text-text disabled:cursor-not-allowed disabled:text-text-disabled"
             aria-label="下移操作"
-            disabled={busy || !canMoveDown}
+            disabled={busy || dirty || !canMoveDown}
             onClick={(event) => {
               event.stopPropagation();
               onMove("down");
             }}
           >
             <ArrowDown size={14} />
-          </button>
+          </IconButton>
           <button
             ref={disclosureTriggerRef}
             type="button"
             aria-expanded={expanded}
-            className="rounded-[var(--radius-8)] px-2 py-1 text-ui font-medium text-text-muted hover:bg-bg-hover hover:text-text"
+            disabled={dirty}
+            className="h-7 rounded-[var(--radius-6)] px-2 text-ui font-medium text-text-muted hover:bg-bg-hover hover:text-text disabled:opacity-60"
             onClick={() => {
               const list = disclosureTriggerRef.current?.closest("[data-disclosure-list]") ?? null;
               commitListLayoutChange(list, () => setExpanded((current) => !current));
@@ -511,6 +511,7 @@ function EditorSkillRow({
         className="border-t border-border px-3 pb-3 pt-3"
       >
           <EditorSkillEditor
+            dirty={dirty}
             draft={draft}
             setDraft={setDraft}
             busy={busy}
@@ -522,6 +523,7 @@ function EditorSkillRow({
                 sortOrder: skill.sortOrder,
               })
             }
+            onCancel={dirty ? () => setDraft(createEditorSkillDraft(skill)) : undefined}
             onDelete={() => onDelete(skill.id)}
           />
       </DisclosurePresence>
@@ -530,6 +532,7 @@ function EditorSkillRow({
 }
 
 function EditorSkillEditor({
+  dirty,
   draft,
   setDraft,
   busy,
@@ -539,6 +542,7 @@ function EditorSkillEditor({
   onDelete,
   autoFocusName = false,
 }: {
+  dirty: boolean;
   draft: EditorSkillDraft;
   setDraft: Dispatch<SetStateAction<EditorSkillDraft>>;
   busy: boolean;
@@ -548,22 +552,23 @@ function EditorSkillEditor({
   onDelete?: () => void;
   autoFocusName?: boolean;
 }) {
+  const compatibleModels = profiles.filter(profile =>
+    profile.enabled && profile.supportsText && (!draft.showInImageMenu || profile.supportsImage)
+  );
+  const missingModel = !!draft.profileId && !compatibleModels.some(profile => String(profile.id) === draft.profileId);
   return (
     <>
       <div className="grid gap-3">
-        <div className="grid gap-3 md:grid-cols-[5rem_minmax(0,1fr)]">
-          <label className={settingsFieldClassName}>
-            <span className={settingsFieldLabelClassName}>图标</span>
-            <TextField
-              fieldSize="sm"
-              value={draft.icon}
-              disabled={busy}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, icon: event.target.value }))
-              }
-              placeholder="✦"
-            />
-          </label>
+        <div className="grid gap-3 md:grid-cols-[minmax(10rem,auto)_minmax(0,1fr)]">
+          <fieldset className={settingsFieldClassName}>
+            <legend className={settingsFieldLabelClassName}>图标</legend>
+            <div className="settings-icon-options flex flex-wrap gap-1" role="group" aria-label="操作图标">
+              {editorSkillIconOptions.map(option => <IconButton key={option.value} size="sm" title={option.label} aria-label={option.label}
+                aria-pressed={editorSkillIconValue(draft.icon) === option.value} disabled={busy}
+                variant={editorSkillIconValue(draft.icon) === option.value ? "secondary" : "ghost"}
+                onClick={() => setDraft(current => ({ ...current, icon: option.value }))}><option.icon size={14} /></IconButton>)}
+            </div>
+          </fieldset>
           <label className={settingsFieldClassName}>
             <span className={settingsFieldLabelClassName}>操作名称</span>
             <TextField
@@ -610,119 +615,75 @@ function EditorSkillEditor({
         </label>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <select
-          value={draft.resultMode}
-          disabled={busy}
-          className={settingsSelectClassName}
-          aria-label="操作结果模式"
-          onChange={(event) =>
-            setDraft((current) => ({
-              ...current,
-              resultMode: event.target.value as AiEditorSkillResultMode,
-            }))
-          }
-        >
-          <option value="modify">修改原文</option>
-          <option value="answer">生成回答</option>
-          <option value="auto">自动决定</option>
-        </select>
-        <TogglePill
-          label={draft.enabled ? "启用" : "停用"}
-          ariaLabel="快捷操作启用开关"
-          checked={draft.enabled}
-          disabled={busy}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, enabled: checked }))
-          }
-        />
-        <TogglePill
-          label={draft.showInImageMenu ? "显示在图片菜单" : "从图片菜单隐藏"}
-          ariaLabel="快捷操作图片菜单显示开关"
-          checked={draft.showInImageMenu}
-          disabled={busy}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, showInImageMenu: checked }))
-          }
-        />
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className={settingsFieldClassName}>
-          <span className={settingsFieldLabelClassName}>Skill 模型</span>
-          <select
+          <span className={settingsFieldLabelClassName}>操作结果</span>
+          <SettingsSelect
+            label="操作结果模式"
+            value={draft.resultMode}
+            disabled={busy}
+            options={[
+              { value: "modify", label: "修改原文" },
+              { value: "answer", label: "生成回答" },
+              { value: "auto", label: "自动决定" },
+            ]}
+            onChange={value => setDraft(current => ({ ...current, resultMode: value as AiEditorSkillResultMode }))}
+          />
+        </label>
+        <label className={settingsFieldClassName}>
+          <span className={settingsFieldLabelClassName}>操作模型</span>
+          <SettingsSelect
+            label="操作模型"
             value={draft.profileId}
             disabled={busy}
-            className={settingsSelectClassName}
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, profileId: event.target.value }))
-            }
-          >
-            <option value="">使用默认模型</option>
-            {profiles
-              .filter((profile) =>
-                profile.enabled && profile.supportsText && (!draft.showInImageMenu || profile.supportsImage),
-              )
-              .map((profile) => (
-                <option key={profile.id} value={String(profile.id)} disabled={profile.keyReadable === false}>{profile.name} / {profile.defaultModel}{profile.keyReadable === false ? " · 密钥需更新" : ""}</option>
-              ))}
-          </select>
+            onChange={value => setDraft(current => ({ ...current, profileId: value }))}
+            options={[
+              { value: "", label: "使用默认模型" },
+              ...(missingModel ? [{ value: draft.profileId, label: "原模型不可用，请重新选择", disabled: true }] : []),
+              ...compatibleModels.map(profile => ({
+                value: String(profile.id),
+                group: profile.name,
+                disabled: profile.keyReadable === false,
+                label: profile.defaultModel + (profile.keyReadable === false ? " · 密钥需更新" : ""),
+              })),
+            ]}
+          />
         </label>
-        <TogglePill
-          label={draft.showInTextMenu ? "显示在文本菜单" : "从文本菜单隐藏"}
-          ariaLabel="快捷操作文本菜单显示开关"
-          checked={draft.showInTextMenu}
-          disabled={busy}
-          onChange={(checked) =>
-            setDraft((current) => ({ ...current, showInTextMenu: checked }))
-          }
-        />
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-ui">
+        {([
+          ["enabled", "启用操作"],
+          ["showInTextMenu", "显示在文字菜单"],
+          ["showInImageMenu", "显示在图片菜单"],
+        ] as const).map(([key, label]) => (
+          <label key={key} className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={draft[key]}
+              disabled={busy}
+              onChange={event => {
+                const checked = event.target.checked;
+                setDraft(current => ({ ...current, [key]: checked }));
+              }}
+            />
+            {label}
+          </label>
+        ))}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
-        <Button type="button" variant="primary" size="sm" disabled={busy} onClick={onSave}>
-          {busy ? "保存中..." : "保存"}
+      {dirty ? <p role="status" className="mt-3 text-ui text-text-muted">有未保存的更改</p> : null}
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        {onDelete && <Button type="button" variant="danger" className="mr-auto" size="sm" disabled={busy} onClick={onDelete}>删除</Button>}
+        {onCancel && <Button type="button" size="sm" disabled={busy} onClick={onCancel}>取消</Button>}
+        <Button type="button" variant="primary" size="sm" disabled={busy || !dirty || missingModel || !draft.name.trim() || !draft.prompt.trim()} onClick={onSave}>
+          {busy ? "保存中…" : "保存"}
         </Button>
-        {onCancel ? (
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
-            取消
-          </Button>
-        ) : null}
-        {onDelete ? (
-          <Button type="button" variant="danger" size="sm" disabled={busy} onClick={onDelete}>
-            删除
-          </Button>
-        ) : null}
       </div>
     </>
   );
 }
 
-function TogglePill({
-  label,
-  ariaLabel,
-  checked,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  ariaLabel?: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={ariaLabel}
-      aria-pressed={checked}
-      disabled={disabled}
-      className={[
-        "flex h-8 items-center rounded-[var(--radius-8)] border px-3 text-ui font-medium transition-[border-color,background-color,color] duration-[var(--duration-standard)] ease-[var(--ease-soft)] disabled:cursor-not-allowed disabled:opacity-60",
-        checked
-          ? "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg))] text-accent"
-          : "border-border bg-bg text-text-muted hover:border-border-strong hover:text-text",
-      ].join(" ")}
-      onClick={() => onChange(!checked)}
-    >
-      {label}
-    </button>
-  );
+function SkillIcon({ value, resultMode }: { value: string | null | undefined; resultMode: string }) {
+  const Icon = editorSkillIcon(value, resultMode);
+  return <Icon size={14} aria-hidden="true" className="shrink-0 text-text-muted" />;
 }

@@ -1,4 +1,5 @@
-import { useCallback, useId, useMemo, useState } from "react";
+import { useSettingsDraft } from "./useSettingsDraft";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, Plus, Trash2, UserRound } from "lucide-react";
 
@@ -91,6 +92,7 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
   const [createComposerOpen, setCreateComposerOpen] = useState(false);
   const [newDraft, setNewDraft] = useState<ContactDraft>(EMPTY_DRAFT);
 
+
   const refreshViews = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.contacts.all }),
@@ -106,6 +108,7 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
         setNewDraft(EMPTY_DRAFT);
         setCreateComposerOpen(false);
       }
+      pushToast({ tone: "success", title: variables.id ? "联系人已保存" : "联系人已新增" });
       await refreshViews();
     },
     onError: (error) => {
@@ -115,6 +118,8 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
       pushToast({ tone: "error", title, detail: conflict ? "其他窗口或 CLI 已修改联系人。草稿已保留，请重新读取最新资料并核对。" : getErrorMessage(error) });
     },
   });
+
+  useSettingsDraft(createComposerOpen && JSON.stringify(newDraft) !== JSON.stringify(EMPTY_DRAFT), upsertMutation.isPending);
 
   const deleteMutation = useMutation({
     mutationFn: projectMindApi.contactDelete,
@@ -159,51 +164,28 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
   const canSubmitNew = newDraft.name.trim().length > 0 && !upsertMutation.isPending;
 
   return (
-    <div className="grid gap-4">
-      <header className="border-b border-border pb-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="max-w-2xl">
-            <p className="text-title font-semibold text-text">
-              联系人
-            </p>
-            <p className="mt-1 text-body text-text-muted">
-              维护工作区联系人。姓名、昵称支持全拼和首字母搜索，也可搜索工号、邮箱、部门、备注，或在笔记 / Todo 中输入 @ 提及。
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <StatusBadge tone="neutral">{searchQuery ? "匹配 " : ""}{summary.contactCount} 位联系人</StatusBadge>
-            <StatusBadge tone={summary.withEmailCount > 0 ? "accent" : "neutral"}>
-              {summary.withEmailCount} 个含邮箱
-            </StatusBadge>
-          </div>
-        </div>
-      </header>
-
-      <section className="grid gap-4">
-        <SectionHeader
-          title="联系人目录"
-          actions={
+    <div className="settings-stack">
+      <SectionHeader title="联系人" description="管理工作区成员，在笔记和待办中输入 @ 即可提及。"
+        actions={
             <Button
               type="button"
               size="sm"
               variant="secondary"
+              disabled={createComposerOpen}
+              aria-expanded={createComposerOpen}
               leadingIcon={<Plus size={14} />}
-              onClick={() =>
-                setCreateComposerOpen((current) => {
-                  const nextOpen = !current;
-                  if (!nextOpen) {
-                    setNewDraft(EMPTY_DRAFT);
-                  }
-                  return nextOpen;
-                })
-              }
+              onClick={() => setCreateComposerOpen(true)}
             >
               新建联系人
             </Button>
-          }
-        />
+        } />
+      <section className="settings-block">
+        <div className="settings-row">
+          <h3>联系人目录</h3>
+          <StatusBadge tone="neutral">{searchQuery ? "匹配 " : ""}{summary.contactCount} 位联系人</StatusBadge>
+        </div>
 
-        <TextField type="search" aria-label="搜索联系人" placeholder="搜索姓名、昵称、拼音、工号、邮箱、部门、备注（支持多个关键词）"
+        <TextField type="search" aria-label="搜索联系人" placeholder="搜索姓名、拼音、邮箱或部门"
           value={query} onChange={(event) => setQuery(event.target.value)} />
 
         {createComposerOpen ? (
@@ -223,7 +205,7 @@ export function ContactSettingsPanel({ open }: ContactSettingsPanelProps) {
         {contactsQuery.isLoading ? <div role="status" className="flex items-center gap-2 py-4 text-body text-text-soft">
           <LoaderCircle className="spin" size={16} />{searchQuery ? "正在搜索联系人..." : "正在加载联系人..."}
         </div> : contactsQuery.isError ? <EmptyState title="联系人暂时不可用" text={searchQuery ? "搜索联系人失败，请重试。" : "读取联系人列表失败，请重试。"}
-          action={<Button type="button" variant="secondary" onClick={() => contactsQuery.refetch()}>重新加载</Button>} /> : null}
+          action={<Button type="button" size="sm" variant="secondary" onClick={() => contactsQuery.refetch()}>重新加载</Button>} /> : null}
         <div className="flex max-h-[min(32rem,60vh)] min-h-0 flex-col [--home-sidebar:var(--color-bg-subtle)]">
           <HomeSidebarList label="联系人列表" searchKey={searchQuery} variant="todo">
           <div className="grid gap-3">
@@ -284,7 +266,11 @@ function ContactRow({
   const [edit, setEdit] = useState<{ draft: ContactDraft; baseRevision: number } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const initialDraft = useRef<ContactDraft | null>(null);
+  const dirty = !!edit && JSON.stringify(edit.draft) !== JSON.stringify(initialDraft.current);
+  useSettingsDraft(dirty, busy);
   const startEdit = () => {
+    initialDraft.current = contactToDraft(contact);
     setEdit({ draft: contactToDraft(contact), baseRevision: contact.revision });
     setConflict(false);
     onEditStart();
@@ -308,6 +294,7 @@ function ContactRow({
       <div
         className="grid gap-2 rounded-[var(--radius-8)] border border-border bg-bg px-3 py-3"
       >
+        {dirty ? <p role="status" className="text-ui text-text-muted">有未保存的更改</p> : null}
         <ContactFields draft={edit.draft} busy={busy} onChange={(draft) => setEdit((current) => current ? { ...current, draft } : null)} />
         {conflict || contact.revision !== edit.baseRevision ? <div className="grid gap-2 rounded-[var(--radius-6)] border border-border bg-bg-subtle p-3">
           <p role="alert" className="text-body text-text-muted">联系人已被其他窗口或 CLI 修改，草稿已保留。请重新读取并核对最新资料；如需采用最新资料，请取消后重新编辑。</p>
@@ -342,8 +329,8 @@ function ContactRow({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
-            disabled={busy || reloading || !edit.draft.name.trim()}
+            variant="primary"
+            disabled={busy || reloading || !dirty || !edit.draft.name.trim()}
             onClick={commit}
           >
             保存
@@ -354,7 +341,7 @@ function ContactRow({
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-[var(--radius-8)] border border-border bg-bg px-3 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3">
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-6)] bg-transparent py-1 text-left transition-colors hover:text-text-soft"
@@ -407,6 +394,7 @@ function ContactComposer({
 }) {
   return (
     <div className="grid gap-2 rounded-[var(--radius-8)] border border-border bg-bg px-3 py-3">
+      {JSON.stringify(draft) !== JSON.stringify(EMPTY_DRAFT) ? <p role="status" className="text-ui text-text-muted">有未保存的更改</p> : null}
       <ContactFields draft={draft} busy={busy} autoFocus onChange={onChange} />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
@@ -415,7 +403,7 @@ function ContactComposer({
         <Button
           type="button"
           size="sm"
-          variant="secondary"
+          variant="primary"
           disabled={!canSubmit}
           onClick={() => {
             void onSubmit().catch(() => undefined);

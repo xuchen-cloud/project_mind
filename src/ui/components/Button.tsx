@@ -26,6 +26,7 @@ export function Button({
 }: ButtonProps) {
   return (
     <button
+      data-button-variant={variant}
       className={cn(
         "inline-flex items-center justify-center gap-2 rounded-[var(--radius-6)] border text-ui font-medium disabled:pointer-events-none disabled:opacity-60",
         pressableFeedbackClassName,
