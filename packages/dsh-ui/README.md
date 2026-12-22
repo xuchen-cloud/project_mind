@@ -8,13 +8,17 @@
 
 安装根目录及 `packages/dsh-assistant` 的锁定依赖后，从仓库根运行 `npm run test:unit -- --config packages/dsh-ui/vitest.harness.config.mjs`。此测试以本地 HTTP 和 WebSocket 代替 Tauri 载体，覆盖真实 Node 进程、静态客户端、模型和插件清单、输入框挂载及流式回复。原生授权和视觉交互单独验证。
 
+## 宿主边界
+
+从根目录安装 npm 工作区。浏览器端 DeepSeek 包由本目录的 package.json 锁定，只有浏览器 Remote 使用本地 dsh-office-client，Node Harness 继续独立安装。Mind 源码只通过本包 exports 访问客户端。图标由宿主按渲染树传入，文件引用类型来自[共享声明](../agent-contracts/source.d.ts)。客户端不导入主应用 src。静态插件清单的加载状态仅注入其独立作用域，有真实模块服务时沿用真实状态和重试。
+
 ## 架构与来源
 
 - `upstream/`：固定 DeepSeek Harness `dsh-v0.2.0-rc.2`，提交 `639ed015397290b3745d163aafe02ffee4aa3f84` 的必要客户端源码。文件哈希、原始哈希、本地修改、依赖策略及派生资产记录在 [provenance.json](provenance.json)；保留 [MIT LICENSE](LICENSE) 与 [第三方声明](upstream/THIRD_PARTY_NOTICES.md)。
 - `adapters/client.jsx`：组装每个 Project 的 DSH 服务图，Chat 与主设置共享客户端、会话绑定及事件源，复用上游注册与 slot 渲染机制。
 - `adapters/index.jsx`：导出 `DshConversationHost`、`DshSettingsHost` 和 `insertDshFileReference`，连接主应用回调、组件生命周期、Portal 与滚动边缘。
 - `adapters/transport.mjs`：通过 Tauri 承载 HTTP RPC、Remote WebSocket mux 与上传读取所需请求，保留 DSH 客户端协议。模型 Provider 的流式响应仍使用 SSE；前端不获取模型密钥。
-- `vite-aliases.mjs`：将浏览器入口映射到固定源码；运行依赖由根 `package-lock.json` 锁定，React / React DOM 去重到主应用实例。`styles/scoped.css` 由 `scope-styles.mjs` 生成，将上游主题规则限定于 `.dsh-ui-host`；Portal 使用宿主样式范围。
+- `vite-aliases.mjs`：由 provenance.json 的包列表生成精确浏览器入口映射；运行依赖由根 `package-lock.json` 锁定，React / React DOM 去重到主应用实例。`styles/scoped.css` 由 `scope-styles.mjs` 生成，将上游主题规则限定于 `.dsh-ui-host`；Portal 使用宿主样式范围。
 
 ## 职责边界
 

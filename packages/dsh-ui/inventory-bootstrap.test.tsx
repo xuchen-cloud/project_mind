@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { installPluginInventory } from './adapters/plugin-inventory.mjs';
 import { Context } from '@deepseek-ai/cordis';
 import * as inventory from './upstream/client/ui-settings-plugin-inventory/src/client/index';
 import { PluginInventorySettingsTab } from './upstream/client/ui-settings-plugin-inventory/src/client/PluginInventorySettingsTab';
@@ -21,11 +22,12 @@ async function boot(modules?: unknown) {
   ctx.provide('remote', { pluginInventory: { list: async () => ({ ok: true, value: { entries: [] } }) } });
   ctx.provide('remote.pluginInventory', {});
   if (modules !== undefined) ctx.provide('modules', modules);
-  const fiber = ctx.plugin(inventory);
+  const fiber = installPluginInventory(ctx, inventory);
+  expect(ctx.get('modules')).toBe(modules);
   await fiber.await();
   expect(fiber.state).toBe(2);
   expect(registration).toBeDefined();
-  return registration.inject();
+  return { ...registration.inject(), host: ctx };
 }
 function show(injected: any) {
   return render(<PluginInventorySettingsTab {...injected}
@@ -55,4 +57,24 @@ it('retains standalone live module state and actual failure retry', async () => 
   expect(screen.getByText('fixture-package: load failed')).toBeInTheDocument();
   screen.getByText(en.clientSyncRetry).click();
   await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+});
+
+it('keeps the static inventory shim out of sibling plugin service scopes', async () => {
+  const injected = await boot();
+  let activated = false;
+  const sibling = injected.host.plugin({ inject: ['modules'], apply() { activated = true; } });
+  expect(injected.host.get('modules')).toBeUndefined();
+  expect(activated).toBe(false);
+  await sibling.dispose();
+});
+it('shows the real client synchronization progress without inventing failures', async () => {
+  const snapshot = { syncing: true, failures: [] };
+  const state = { getSnapshot: () => snapshot, subscribe: () => () => {} };
+  const retry = vi.fn(async () => {});
+  const injected = await boot({ entries: { state, retry } });
+  expect(injected.hooks.clientSync).toBe(state);
+  show(injected);
+  await screen.findByText(en.clientSyncing);
+  expect(screen.queryByText(en.clientSyncRetry)).toBeNull();
+  expect(retry).not.toHaveBeenCalled();
 });

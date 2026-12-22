@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { markdownImageReferences } from '../../../packages/dsh-ui/preview/resources.mjs';
+import { markdownImageReferences } from '@project-mind/dsh-ui/preview/resources.mjs';
 import { canResolveMarkdownImage } from '../../../packages/markdown-editor/src/adapters/imageInput';
 import { getErrorMessage } from '../../lib/errors';
 

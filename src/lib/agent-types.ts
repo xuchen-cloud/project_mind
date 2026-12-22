@@ -1,9 +1,10 @@
+import type { AgentObjectRef, AgentScope, AgentSourceRef } from "../../packages/agent-contracts/source";
+export type { AgentObjectRef, AgentScope, AgentSourceRef } from "../../packages/agent-contracts/source";
 import type { AgentOutputReviewDecision } from "./agent-review-types";
 import type { TodoPriority, TodoStatus } from "./types";
 import type { RecordCommittedHead } from "./record-document-types";
 import type { RecordVersionDifference } from "./record-version-compare";
 /** Wire contracts mirrored from src-tauri/src/agent. AI-09 adds schema generation. */
-export type AgentScope = { kind: "workspace" } | { kind: "project"; projectId: number };
 export interface AgentWorkspaceBinding { workspaceId: string; generation: string }
 /** Scoped source extraction progress; job completion is not coverage. */
 export interface SourceMaintenanceProgress {
@@ -55,28 +56,6 @@ export interface AgentContextEntry {
   nodes: Array<{ nodeId: string; title: string; oneLine: string }>;
   hasMore: boolean;
   availableReads: string[];
-}
-export interface AgentObjectRef {
-  workspaceId: string;
-  scope: AgentScope;
-  kind: "project" | "quick_note" | "record" | "todo" | "file" | "transcript" | "session_summary" | "session_message";
-  id: string;
-}
-export interface AgentSourceRef {
-  object: AgentObjectRef;
-  revision: string;
-  fileVersion: number | null;
-  recordVersion: number | null;
-  blockId: string | null;
-  locator:
-    | { kind: "line"; start: number; end: number }
-    | { kind: "paragraph"; start: number; end: number }
-    | { kind: "page"; page: number; start: number; end: number }
-    | { kind: "time"; startMs: number; endMs: number }
-    | { kind: "messages"; sessionId: string; branchId: string; startMessageId: string; endMessageId: string }
-    | null;
-  title: string;
-  excerpt: string;
 }
 /** Trusted source resolution; Transcript IDs are resolved to their owning Record. */
 export interface AgentSourceNavigation {

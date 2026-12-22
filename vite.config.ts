@@ -2,7 +2,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-import { dshUiAliases } from './packages/dsh-ui/vite-aliases.mjs';
+import { dshUiAliases, isDshFileIconModule } from './packages/dsh-ui/vite-aliases.mjs';
 import { officeRendererResources } from './scripts/office-renderer-resources.mjs';
 
 const lazyMarkdownDependencies = new Set<string>();
@@ -59,7 +59,7 @@ export default defineConfig({
               return "todo";
             }
             // Shared static file artwork is reused by the host and lazy DSH UI.
-            if (/\/packages\/dsh-ui\/upstream\/client\/ui-primitives\/src\/(?:FileTypeIcon|CodeFileIcon|code-file-icon-artwork|code-file-types)/u.test(id)) {
+            if (isDshFileIconModule(id)) {
               return "file-icons";
             }
             if (
@@ -154,6 +154,7 @@ export default defineConfig({
       "scripts/office-selection/**",
       "scripts/file-flows/**",
       "packages/dsh-ui/vendor-integrity.test.mjs",
+      "packages/dsh-ui/host-boundary.test.mjs",
       "packages/dsh-ui/preview/assets-integrity.test.mjs",
     ],
     environment: "jsdom",

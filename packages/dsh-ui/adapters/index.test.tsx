@@ -166,3 +166,29 @@ it('keeps busy and mounted clients while trimming idle clients, then expires saf
     expect(disposed).not.toContain(10);
   } finally { clock.mockRestore(); mounted.unmount(); }
 });
+
+it('injects separate Chat and Settings FileIcon components through portals without another client', async () => {
+  const { useContext } = await import('react');
+  const { createPortal } = await import('react-dom');
+  const { HostFileIconContext } = await import('./host-file-icon');
+  function Contents() {
+    const FileIcon = useContext(HostFileIconContext);
+    return FileIcon ? <><FileIcon name="inline.unknown" />{createPortal(<FileIcon name="portal.unknown" />, document.body)}</> : <span>Original icons</span>;
+  }
+  fixture.create.mockResolvedValue({
+    ctx: { slots: { renderSlot: () => <Contents /> } },
+    select: async (sessionId: string) => ({sessionId,release:vi.fn()}),
+    subscribe: () => () => {}, dispose: vi.fn(),
+  });
+  const ChatIcon=({name}:{name:string})=><span>Chat {name}</span>;
+  const SettingsIcon=({name}:{name:string})=><span>Settings {name}</span>;
+  const view=render(<><DshConversationHost projectId={9} sessionId="session" FileIcon={ChatIcon}/><DshSettingsHost projectId={9} mode="settings" FileIcon={SettingsIcon}/></>);
+  await screen.findByText('Chat inline.unknown');
+  await screen.findByText('Settings portal.unknown');
+  expect(screen.getByText('Chat portal.unknown')).toBeVisible();
+  expect(screen.getByText('Settings inline.unknown')).toBeVisible();
+  expect(fixture.create).toHaveBeenCalledExactlyOnceWith(9);
+  view.rerender(<DshConversationHost projectId={9} sessionId="session"/>);
+  await screen.findByText('Original icons');
+  expect(fixture.create).toHaveBeenCalledTimes(1);
+});

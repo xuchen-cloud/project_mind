@@ -323,12 +323,6 @@
       ]
     },
     {
-      "reason": "Browser modules service is optional for statically compiled hosts. Stable no-sync snapshot without failures; standalone modules state and retry retained, retry UI remains gated on actual failures.",
-      "paths": [
-        "upstream/client/ui-settings-plugin-inventory/src/client/index.ts"
-      ]
-    },
-    {
       "reason": "Project File renderer subset: filenames replace Session address parsing; Markdown accepts only host-resolved data image resources, without Session/path preview access; PDF assets imported from build-owned exact PDF.js inventory. Original body rendering and lifecycle retained. Explicit PDF out-of-version page location notice. Static HTML uses unchanged upstream sanitizer/CSP and BasicHtmlFrame with interactive preference permanently false.",
       "paths": [
         "upstream/client/ui-sidebar-documentpreview/src/client/code/CodeBody.tsx",
@@ -406,7 +400,7 @@
       "reason": "Version-pinned binary assets embedded in the preview bundle, without external fetch; full hashes and notices in preview/pdf-assets-provenance.json and preview/licenses."
     }
   ],
-  "dependencyPolicy": "Exact DSH rc.2 and third-party dependencies locked in root package-lock.json. Generated /remote contributions use plain npm ESM; browser /client entries use source aliases. React and React DOM deduplicated to root React 19.",
+  "dependencyPolicy": "The dsh-ui workspace pins the static DSH client and browser Remote versions. Root package-lock.json locks the installation. Generated /remote contributions use plain npm ESM; browser /client entries use source aliases derived from this manifest. React and React DOM deduplicated to root React 19.",
   "files": [
     {
       "path": "upstream/api/gateway/package.json",
@@ -3335,7 +3329,7 @@
     },
     {
       "path": "upstream/client/ui-settings-plugin-inventory/src/client/index.ts",
-      "sha256": "a8d79046f29ad7284d02422025028cd1603b5ce108c5655823d9617c85a934db",
+      "sha256": "d9208975046fada06c13130442f7306bb441627d15a781f996335ace2be105ad",
       "originalSha256": "d9208975046fada06c13130442f7306bb441627d15a781f996335ace2be105ad"
     },
     {

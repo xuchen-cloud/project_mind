@@ -1,3 +1,4 @@
+import { FileIcon } from "../document/FileIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { DshSettingsHost } from "@project-mind/dsh-ui/adapters";
@@ -81,7 +82,7 @@ export function DshSettingsPanel({ open }: { open: boolean }) {
         <div className="flex gap-2"><Button size="sm" onClick={() => setAttempt(value => value + 1)}>重试</Button>
         <Button size="sm" variant="ghost" onClick={() => openSettings("ai-models")}>模型设置</Button></div>
       </div> : !ready ? <p role="status">正在读取插件…</p> :
-        <div className="dsh-settings__host"><DshSettingsHost key={key} projectId={projectId} mode={mode} onError={hostError} /></div>)}
+        <div className="dsh-settings__host"><DshSettingsHost FileIcon={FileIcon} key={key} projectId={projectId} mode={mode} onError={hostError} /></div>)}
     </div>
   </section>;
 }
