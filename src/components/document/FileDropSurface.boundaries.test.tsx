@@ -27,7 +27,9 @@ beforeEach(() => {
     if (command === "file_editors_flush" || command === "file_editors_release") return { apiVersion: 1, requestId: args.input.requestId, ok: true, data: null };
     return [];
   });
-  host.file.mockImplementation(async command => command === "file_drop_prepare" ? { intentId: "intent" } : { documentId: 4, versionNumber: 4, contentHash: "h", noChange: false, cleanupWarning: null, oldSessionsClosed: true });
+  host.file.mockImplementation(async (command,args) => command === "file_drop_plan"
+    ? {parentIdentity:"root",entries:args.paths.map((sourcePath:string)=>({sourcePath,relativePath:sourcePath.split("/").pop(),sourceStamp:"stamp",directory:false,problem:null,conflict:null}))}
+    : command === "file_drop_prepare" ? { intentId: "intent" } : { documentId: 4, versionNumber: 4, contentHash: "h", noChange: false, cleanupWarning: null, oldSessionsClosed: true });
 });
 it("lets a real RichEditor receive image/file drop inside the main content without consuming it", async () => {
   const received = vi.fn((event: React.DragEvent) => event.stopPropagation());
@@ -76,7 +78,7 @@ it("uses the real managed list and physical tree row baselines for update, and t
   const treeBlank = screen.getByRole("region", { name: "项目目录内容" });
   fireEvent.dragEnter(treeBlank, { dataTransfer: transferMd });
   fireEvent.drop(treeBlank, { dataTransfer: transferMd });
-  await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ target: { kind: "new", owner: 7, name: "new.md" } })));
+  await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ target: { kind: "copy_to", parentRelative:"",parentIdentity:"root",sourceStamp:"stamp", owner: 7, name: "new.md" } })));
 });
 
 it("never imports on headers, controls, ordinary rows, preview chrome or folders", async () => {
@@ -108,5 +110,23 @@ it("keeps the dedicated copy target reachable across the gap below a full list",
   const copy = screen.getByText("复制到 Project 根目录");
   fireEvent.dragOver(copy, { dataTransfer });
   fireEvent.drop(copy, { dataTransfer });
-  await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ sourceDisposition: "copy", target: { kind: "new", owner: 7, name: "image.png" } })));
+  await waitFor(() => expect(host.file).toHaveBeenCalledWith("file_drop_prepare", expect.objectContaining({ sourceDisposition: "copy", target: { kind: "copy_to", parentRelative:"",parentIdentity:"root",sourceStamp:"stamp", owner: 7, name: "image.png" } })));
+});
+
+it("arms the narrow copy control in a real folder row and sends its relative path to the native plan", async () => {
+  const original=host.command.getMockImplementation()!;
+  host.command.mockImplementation((command,args) => command === "project_directory_list"
+    ? Promise.resolve([{kind:"directory",name:"资料",relativePath:"资料"}]) : original(command,args));
+  mount(<HomeProjectFiles fileScope={{workspaceRoot:"/workspace",projectId:7,rootPath:"/project",name:"Project"}} documents={[managedFile]} />,false);
+  fireEvent.click(screen.getByRole("button",{name:"文件树展示"}));
+  const folder=await screen.findByRole("button",{name:"资料"});
+  const dataTransfer=transfer();
+  fireEvent.dragOver(folder,{dataTransfer});
+  const zone=folder.querySelector<HTMLElement>("[data-file-drop-directory]")!;
+  expect(zone).toBeVisible();
+  fireEvent.dragOver(zone,{dataTransfer});
+  await screen.findByText(/复制到 .*资料，源文件保留/);
+  fireEvent.drop(zone,{dataTransfer});
+  await waitFor(()=>expect(host.file).toHaveBeenCalledWith("file_drop_plan",expect.objectContaining({parentRelative:"资料",owner:7})));
+  expect(host.file).toHaveBeenCalledWith("file_drop_prepare",expect.objectContaining({target:expect.objectContaining({parentRelative:"资料",parentIdentity:"root"})}));
 });

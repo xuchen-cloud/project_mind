@@ -1929,6 +1929,8 @@ pub fn run() {
             overview_commands::agent_overview_correction_delete,
             file_flow_commands::file_owner_move_baseline,
             file_flow_commands::file_owner_move,
+            file_flow_commands::file_drop_plan,
+            file_flow_commands::file_drop_create_directory,
             file_flow_commands::file_drop_prepare,
             file_flow_commands::file_drop_commit,
             file_editor_commands::file_editor_register,

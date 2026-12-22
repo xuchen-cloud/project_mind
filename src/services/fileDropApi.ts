@@ -4,30 +4,76 @@ import { desktopApi } from "./desktopApi";
 import { publishFileReplacedReceipt } from "../lib/content-owner-move-events";
 import { releaseContentOwnerMove } from "../lib/project-content-lifecycle";
 export type NativeFileDropTarget =
+  | { kind: "copy_to" | "directory"; owner: number | null; parentRelative: string; parentIdentity: string | null; name: string; sourceStamp: string }
   | { kind: "new"; owner: number | null; name: string }
-  | { kind: "update"; documentId: number; projectId: number | null; managedPath: string; expectedVersionNumber: number };
-export interface FileDropInput { sourcePath: string; target: NativeFileDropTarget }
+  | { kind: "update"; documentId: number; projectId: number | null; managedPath: string; expectedVersionNumber: number; reviewedLocation?: { parentIdentity:string; fileStamp:string } };
+export interface FileDropInput { sourcePath: string; target: NativeFileDropTarget; sourceStamp?: string; recheckParent?: string }
 export interface FileDropResult { documentId: number; versionNumber: number; contentHash: string; noChange: boolean; oldSessionsClosed: boolean; cleanupWarning: string | null }
-export type FileDropOutcome = { sourcePath: string; releaseError?: unknown } & (
+export type FileDropOutcome = { sourcePath: string; releaseError?: unknown; recheckParent?: string; destination?: string } & (
+  | { status: "directory" }
   | { status: "success"; result: FileDropResult }
   | { status: "error"; error: unknown; uncertain: boolean }
 );
+function isUncertain(error: unknown) {
+  return !(error && typeof error === "object" && "code" in error && typeof error.code === "string" && error.code !== "RUNTIME_INCOMPATIBLE");
+}
+
 /** Owns request and intent identity across uncertain IPC responses. Never handles source cleanup. */
 export function createFileDropBatch(binding: AgentWorkspaceBinding, inputs: FileDropInput[]) {
   const frozenBinding = { ...binding };
   const entries = inputs.map(input => ({ input: { ...input, target: { ...input.target } }, requestId: crypto.randomUUID(),
     intentId: undefined as string | undefined, releasePending: false, outcome: undefined as FileDropOutcome | undefined }));
   let flight: Promise<FileDropOutcome[]> | undefined;
-  return { run(): Promise<FileDropOutcome[]> {
+  const parents = new Map<string, string>();
+  const rootRequest = crypto.randomUUID();
+  let pauseRequested = false;
+  return {
+    pause() { pauseRequested = true; },
+    run(progress?: (completed: number) => void): Promise<FileDropOutcome[]> {
     if (flight) return flight;
+    pauseRequested = false;
     flight = (async () => {
+      const blocked = new Map<string, boolean>();
+      let completed = 0;
       for (const entry of entries) {
+        if (pauseRequested && !entry.outcome) break;
         const { sourcePath, target } = entry.input;
         const object = target.kind === "update" ? { workspaceId: frozenBinding.workspaceId, kind: "file" as const,
           id: String(target.documentId), scope: target.projectId === null ? { kind: "workspace" as const } : { kind: "project" as const, projectId: target.projectId } } : null;
-        const terminal = entry.outcome && (entry.outcome.status === "success" || !entry.outcome.uncertain);
+        const terminal = entry.outcome && (entry.outcome.status !== "error" || !entry.outcome.uncertain);
         try {
           if (terminal) continue;
+          if (target.kind === "copy_to" || target.kind === "directory") {
+            const { owner, parentRelative, name, sourceStamp } = target;
+            if (blocked.has(parentRelative)) {
+              entry.outcome = { sourcePath, status: "error", uncertain: blocked.get(parentRelative)!,
+                error: new Error("上级目录未创建，请先处理上级目录。") };
+              continue;
+            }
+            if (target.parentIdentity === "" && !parents.has("")) {
+              try {
+                parents.set("", await desktopApi.fileCommand<string>("file_drop_create_directory", {
+                  binding: frozenBinding, requestId: rootRequest,
+                  input: { owner, name: "", parentRelative: "", parentIdentity: "", sourcePath: "", sourceStamp: "" },
+                }));
+              } catch (error) {
+                blocked.set("", isUncertain(error));
+                throw error;
+              }
+            }
+            const parentIdentity = target.parentIdentity || parents.get(parentRelative);
+            if (!parentIdentity) throw { code: "INVALID_ARGUMENT", message: "请重新检查目标目录。" };
+            target.parentIdentity = parentIdentity;
+            if (target.kind === "directory") {
+              const identity = await desktopApi.fileCommand<string>("file_drop_create_directory", {
+                binding: frozenBinding, requestId: entry.requestId,
+                input: { owner, parentRelative, parentIdentity, name, sourcePath, sourceStamp },
+              });
+              parents.set([parentRelative, name].filter(Boolean).join("/"), identity);
+              entry.outcome = { sourcePath, status: "directory" };
+              continue;
+            }
+          }
           const capture = async () => {
             if (object) { entry.releasePending = true; await fileEditorApi.flush(frozenBinding, object, entry.requestId); }
           };
@@ -49,6 +95,7 @@ export function createFileDropBatch(binding: AgentWorkspaceBinding, inputs: File
             await capture();
             const prepared = await desktopApi.fileCommand<{ intentId: string }>("file_drop_prepare", {
               binding: frozenBinding, requestId: entry.requestId, sourceDisposition: "copy", sourcePath, target,
+              ...(entry.input.sourceStamp ? { sourceStamp: entry.input.sourceStamp } : {}),
             });
             entry.intentId = prepared.intentId;
             result = await commit();
@@ -58,8 +105,17 @@ export function createFileDropBatch(binding: AgentWorkspaceBinding, inputs: File
             versionNumber: result.versionNumber, contentHash: result.contentHash, noChange: result.noChange, oldSessionsClosed: result.oldSessionsClosed });
         } catch (error) {
           entry.outcome = { sourcePath, status: "error", error,
-            uncertain: !(error && typeof error === "object" && "code" in error && typeof error.code === "string" && error.code !== "RUNTIME_INCOMPATIBLE") };
+            uncertain: isUncertain(error) };
         } finally {
+          const outcome = entry.outcome!;
+          if (target.kind === "directory" || target.kind === "copy_to") {
+            outcome.destination = [target.parentRelative, target.name].filter(Boolean).join("/");
+            if (target.kind === "directory" && outcome.status === "error") blocked.set(outcome.destination, outcome.uncertain);
+          }
+          if (outcome.status === "error" && entry.input.recheckParent !== undefined && (!entry.input.recheckParent || !blocked.has(entry.input.recheckParent))) {
+            outcome.recheckParent = entry.input.recheckParent;
+          }
+          progress?.(++completed);
           if (object) {
             try {
               if (entry.releasePending) {
@@ -75,7 +131,7 @@ export function createFileDropBatch(binding: AgentWorkspaceBinding, inputs: File
           }
         }
       }
-      return entries.map(entry => entry.outcome!);
+      return entries.flatMap(entry => entry.outcome ? [entry.outcome] : []);
     })().finally(() => { flight = undefined; });
     return flight;
   } };

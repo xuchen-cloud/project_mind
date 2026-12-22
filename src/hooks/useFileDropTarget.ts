@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 /** Enable only for the visible owner and render the hint whenever readyTarget
  * is non-null. Call leave on scroll/layout target changes; consume synchronously
  * at drop before starting asynchronous persistence. */
-export function useFileDropTarget<T extends { id: number }>({
+export function useFileDropTarget<T extends { id: number | string }>({
   enabled,
   scopeKey,
 }: { enabled: boolean; scopeKey: string | number | null }) {

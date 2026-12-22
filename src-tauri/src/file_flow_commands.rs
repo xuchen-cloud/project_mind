@@ -231,9 +231,56 @@ fn emit_replaced(
 
 fn drop_owner(target: &DropTarget) -> Option<i64> {
     match target {
-        DropTarget::New { owner, .. } => *owner,
+        DropTarget::New { owner, .. } | DropTarget::CopyTo { owner, .. } => *owner,
         DropTarget::Update { project_id, .. } => *project_id,
     }
+}
+
+#[tauri::command]
+pub(crate) async fn file_drop_plan(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    owner: Option<i64>,
+    parent_relative: String,
+    paths: Vec<String>,
+) -> AgentResult<crate::db::file_drop_plan::DropPlan> {
+    caller_scope(&caller, owner)?;
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        format!("drop-plan:{:032x}", rand::random::<u128>()),
+        move |db, binding, id| {
+            let request = gui_request(binding, id, &[owner], &["content.create"])?;
+            db.authorize_drop_location(&request, binding, owner)?;
+            db.file_drop_plan(owner, &parent_relative, paths)
+                .map_err(|error| {
+                    AgentError::new(ErrorCode::IoFailed, format!("无法检查拖入内容。{error}"))
+                })
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn file_drop_create_directory(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    request_id: String,
+    input: crate::db::file_drop_directory::DropDirectory,
+) -> AgentResult<String> {
+    caller_scope(&caller, input.owner)?;
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        request_id,
+        move |db, binding, id| {
+            let request = gui_request(binding, id, &[input.owner], &["content.create"])?;
+            db.file_drop_create_directory(&request, binding, &input)
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -245,6 +292,7 @@ pub(crate) async fn file_drop_prepare(
     source_path: String,
     target: DropTarget,
     source_disposition: Option<crate::db::file_drop::SourceDisposition>,
+    source_stamp: Option<String>,
 ) -> AgentResult<DropPrepared> {
     let owner = drop_owner(&target);
     caller_scope(&caller, owner)?;
@@ -259,12 +307,13 @@ pub(crate) async fn file_drop_prepare(
             let guard = drop_object(binding, &target)
                 .map(|object| coordinator.take(binding, &object, id, &window))
                 .transpose()?;
-            let result = db.file_drop_prepare(
+            let result = db.file_drop_prepare_checked(
                 &request,
                 binding,
                 std::path::Path::new(&source_path),
                 target,
                 source_disposition,
+                source_stamp,
             )?;
             if let Some(guard) = guard {
                 guard.prepared()?;

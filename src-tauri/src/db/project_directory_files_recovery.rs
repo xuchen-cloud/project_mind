@@ -2,7 +2,7 @@ use super::*;
 use crate::db::project_directory_changes::directory_identity;
 
 impl Database {
-    pub(super) fn directory_has_pending_write(&self, id: i64) -> Result<bool> {
+    pub(in crate::db) fn directory_has_pending_write(&self, id: i64) -> Result<bool> {
         for table in [
             "project_directory_moves",
             "project_directory_metadata_intents",
