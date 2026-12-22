@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ProjectFilePreviewLayer } from "./ProjectFilePreviewLayer";
@@ -12,7 +13,7 @@ import { useAgentPanelStore } from "../../state/agent-panel-store";
 import { useProjectContentStore } from "../../state/project-content-store";
 import type { AgentSourceRef } from "../../lib/agent-types";
 vi.mock("../../services/projectDirectoryApi", () => ({ projectDirectoryApi: { resolveReference: vi.fn(), preview: vi.fn(), open: vi.fn() } }));
-vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { register: vi.fn(), readBytes: vi.fn() } }));
+vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { register: vi.fn(), resolve: vi.fn(), reconcile: vi.fn(), readBytes: vi.fn() } }));
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: vi.fn() } }));
 vi.mock("../../services/fileDocumentApi", () => ({ fileDocumentApi: { versionsList: vi.fn() } }));
 const binding = { workspaceId: "fixture-workspace", generation: "open-1" };
@@ -214,5 +215,91 @@ it("refuses a foreign Project fixed reference from a Project Session before read
   act(() => openProjectFilePreview(7, "foreign.txt", undefined, "project-session", foreignSource));
   expect(await screen.findByRole("alert")).toHaveTextContent("文件引用不属于当前范围");
   expect(projectFileApi.readBytes).not.toHaveBeenCalled();
+  expect(layout().tabs).toHaveLength(0);
+});
+
+it("offers explicit identity confirmation for a renamed path without opening automatically", async () => {
+  vi.mocked(projectDirectoryApi.resolveReference).mockResolvedValue("notes/renamed.txt");
+  vi.mocked(projectFileApi.register).mockResolvedValue({ ...registered, state: "ambiguous", reason: "ambiguous physical identity" });
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...registered, state: "missing" });
+  render(<QueryClientProvider client={new QueryClient()}><ProjectFilePreviewLayer currentProjectId={7} workspaceRoot="/tmp/workspace" /></QueryClientProvider>);
+  act(() => openProjectFilePreview(7, "notes/renamed.txt"));
+  expect(await screen.findByText("检测到文件可能已在外部改名或移动，请核对原路径与新位置。")).toBeInTheDocument();
+  expect(await screen.findByLabelText("新位置（项目内）")).toHaveValue("notes/renamed.txt");
+  expect(screen.queryByRole("button", { name: "在本地打开当前文件" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "文件位置" })).not.toBeInTheDocument();
+  expect(await screen.findByDisplayValue("notes/renamed.txt")).toBeInTheDocument();
+  expect(layout().tabs).toHaveLength(0);
+});
+
+async function renamedCandidate() {
+  vi.mocked(projectDirectoryApi.resolveReference).mockResolvedValue("notes/renamed.txt");
+  vi.mocked(projectFileApi.register).mockResolvedValue({ ...registered, state: "ambiguous", reason: "physical identity ambiguous" });
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...registered, state: "missing" });
+  const view = render(<QueryClientProvider client={new QueryClient()}><ProjectFilePreviewLayer currentProjectId={7} workspaceRoot="/tmp/workspace" /></QueryClientProvider>);
+  act(() => openProjectFilePreview(7, "notes/renamed.txt"));
+  await screen.findByDisplayValue("notes/renamed.txt");
+  return view;
+}
+it("opens the original File only after confirming its renamed location", async () => {
+  vi.mocked(projectFileApi.reconcile).mockResolvedValue({ ...registered, relativePath: "notes/renamed.txt" });
+  await renamedCandidate();
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  await waitFor(() => expect(useProjectFileNavigation.getState().request).toBeNull());
+  expect(projectFileApi.reconcile).toHaveBeenCalledWith(binding, object, "notes/renamed.txt", 3, registered.contentHash, "location");
+  expect(layout().tabs).toEqual([expect.objectContaining({ object: expect.objectContaining({ id: 51 }) })]);
+});
+it("cancels a candidate without reconciling or opening it", async () => {
+  await renamedCandidate();
+  fireEvent.click(screen.getByRole("button", { name: "关闭对话框" }));
+  expect(projectFileApi.reconcile).not.toHaveBeenCalled();
+  expect(layout().tabs).toHaveLength(0);
+});
+it("does not open after cancellation while confirmation is pending", async () => {
+  let complete!: (file: typeof registered) => void;
+  vi.mocked(projectFileApi.reconcile).mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+  await renamedCandidate();
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  await waitFor(() => expect(complete).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "关闭对话框" }));
+  await act(async () => complete(registered));
+  expect(layout().tabs).toHaveLength(0);
+});
+
+it("aborts the recovered open when dismissed while version lookup is pending", async () => {
+  vi.mocked(projectFileApi.reconcile).mockResolvedValue(registered);
+  const versions = await fileDocumentApi.versionsList(binding, { object, limit: 1 });
+  let complete!: (result: typeof versions) => void;
+  vi.mocked(fileDocumentApi.versionsList).mockClear();
+  vi.mocked(fileDocumentApi.versionsList).mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+  await renamedCandidate();
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  await waitFor(() => expect(complete).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "关闭对话框" }));
+  await act(async () => complete(versions));
+  expect(layout().tabs).toHaveLength(0);
+});
+
+it("rejects a rename candidate from a previous opening of the same workspace before resolving", async () => {
+  vi.mocked(recordDocumentApi.bindingGet).mockResolvedValueOnce(binding).mockResolvedValue({ ...binding, generation: "open-2" });
+  vi.mocked(projectDirectoryApi.resolveReference).mockResolvedValue("notes/renamed.txt");
+  vi.mocked(projectFileApi.register).mockResolvedValue({ ...registered, state: "ambiguous" });
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...registered, state: "missing" });
+  render(<QueryClientProvider client={new QueryClient()}><ProjectFilePreviewLayer currentProjectId={7} workspaceRoot="/tmp/workspace" /></QueryClientProvider>);
+  act(() => openProjectFilePreview(7, "notes/renamed.txt"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作区");
+  expect(projectFileApi.resolve).not.toHaveBeenCalled();
+  expect(layout().tabs).toHaveLength(0);
+});
+
+it("asks before attaching a new occupant of a confirmed missing path to the old history", async () => {
+  vi.mocked(projectFileApi.register).mockResolvedValue({ ...registered, state: "missing" });
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...registered, state: "missing" });
+  render(<QueryClientProvider client={new QueryClient()}><ProjectFilePreviewLayer currentProjectId={7} workspaceRoot="/tmp/workspace" /></QueryClientProvider>);
+  act(() => openProjectFilePreview(7, registered.relativePath));
+  expect(await screen.findByText(/原路径再次出现文件/)).toBeInTheDocument();
+  expect(await screen.findByDisplayValue(registered.relativePath)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "关联并保留为新版本" })).toBeDisabled();
+  expect(projectFileApi.reconcile).not.toHaveBeenCalled();
   expect(layout().tabs).toHaveLength(0);
 });
