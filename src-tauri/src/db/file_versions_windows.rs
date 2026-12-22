@@ -205,6 +205,21 @@ mod tests {
     }
 
     #[test]
+    fn case_only_rename_preserves_data_and_exact_directory_spelling() {
+        let root = tempfile::tempdir().unwrap();
+        let from = root.path().join("报告 report.txt");
+        let to = root.path().join("报告 Report.txt");
+        fs::write(&from, b"fixed content").unwrap();
+        let original = identity(&File::open(&from).unwrap());
+        move_exclusive(&from, &to).unwrap();
+        let names: Vec<_> = fs::read_dir(root.path()).unwrap()
+            .map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, [to.file_name().unwrap()]);
+        assert_eq!(original, identity(&File::open(&to).unwrap()));
+        assert_eq!(fs::read(to).unwrap(), b"fixed content");
+    }
+
+    #[test]
     fn existing_destination_is_not_overwritten() {
         let temp = tempfile::tempdir().unwrap();
         let from = temp.path().join("source.bin");

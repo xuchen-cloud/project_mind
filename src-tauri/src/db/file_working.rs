@@ -1397,6 +1397,16 @@ impl Database {
         object: &ObjectRef,
         metadata_only: bool,
     ) -> AgentResult<crate::file_working::WorkingRecovery> {
+        self.file_working_recovery_read_comparison(request, binding, object, metadata_only, false)
+    }
+    pub(crate) fn file_working_recovery_read_comparison(
+        &self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        object: &ObjectRef,
+        metadata_only: bool,
+        comparison: bool,
+    ) -> AgentResult<crate::file_working::WorkingRecovery> {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let document = self.working_authorize(request, binding, object)?;
         let _project = self
@@ -1407,12 +1417,35 @@ impl Database {
         let state = self
             .working_state(document.id)?
             .ok_or_else(|| error(ErrorCode::NotFound, "No saved working recovery content"))?;
-        let base64 = if metadata_only {
+        let base64 = if metadata_only || comparison {
             String::new()
         } else {
             STANDARD.encode(self.working_saved_bytes(document.id, &state)?)
         };
+        let (saved_preview, external_preview) = if metadata_only || !comparison {
+            (None, None)
+        } else {
+            let oversized: bool = self.conn.query_row(
+                "SELECT length(bytes)>?2 FROM file_working_contents WHERE document_id=?1",
+                params![document.id, RECOVERY_PREVIEW_LIMIT as i64], |r| r.get(0),
+            ).map_err(io)?;
+            let saved = if oversized {
+                crate::file_working::RecoveryPreview {
+                    text: None,
+                    state: "too_large".into(),
+                    modified_at_ms: state.activity,
+                }
+            } else {
+                recovery_preview(self.working_saved_bytes(document.id, &state)?, state.activity)
+            };
+            (
+                Some(saved),
+                Some(self.working_external_preview(&document.managed_path, document.id, object)?),
+            )
+        };
         Ok(crate::file_working::WorkingRecovery {
+            saved_preview,
+            external_preview,
             pending_archive: state.pending,
             archived_version_number: document.current_version_number,
             object: object.clone(),
@@ -1421,5 +1454,75 @@ impl Database {
             name: document.name,
             base64,
         })
+    }
+}
+
+const RECOVERY_PREVIEW_LIMIT: u64 = 256 * 1024;
+
+fn recovery_preview(
+    bytes: Vec<u8>,
+    modified_at_ms: Option<i64>,
+) -> crate::file_working::RecoveryPreview {
+    let text = String::from_utf8(bytes)
+        .ok()
+        .filter(|value| !value.contains('\0'));
+    crate::file_working::RecoveryPreview {
+        state: if text.is_some() { "text" } else { "binary" }.into(),
+        text,
+        modified_at_ms,
+    }
+}
+impl Database {
+    fn working_external_preview(
+        &self,
+        managed: &str,
+        id: i64,
+        object: &ObjectRef,
+    ) -> AgentResult<crate::file_working::RecoveryPreview> {
+        use std::io::Read;
+        let unavailable = |state: &str| crate::file_working::RecoveryPreview {
+            state: state.into(),
+            text: None,
+            modified_at_ms: None,
+        };
+        let path = Path::new(managed);
+        files::relative(&self.workspace_root, path).map_err(io)?;
+        let file = match crate::source_file_snapshot::open_regular(path) {
+            Ok(file) => file,
+            Err(_) => return Ok(unavailable("unavailable")),
+        };
+        let identity = files::identity(&file).map_err(io)?;
+        let accepted: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM project_directory_files WHERE document_id=?1 AND physical_identity=?2)", params![id, serde_json::to_string(&identity).map_err(io)?], |r| r.get(0)).map_err(io)?;
+        // Editors often save by atomic replacement. Only preview a new
+        // identity at an unclaimed, continuous location with archived history.
+        if !accepted && !self.directory_preview_unclaimed(object, path).map_err(io)? {
+            return Ok(unavailable("identity_changed"));
+        }
+        let metadata = file.metadata().map_err(io)?;
+        let stamp = crate::source_file_snapshot::FileStamp::from_metadata(&metadata);
+        if metadata.len() > RECOVERY_PREVIEW_LIMIT {
+            return Ok(unavailable("too_large"));
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|t| t.as_millis() as i64);
+        let mut bytes = Vec::new();
+        file.take(RECOVERY_PREVIEW_LIMIT + 1).read_to_end(&mut bytes).map_err(io)?;
+        if bytes.len() as u64 > RECOVERY_PREVIEW_LIMIT {
+            return Ok(unavailable("too_large"));
+        }
+        if files::path_identity(path).map_err(io)? != identity
+            || crate::source_file_snapshot::FileStamp::from_metadata(
+                &fs::symlink_metadata(path).map_err(io)?,
+            ) != stamp
+        {
+            return Err(error(
+                ErrorCode::SourceChanged,
+                "外部文件在核对时改变，请重新读取",
+            ));
+        }
+        Ok(recovery_preview(bytes, modified))
     }
 }

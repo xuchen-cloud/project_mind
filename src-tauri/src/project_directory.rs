@@ -1048,7 +1048,7 @@ mod tests {
 
 use crate::agent::models::ObjectRef;
 use crate::db::project_directory_files::{
-    DirectoryFile, DirectoryScan, FileBytesInput, FileBytesResult, FileServiceError,
+    DirectoryFile, DirectoryScan, FileBytesInput, FileBytesResult, FileServiceError, LocationPage,
 };
 
 fn object_project(object: &ObjectRef) -> Result<Option<i64>, FileServiceError> {
@@ -1203,6 +1203,23 @@ pub(crate) async fn project_file_rename(
     .await
 }
 #[tauri::command]
+pub(crate) async fn project_file_location_candidates(
+    caller: Webview,
+    state: State<'_, AppState>,
+    binding: WorkspaceBinding,
+    object: ObjectRef,
+    expected_version_number: u32,
+    expected_content_hash: String,
+    cursor: Option<String>,
+    discard: Option<bool>,
+) -> Result<LocationPage, FileServiceError> {
+    file_caller(&caller, object_project(&object)?)?;
+    file_task(state, binding, move |db, _binding| {
+        db.project_file_location_candidates(&object, expected_version_number, &expected_content_hash,
+            cursor.as_deref(), discard.unwrap_or(false))
+    }).await
+}
+#[tauri::command]
 pub(crate) async fn project_file_reconcile(
     caller: Webview,
     state: State<'_, AppState>,
@@ -1212,15 +1229,17 @@ pub(crate) async fn project_file_reconcile(
     expected_version_number: u32,
     expected_content_hash: Option<String>,
     confirmation: String,
+    candidate_stamp: Option<String>,
 ) -> Result<DirectoryFile, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
     file_task(state, binding, move |db, _binding| {
-        db.project_file_reconcile(
+        db.project_file_reconcile_checked(
             &object,
             &relative_path,
             expected_version_number,
             expected_content_hash.as_deref(),
             &confirmation,
+            candidate_stamp.as_deref(),
         )
     })
     .await

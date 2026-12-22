@@ -8,7 +8,7 @@ import { projectFileApi } from "../../services/projectFileApi";
 import { ProjectFileIdentityActions } from "./ProjectFileIdentityActions";
 
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: vi.fn() } }));
-vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { resolve: vi.fn(), move: vi.fn(), rename: vi.fn(), reconcile: vi.fn(), openLocal: vi.fn() } }));
+vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { resolve: vi.fn(), move: vi.fn(), rename: vi.fn(), reconcile: vi.fn(), locationCandidates: vi.fn(), openLocal: vi.fn() } }));
 vi.mock("../../lib/project-file-navigation", () => ({ notifyProjectFilesChanged: vi.fn() }));
 const binding = { workspaceId: "w", generation: "g" };
 const object = { workspaceId: "w", scope: { kind: "project" as const, projectId: 2 }, kind: "file" as const, id: "7" };
@@ -231,4 +231,119 @@ it("moves a Workspace File with the same CAS checks and only refreshes its real 
   expect(projectFileApi.move).toHaveBeenCalledWith(binding, workspaceObject, "资料/new.txt", 3, "hash3");
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workspace-page"] });
   expect(notifyProjectFilesChanged).toHaveBeenCalledWith(null, "/workspace");
+});
+
+const candidate = { relativePath: "资料/found.txt", bytes: 12, modifiedAtMs: null, sameIdentity: true, sameName: false, stamp: "stamp1" };
+it("finds paginated candidates explicitly and only submits the selected baseline after confirmation", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  vi.mocked(projectFileApi.locationCandidates).mockResolvedValueOnce({ candidates: [candidate], nextCursor: "page2", skipped: 2, claimed: 1 }).mockResolvedValueOnce({ candidates: [{ ...candidate, relativePath: "other.txt", stamp: "stamp2" }], nextCursor: null, skipped: 0, claimed: 0 });
+  view(); await open();
+  expect(projectFileApi.locationCandidates).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  await screen.findByText("资料/found.txt");
+  expect(projectFileApi.locationCandidates).toHaveBeenCalledWith(binding, object, 3, "hash3", null);
+  expect(screen.getByText(/已扫描 1 页/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "继续查找" }));
+  await screen.findByText("other.txt");
+  expect(projectFileApi.locationCandidates).toHaveBeenLastCalledWith(binding, object, 3, "hash3", "page2");
+  fireEvent.click(screen.getByRole("button", { name: "选择 资料/found.txt" }));
+  expect(projectFileApi.reconcile).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("同项目目标相对路径")).toHaveValue(candidate.relativePath);
+  expect(screen.queryByRole("region", {name:"候选文件"})).toBeNull();
+  expect(screen.getByRole("button", {name:"确认同一文件的新位置"})).toHaveFocus();
+  expect(screen.getByText(/待核对路径/)).toHaveTextContent(candidate.relativePath);
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  await waitFor(() => expect(projectFileApi.reconcile).toHaveBeenCalledWith(binding, object, candidate.relativePath, 3, "hash3", "location", "stamp1"));
+});
+it("cancels candidate waiting and ignores its late response", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  const pending = deferred<{ candidates: typeof candidate[]; nextCursor: null; skipped: number; claimed: number }>();
+  vi.mocked(projectFileApi.locationCandidates).mockReturnValue(pending.promise);
+  view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  await waitFor(() => expect(projectFileApi.locationCandidates).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "取消等待" }));
+  await act(async () => pending.resolve({ candidates: [candidate], nextCursor: null, skipped: 0, claimed: 0 }));
+  expect(screen.queryByText(candidate.relativePath)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查找候选文件" })).toBeEnabled();
+});
+it("clears the candidate baseline and replacement consent when the user edits its path", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  vi.mocked(projectFileApi.locationCandidates).mockResolvedValue({ candidates: [candidate], nextCursor: null, skipped: 0, claimed: 0 });
+  view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  fireEvent.click(await screen.findByRole("button", { name: "选择 资料/found.txt" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /保留旧版本和原有引用/ }));
+  target("manual.txt");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.queryByText(/待核对路径/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  await waitFor(() => expect(projectFileApi.reconcile).toHaveBeenCalledWith(binding, object, "manual.txt", 3, "hash3", "location"));
+});
+it("keeps a failed candidate baseline for explicit retry instead of silently submitting manually", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  vi.mocked(projectFileApi.locationCandidates).mockResolvedValue({ candidates: [candidate], nextCursor: null, skipped: 0, claimed: 0 });
+  vi.mocked(projectFileApi.reconcile).mockRejectedValue(new Error("候选已变化，请重新查找"));
+  view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  fireEvent.click(await screen.findByRole("button", { name: "选择 资料/found.txt" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("候选已变化");
+  expect(projectFileApi.reconcile).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "关闭错误" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认同一文件的新位置" }));
+  await waitFor(() => expect(projectFileApi.reconcile).toHaveBeenCalledTimes(2));
+  expect(projectFileApi.reconcile).toHaveBeenLastCalledWith(binding, object, candidate.relativePath, 3, "hash3", "location", candidate.stamp);
+});
+it("retries the failed candidate page and lets its error close independently", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  vi.mocked(projectFileApi.locationCandidates).mockResolvedValueOnce({ candidates: [candidate], nextCursor: "next", skipped: 0, claimed: 0 }).mockRejectedValueOnce(new Error("读取失败")).mockResolvedValueOnce({ candidates: [], nextCursor: null, skipped: 0, claimed: 0 });
+  view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  fireEvent.click(await screen.findByRole("button", { name: "继续查找" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("读取失败");
+  fireEvent.click(screen.getByRole("button", { name: "重试查找" }));
+  await screen.findByText(/已扫描 2 页/);
+  expect(projectFileApi.locationCandidates).toHaveBeenLastCalledWith(binding, object, 3, "hash3", "next");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+it("closes the candidate panel during a pending page and ignores results after refresh", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  const pending = deferred<{ candidates: typeof candidate[]; nextCursor: null; skipped: number; claimed: number }>();
+  vi.mocked(projectFileApi.locationCandidates).mockReturnValue(pending.promise);
+  view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  await waitFor(() => expect(projectFileApi.locationCandidates).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "关闭查找" }));
+  fireEvent.click(screen.getByRole("button", { name: "刷新核对" }));
+  await waitFor(() => expect(projectFileApi.resolve).toHaveBeenCalledTimes(2));
+  await act(async () => pending.resolve({ candidates: [candidate], nextCursor: null, skipped: 0, claimed: 0 }));
+  expect(screen.queryByRole("region", { name: "候选文件" })).not.toBeInTheDocument();
+  expect(screen.queryByText(candidate.relativePath)).not.toBeInTheDocument();
+});
+it("discards each retained cursor once on close and discards a late cancelled page", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  const pending = deferred<{ candidates: typeof candidate[]; nextCursor: string; skipped: number; claimed: number }>();
+  vi.mocked(projectFileApi.locationCandidates).mockImplementation(async (_binding, _object, _version, _hash, cursor, discard) => {
+    if (discard) return { candidates: [], nextCursor: null, skipped: 0, claimed: 0 };
+    if (cursor === "page2") return pending.promise;
+    return { candidates: [candidate], nextCursor: "page2", skipped: 0, claimed: 0 };
+  });
+  view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  fireEvent.click(await screen.findByRole("button", { name: "继续查找" }));
+  await waitFor(() => expect(projectFileApi.locationCandidates).toHaveBeenCalledWith(binding, object, 3, "hash3", "page2"));
+  fireEvent.click(screen.getByRole("button", { name: "取消等待" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭查找" }));
+  await act(async () => pending.resolve({ candidates: [], nextCursor: "late-page", skipped: 0, claimed: 0 }));
+  expect(vi.mocked(projectFileApi.locationCandidates).mock.calls.filter(call => call[4] === "page2" && call[5] === true)).toHaveLength(1);
+  expect(vi.mocked(projectFileApi.locationCandidates).mock.calls.filter(call => call[4] === "late-page" && call[5] === true)).toHaveLength(1);
+});
+it("discards a retained cursor before restarting or switching File identity", async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "missing" });
+  let count = 0;
+  vi.mocked(projectFileApi.locationCandidates).mockImplementation(async (_b, _o, _v, _h, _c, discard) => discard
+    ? { candidates: [], nextCursor: null, skipped: 0, claimed: 0 }
+    : { candidates: [candidate], nextCursor: `retained-${++count}`, skipped: 0, claimed: 0 });
+  const rendered = view(); await open(); fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  await screen.findByRole("button", { name: "继续查找" });
+  fireEvent.click(screen.getByRole("button", { name: "查找候选文件" }));
+  await waitFor(() => expect(projectFileApi.locationCandidates).toHaveBeenCalledWith(binding, object, 3, "hash3", "retained-1", true));
+  await waitFor(() => expect(count).toBe(2));
+  rendered.rerender(rendered.wrap({ ...props, fileId: 8 }));
+  expect(projectFileApi.locationCandidates).toHaveBeenCalledWith(binding, object, 3, "hash3", "retained-2", true);
 });

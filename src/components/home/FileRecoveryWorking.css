@@ -1,0 +1,17 @@
+.file-recovery-working__comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-16);
+  color: var(--color-text-primary);
+}
+.file-recovery-working__comparison section { min-width: 0; }
+.file-recovery-working__comparison pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  padding: var(--space-12);
+  background: var(--color-bg-subtle);
+}
+@media (max-width: 640px) {
+  .file-recovery-working__comparison { grid-template-columns: minmax(0, 1fr); }
+}

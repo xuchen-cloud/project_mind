@@ -20,6 +20,7 @@ fn copy_to_import_journal_recovers_nested_owned_target_and_retains_replaced_pare
         fs::create_dir_all(&directory).unwrap();
         let journal = ImportJournal {
             schema_version: 1,
+            first_snapshot: None,
             workspace_id: db.native_workspace_id.clone(),
             request_id,
             project_id: None,
@@ -95,6 +96,7 @@ fn occupied_before_placement_only_clears_staging_and_does_not_block_other_import
     fs::write(&staged, b"copy").unwrap();
     let journal = ImportJournal {
         schema_version: 1,
+        first_snapshot: None,
         workspace_id: db.native_workspace_id.clone(),
         request_id,
         project_id: None,

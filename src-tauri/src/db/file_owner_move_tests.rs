@@ -484,6 +484,7 @@ fn scope_tags_map_without_reusing_ids_and_color_conflict_rolls_back() {
 #[test]
 fn all_versions_and_closed_saved_working_keep_ids_hashes_and_bytes() {
     let mut f = fixture();
+    f.db.simulate_live_import_head(f.file.id).unwrap();
     let next = f._external.path().join("next.md");
     fs::write(&next, b"second immutable").unwrap();
     f.db.document_add_version(crate::models::DocumentAddVersionInput {

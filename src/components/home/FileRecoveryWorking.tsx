@@ -1,3 +1,5 @@
+import { Button } from "../../ui/components";
+import "./FileRecoveryWorking.css";
 import { useEffect, useRef, useState } from "react";
 import type { AgentObjectRef, AgentWorkspaceBinding } from "../../lib/agent-types";
 import type { ProjectDirectoryFile } from "../../lib/file-types";
@@ -15,6 +17,7 @@ export function FileRecoveryWorking(props: RecoveryProps) {
 }
 function Working({ binding, object, onRecovered }: RecoveryProps) {
   const [copy, setCopy] = useState<FileWorkingRecovery>();
+  const [comparison, setComparison] = useState<FileWorkingRecovery>();
   const [notice, setNotice] = useState("");
   const [absent, setAbsent] = useState(false);
   const [error, setError] = useState("");
@@ -22,7 +25,7 @@ function Working({ binding, object, onRecovered }: RecoveryProps) {
   const [confirmed, setConfirmed] = useState(false);
   const token = useRef(0);
   async function read() {
-    const current = ++token.current; setBusy(true); setError(""); setCopy(undefined); setConfirmed(false); setAbsent(false); setNotice("");
+    const current = ++token.current; setBusy(true); setError(""); setCopy(undefined); setComparison(undefined); setConfirmed(false); setAbsent(false); setNotice("");
     try { const value = await fileWorkingApi.recoveryRead(binding, object); if (current === token.current) setCopy(value); }
     catch (reason) { if (current === token.current) {
       if (reason && typeof reason === "object" && "code" in reason && reason.code === "NOT_FOUND") setAbsent(true);
@@ -31,13 +34,19 @@ function Working({ binding, object, onRecovered }: RecoveryProps) {
     finally { if (current === token.current) setBusy(false); }
   }
   useEffect(() => { void read(); return () => { token.current++; }; }, []);
+  async function compare() {
+    const current = ++token.current; setBusy(true); setError(""); setComparison(undefined); setConfirmed(false);
+    try { const value = await fileWorkingApi.recoveryCompare(binding, object); if (current === token.current) { setCopy(value); setComparison(value); } }
+    catch (reason) { if (current === token.current) setError(getErrorMessage(reason)); }
+    finally { if (current === token.current) setBusy(false); }
+  }
   async function archive() {
     if (!copy || !confirmed || busy) return;
     const current = ++token.current; setBusy(true); setError("");
     try {
       await fileWorkingApi.recoveryArchive(binding, { object, expectedRevision: copy.revision, expectedContentHash: copy.contentHash, expectedVersionNumber: copy.archivedVersionNumber });
       if (current !== token.current) return;
-      setCopy(undefined); setConfirmed(false); setNotice("副本已保留在历史中，外部文件未覆盖。");
+      setCopy(undefined); setComparison(undefined); setConfirmed(false); setNotice("副本已保留在历史中，外部文件未覆盖。");
       let result: ProjectDirectoryFile | undefined;
       try {
         result = await projectFileApi.resolve(binding, object);
@@ -55,11 +64,19 @@ function Working({ binding, object, onRecovered }: RecoveryProps) {
     <h4>已保存的工作副本</h4>
     {notice ? <p role="status">{notice}</p> : null}
     {absent ? <p>没有待归档副本，可继续使用其他恢复操作。</p> : null}
-    {busy ? <p role="status">正在处理工作副本…</p> : null}
+    {busy ? <p role="status">正在处理工作副本…<Button size="sm" variant="ghost" onClick={() => {
+      token.current++; setBusy(false); setComparison(undefined); setConfirmed(false); setCopy(undefined);
+      setNotice("已停止等待。已提交的操作可能完成，请重新读取副本确认状态。");
+    }}>停止等待副本</Button></p> : null}
+    {copy?.pendingArchive ? <Button disabled={busy} onClick={() => void compare()}>并排核对两份内容</Button> : null}
+    {comparison ? <><Button disabled={busy} onClick={() => { setComparison(undefined); setConfirmed(false); }}>关闭内容核对</Button>
+    <p>预览为读取时的内容。保留操作会将副本存入历史，再核对外部文件，不会合并或覆盖。</p><div className="file-recovery-working__comparison">
+      {([ ["已保存的工作副本", comparison.savedPreview], ["当前外部文件", comparison.externalPreview] ] as const).map(([title, preview]) => <section key={title} aria-label={title}><h4>{title}</h4><p>{preview?.modifiedAtMs == null ? "修改时间不可用" : new Date(preview.modifiedAtMs).toLocaleString()}</p>{preview?.state === "text" ? <pre>{preview.text === "" ? "（空文件）" : preview.text}</pre> : <p>{preview?.state === "binary" ? "非文本内容，无法显示文本核对" : preview?.state === "too_large" ? "超过 256 KiB，无法预览" : preview?.state === "identity_changed" ? "文件身份已变化，请先确认原件身份" : "文件可能缺失或无法读取"}</p>}</section>)}
+    </div></> : null}
     {copy?.pendingArchive ? <><p>{copy.name} · 工作修订 {copy.revision}。外部文件将保留。</p>
       <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />将已保存副本存入历史，不覆盖外部文件</label>
-      <button type="button" disabled={!confirmed || busy} onClick={() => void archive()}>保留副本并重新核对</button></> : copy ? <p>没有待归档副本，可继续使用其他恢复操作。</p> : null}
-    {error ? <div><p role="alert">{error}</p><button type="button" onClick={() => setError("")}>关闭副本提示</button></div> : null}
-    <button type="button" disabled={busy} onClick={() => void read()}>重新读取副本</button>
+      <Button disabled={!confirmed || busy} onClick={() => void archive()}>保留副本并重新核对</Button></> : copy ? <p>没有待归档副本，可继续使用其他恢复操作。</p> : null}
+    {error ? <div><p role="alert">{error}</p><Button onClick={() => setError("")}>关闭副本提示</Button></div> : null}
+    <Button disabled={busy} onClick={() => void read()}>重新读取副本</Button>
   </section>;
 }

@@ -67,3 +67,22 @@ macOS 只执行 `cargo check --tests --target x86_64-pc-windows-msvc --manifest-
 - Standards：主 agent 核对完整 diff；移动失败仍返回原错误，只在已验证未执行时清除本次意图，不能删除外来文件或完成不确定的移动。Windows 路径转换不解析文件链接、不覆盖目标、不跨卷复制，保留真实 Win32 错误。测试钩子仍要求真实终止，并发测试仍竞争同一 File。无本包剩余发现。
 - Spec：长路径转换和共享模式有独立 Windows 测试及目标编译；移动失败可继续原位打开有真实失败/通过回归；历史、元信息与既有移动恢复范围均通过。Windows 实机、仅大小写改名与其他文件系统的支持界限明确保留在 #192，未冒充已交付验收。
 - 未启动 review 子 agent；`git diff --check` 通过，临时压力复现程序不进入仓库。
+
+## 后续交付与平台验收
+
+[#364](https://github.com/xuchen-cloud/project_mind/issues/364) 支持同目录仅大小写改名。在两个拼写都可访问时核对物理身份和真实目录项。改名前后根据实际拼写恢复移动意图，拒绝两个独立硬链接。占用导致改名失败时仅在确认未移动后撤销意图。工作区规范路径只转换普通盘符和 UNC 前缀，卷命名空间原样保留。
+
+macOS 已验证实际改名、拒绝移动、恢复和硬链接冲突。以下命令从非 Windows 主机检查独立工具包含的 Windows 路径、共享模式、独占移动和工作区根路径测试的编译。
+
+```sh
+cargo check --offline --locked --tests --target x86_64-pc-windows-msvc --manifest-path tools/windows-file-compat/Cargo.toml
+```
+
+[#192](https://github.com/xuchen-cloud/project_mind/issues/192) 保持开放。Windows x64 上需运行以下命令，并记录 Windows 版本、文件系统、Office 版本及实际共享模式。
+
+```sh
+cargo test --locked --manifest-path tools/windows-file-compat/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- db::project_directory_files:: db::file_imports:: file_version_service:: db::file_working:: workspace::windows_root::
+```
+
+使用 NTFS 长路径和中文文件名验证首版本、首次打开前原子替换、同字节替换、仅大小写改名及重启。Office 持有文件时验证可读、拒绝读、拒绝删除共享三种状态及解除占用后的重试。另验 junction、UNC/SMB、ReFS、OneDrive 离线文件、Shell 打开和系统回收站。进程终止测试无法证明断电持久性。

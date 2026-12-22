@@ -237,7 +237,13 @@ sync_command!(
     |s: &AppState, r: &crate::agent::access::RequestContext, i: &WorkingRecoveryRead| with_db(
         s,
         r,
-        |db| db.file_working_recovery_read_options(r, &r.binding, &i.object, i.metadata_only)
+        |db| db.file_working_recovery_read_comparison(
+            r,
+            &r.binding,
+            &i.object,
+            i.metadata_only,
+            i.comparison
+        )
     )
 );
 

@@ -102,26 +102,32 @@ fn restore_move(from: &Path, to: &Path) -> Result<()> {
     file_versions::move_exclusive(from, to)
 }
 
+enum ReplacementSource<'a> {
+    File(&'a Path),
+    Patch(&'a [u8]),
+}
+
 /// The original-location journal covers restore and server-owned uploads.
 /// Untagged DTOs preserve existing durable restore journals exactly.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum DirectoryReplaceInput {
     Drop {object:ObjectRef,intent: file_versions::GuiFileVersionIntent},
+    Patch { update: FileVersionUpdate, patch_hash: String },
     Restore(FileVersionRestore),
     Staged(crate::file_content::FileContentUpdate),
 }
 impl DirectoryReplaceInput {
-    fn object(&self)->&ObjectRef { match self { Self::Drop {object,..}=>object, Self::Restore(x)=>&x.object,Self::Staged(x)=>&x.object } }
-    fn version(&self)->u32 { match self { Self::Drop {intent,..}=>intent.expected_version_number,Self::Restore(x)=>x.expected_version_number,Self::Staged(x)=>x.expected_version_number } }
-    fn hash(&self)->&str { match self { Self::Drop {intent,..}=>&intent.expected_content_hash,Self::Restore(x)=>&x.expected_content_hash,Self::Staged(x)=>&x.expected_content_hash } }
+    fn object(&self)->&ObjectRef { match self { Self::Patch {update,..}=>&update.object, Self::Drop {object,..}=>object, Self::Restore(x)=>&x.object,Self::Staged(x)=>&x.object } }
+    fn version(&self)->u32 { match self { Self::Patch {update,..}=>update.expected_version_number,Self::Drop {intent,..}=>intent.expected_version_number,Self::Restore(x)=>x.expected_version_number,Self::Staged(x)=>x.expected_version_number } }
+    fn hash(&self)->&str { match self { Self::Patch {update,..}=>&update.expected_content_hash,Self::Drop {intent,..}=>&intent.expected_content_hash,Self::Restore(x)=>&x.expected_content_hash,Self::Staged(x)=>&x.expected_content_hash } }
     pub(super) fn restore(&self)->Option<&FileVersionRestore> { if let Self::Restore(x)=self {Some(x)} else {None} }
     pub(super) fn staged(&self)->Option<&crate::file_content::FileContentUpdate> { if let Self::Staged(x)=self {Some(x)} else {None} }
     pub(super) fn is_drop(&self)->bool { matches!(self,Self::Drop {..}) }
     pub(super) fn payload(&self,new_hash:&str)->file_versions::CommitPayload {
         if let Self::Drop {intent,..}=self {return file_versions::CommitPayload::NativeDrop {intent:intent.clone()};}
         let update=FileVersionUpdate {object:self.object().clone(),expected_version_number:self.version(),expected_content_hash:self.hash().into(),new_content_hash:new_hash.into()};
-        file_versions::registered_payload(&update,None,self.staged().map(|x|x.staged_content_id.as_str()),self.restore())
+        file_versions::registered_payload(&update,if let Self::Patch {patch_hash,..}=self {Some(patch_hash.as_str())}else{None},self.staged().map(|x|x.staged_content_id.as_str()),self.restore())
     }
 }
 
@@ -397,7 +403,7 @@ impl Database {
         };
         let synchronous:i64=self.conn.pragma_query_value(None,"synchronous",|r|r.get(0)).map_err(|e|error(e.into()))?;
         self.conn.pragma_update(None,"synchronous",synchronous.max(2)).map_err(|e|error(e.into()))?;
-        let result=self.directory_replace_bound(request,binding,&input,source,&intent.new_content_hash,None,fence,&precommit);
+        let result=self.directory_replace_bound(request,binding,&input,ReplacementSource::File(source),&intent.new_content_hash,None,fence,&precommit);
         self.conn.pragma_update(None,"synchronous",synchronous).map_err(|e|error(e.into()))?;
         result
     }
@@ -455,14 +461,20 @@ impl Database {
         precommit: &dyn Fn() -> AgentResult<()>,
     ) -> AgentResult<FileVersionCommitOutcome> {
         input.validate()?;
-        self.directory_replace_bound(request,binding,&DirectoryReplaceInput::Restore(input.clone()),&source.managed_path,&source.content_hash,Some(source),fence,precommit)
+        self.directory_replace_bound(request,binding,&DirectoryReplaceInput::Restore(input.clone()),ReplacementSource::File(&source.managed_path),&source.content_hash,Some(source),fence,precommit)
     }
     pub(crate) fn project_file_staged_directory_bound(
         &self,request:&RequestContext,binding:&WorkspaceBinding,update:&FileVersionUpdate,stage_id:&str,source:&Path,
         fence:&WorkspaceCommitFence,precommit:&dyn Fn()->AgentResult<()>,
     )->AgentResult<FileVersionCommitOutcome> {
         let input=DirectoryReplaceInput::Staged(crate::file_content::FileContentUpdate {object:update.object.clone(),expected_version_number:update.expected_version_number,expected_content_hash:update.expected_content_hash.clone(),staged_content_id:stage_id.into()});
-        self.directory_replace_bound(request,binding,&input,source,&update.new_content_hash,None,fence,precommit)
+        self.directory_replace_bound(request,binding,&input,ReplacementSource::File(source),&update.new_content_hash,None,fence,precommit)
+    }
+    pub(crate) fn project_file_patch_directory_bound(
+        &self, request:&RequestContext, binding:&WorkspaceBinding, update:&FileVersionUpdate, patch_hash:&str, bytes:&[u8], fence:&WorkspaceCommitFence,
+    )->AgentResult<FileVersionCommitOutcome> {
+        let input = DirectoryReplaceInput::Patch {update:update.clone(),patch_hash:patch_hash.into()};
+        self.directory_replace_bound(request,binding,&input,ReplacementSource::Patch(bytes),&update.new_content_hash,None,fence,&|| Ok(()))
     }
     fn directory_replace_authorize(
         &self,request:&RequestContext,binding:&WorkspaceBinding,input:&DirectoryReplaceInput,historical:Option<&FileRestoreSource>,
@@ -477,7 +489,7 @@ impl Database {
         request: &RequestContext,
         binding: &WorkspaceBinding,
         input: &DirectoryReplaceInput,
-        source: &Path,
+        source: ReplacementSource<'_>,
         new_hash: &str,
         historical: Option<&FileRestoreSource>,
         fence: &WorkspaceCommitFence,
@@ -541,7 +553,7 @@ impl Database {
                 "file.version.commit",
                 &payload,
                 |_| {
-                    if input.is_drop() {
+                    if input.is_drop() || matches!(input, DirectoryReplaceInput::Patch {..}) {
                         self.directory_replace_authorize(request, binding, input, historical)?;
                         self.directory_baseline(input.object(), input.version(), input.hash())
                             .map_err(error)?;
@@ -574,12 +586,31 @@ impl Database {
             .ok_or_else(|| AgentError::new(ErrorCode::InvalidArgument, "File has no parent"))?;
         let staged = live_parent.join(format!(".pm-restore-new-{nonce}"));
         let backup = live_parent.join(format!(".pm-restore-old-{nonce}"));
-        let (hash, _, new_identity) = file_versions::snapshot_bounded(
-            source,
-            &staged,
-            Some(crate::file_text_patch::MAX_FILE_BYTES as u64),
-        )
-        .map_err(error)?;
+        let (hash, new_identity) = match source {
+            ReplacementSource::Patch(bytes) => {
+                use std::io::Write;
+                let mut file = fs::OpenOptions::new().write(true).create_new(true)
+                    .open(&staged).map_err(|e| error(e.into()))?;
+                let identity = file_versions::identity(&file).map_err(error)?;
+                if let Err(failure) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+                    drop(file);
+                    if file_versions::path_identity(&staged).map_err(error)? == identity {
+                        fs::remove_file(&staged).map_err(|cleanup| AgentError::new(
+                            ErrorCode::IoFailed, format!("Patch staging failed: {failure}; cleanup failed: {cleanup}"),
+                        ))?;
+                    }
+                    return Err(error(failure.into()));
+                }
+                drop(file);
+                (file_versions::checksum(&staged).map_err(error)?, identity)
+            }
+            ReplacementSource::File(path) => {
+                let (hash, _, identity) = file_versions::snapshot_bounded(
+                    path, &staged, Some(crate::file_text_patch::MAX_FILE_BYTES as u64),
+                ).map_err(error)?;
+                (hash, identity)
+            }
+        };
         if hash != new_hash {
             return Err(AgentError::new(
                 ErrorCode::SourceChanged,
