@@ -143,7 +143,7 @@ export function MarkdownFileContent({toolbar, menuToolbar, binding, baseline, wo
     return () => window.clearTimeout(timer);
   },[readOnly,snapshot?.edits,isPending,snapshot?.saving,error]);
   const value = snapshot?.edits[0] ?? snapshot?.model ?? text;
-  const status = readOnly ? '历史版本 · 只读' : error ? '保存失败' : snapshot?.saving ? '正在保存…' : snapshot?.dirty || isPending ? '未保存' : '已保存';
+  const status = readOnly ? '历史版本 · 只读' : error ? '保存失败' : snapshot?.saving ? '正在保存…' : snapshot?.dirty || isPending ? '未保存' : snapshot?.working?.pendingArchive ? '已保存 · 空闲后保留版本' : '已保存';
 
   return <section className="office-file-content markdown-file-content" aria-label="Markdown 文件内容" onCompositionUpdateCapture={()=>reportActivity()} onKeyDownCapture={event => {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {

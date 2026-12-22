@@ -244,6 +244,7 @@ pub(crate) async fn file_drop_prepare(
     request_id: String,
     source_path: String,
     target: DropTarget,
+    source_disposition: Option<crate::db::file_drop::SourceDisposition>,
 ) -> AgentResult<DropPrepared> {
     let owner = drop_owner(&target);
     caller_scope(&caller, owner)?;
@@ -263,6 +264,7 @@ pub(crate) async fn file_drop_prepare(
                 binding,
                 std::path::Path::new(&source_path),
                 target,
+                source_disposition,
             )?;
             if let Some(guard) = guard {
                 guard.prepared()?;

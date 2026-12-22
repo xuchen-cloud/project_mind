@@ -129,18 +129,20 @@ function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relative
   return <>
     {directory.isPending ? <p className="project-directory__message" style={indentation} role="status">正在读取目录…</p> : null}
     {directory.isError ? <div className="project-directory__message" style={indentation} role="alert">{getErrorMessage(directory.error, "无法读取项目目录")}<button type="button" onClick={() => void directory.refetch()}>重试读取目录</button></div> : null}
-    {directory.data?.length === 0 ? <p className="project-directory__message" style={indentation}>此目录为空</p> : null}
+    {directory.data?.length === 0 ? <p data-file-drop-block={depth > 0 || undefined} className="project-directory__message" style={indentation}>此目录为空</p> : null}
     {directory.data?.map(entry => {
       const dropDocument = entry.kind === "file" ? fileIndex.findByRelativePath(entry.relativePath) : undefined;
+      const canUpdate = dropDocument?.health === "normal" && dropDocument.currentVersionNumber > 0;
       const starred = dropDocument?.isStarred;
       const item: FileSelectionItem = { key: `${entry.kind}:${entry.relativePath}`, relativePath: entry.relativePath, kind: entry.kind, ...(dropDocument ? { fileId: dropDocument.id } : {}) };
       const selected = selection.selected.has(item.key);
       const renameInput = entry.kind === "file" ? renderRenameInput?.(entry.relativePath) : renderDirectoryRenameInput(entry.relativePath);
       return <div key={entry.relativePath}>
-      {renameInput ? <div className="project-directory__entry" style={indentation}>
+      {renameInput ? <div data-file-drop-block className="project-directory__entry" style={indentation}>
         {entry.kind === "directory" ? <ChevronRight size={12} aria-hidden="true" /> : <FileIcon name={entry.name} size={12} />}{renameInput}{starred ? <ListPinIndicator label="标星" /> : null}
       </div> : <button type="button" {...fileSelectionData(item)} data-selected={selected} aria-pressed={selected} className={`project-directory__entry ${selected ? "is-selected" : ""} ${entry.kind === "file" && entry.relativePath === activeRelativePath ? "is-active" : ""}`} style={indentation}
-        data-file-drop-target={dropDocument ? JSON.stringify({ id: dropDocument.id, name: dropDocument.name,
+        data-file-drop-block={!canUpdate || undefined}
+        data-file-drop-target={canUpdate ? JSON.stringify({ id: dropDocument.id, name: dropDocument.name,
           documentId: dropDocument.id, projectId: dropDocument.projectId, managedPath: dropDocument.managedPath,
           expectedVersionNumber: dropDocument.currentVersionNumber }) : undefined}
         aria-label={entry.name}
@@ -164,6 +166,7 @@ function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relative
         }}>
         {entry.kind === "directory" ? <ChevronRight size={12} strokeWidth={1.5} className="project-directory__chevron" aria-hidden="true" /> : <FileIcon name={entry.name} size={12} />}
         <span className="project-directory__name" title={entry.name}>{entry.name}</span>
+        {canUpdate ? <span data-file-drop-update>更新版本</span> : null}
         {starred ? <ListPinIndicator label="标星" /> : null}
       </button>}
       {entry.kind === "directory" && expanded.has(entry.relativePath) ? <div className="project-directory__children" style={{ "--directory-guide-left": `${4 + depth * 12 + 6}px` } as CSSProperties}>
@@ -397,7 +400,7 @@ export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, bi
       else directoryActions.openMenu(item.relativePath, x, y);
     }
   };
-  return <div ref={element} className="project-directory">{menuError || directoryActions.error ? <p role="alert">{menuError || directoryActions.error}</p> : null}<HomeSidebarList label={projectId === null ? "工作区目录内容" : "项目目录内容"}>
+  return <div ref={element} className="project-directory">{menuError || directoryActions.error ? <p role="alert">{menuError || directoryActions.error}</p> : null}<HomeSidebarList fileDropArea label={projectId === null ? "工作区目录内容" : "项目目录内容"}>
     <DirectoryBranch workspaceRoot={activeWorkspaceRoot} binding={directoryBinding} key={`${activeWorkspaceRoot}:${rootPath}:${projectId}:${directoryBinding?.workspaceId}:${directoryBinding?.generation}`} rootPath={rootPath} projectId={projectId} relativePath="" depth={0} enabled={enabled && (!bindingRequired || !!directoryBinding)} activeRelativePath={activeRelativePath} selection={selection} onContextMenu={onContextMenu} renderRenameInput={fileMenu?.renderRenameInput} renderDirectoryRenameInput={directoryActions.renderRenameInput} fileIndex={fileIndex} />
   </HomeSidebarList>{directoryActions.panel}{bulkMenu?.scope === selectionScope ? createPortal(<ActionContextMenu
     x={bulkMenu.x} y={bulkMenu.y} ariaLabel="所选文件操作" onClose={() => setBulkMenu(null)} actions={[

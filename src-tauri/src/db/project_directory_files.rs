@@ -43,7 +43,14 @@ fn failure(code: &'static str, message: &str) -> anyhow::Error {
     }
     .into()
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Copy, PartialEq)]
+enum DirectoryPublish {
+    Observe,
+    Replace,
+    ConfirmLocation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DirectoryFile {
     pub object: ObjectRef,
@@ -639,7 +646,7 @@ impl Database {
         self.directory_change(&tx, &object, "file.directory.pending", "unavailable")?;
         tx.commit()?;
         drop(identity_lock);
-        match self.directory_publish(workspace, project, &path, &object, false, None) {
+        match self.directory_publish(workspace, project, &path, &object) {
             Ok(file) => Ok(file),
             Err(error) => self.directory_state(
                 &object,
@@ -656,8 +663,6 @@ impl Database {
         project: Option<i64>,
         path: &Path,
         existing: &ObjectRef,
-        replacement: bool,
-        baseline: Option<(u32, &str)>,
     ) -> Result<DirectoryFile> {
         let root = self.directory_owner(workspace, project)?;
         let relative = file_versions::relative(&root, path)?.replace('\\', "/");
@@ -668,8 +673,8 @@ impl Database {
             project,
             path,
             existing,
-            replacement,
-            baseline,
+            DirectoryPublish::Observe,
+            None,
             None,
             None,
         )
@@ -680,7 +685,7 @@ impl Database {
         project: Option<i64>,
         path: &Path,
         existing: &ObjectRef,
-        replacement: bool,
+        mode: DirectoryPublish,
         baseline: Option<(u32, &str)>,
         receipt: Option<(
             &crate::agent::access::RequestContext,
@@ -689,6 +694,7 @@ impl Database {
         gui: Option<(&str, &file_versions::GuiFileVersionIntent, bool)>,
     ) -> Result<DirectoryFile> {
         self.directory_require_no_pending(path, project)?;
+        let replacement = mode != DirectoryPublish::Observe;
         if !replacement && self.file_working_matches_live(existing)? { return self.directory_projection(existing); }
         let _identity_lock = self.file_storage_lock("file-import-identities", 1, true)?;
         let root = self.directory_owner(workspace, project)?;
@@ -732,6 +738,12 @@ impl Database {
         file_versions::sync_directory(&snapshots)?;
         business_path(&root, &relative)?;
         let previous_hash = self.directory_hash(document.id, document.current_version_number)?;
+        // Confirmation authorizes a change of location only. Check the actual
+        // snapshot, since the candidate may change during the copy.
+        if mode == DirectoryPublish::ConfirmLocation && previous_hash.as_ref() != Some(&hash) {
+            fs::remove_file(&snapshot)?;
+            return Err(failure("hash_mismatch", "目标内容与原版本不同，请核对后再确认内容替换。"));
+        }
         if let Some((_, intent, _)) = gui {
             if hash != intent.expected_content_hash {
                 return Err(failure("source_changed", "File changed after GUI preflight"));
@@ -907,7 +919,7 @@ impl Database {
         let object = ObjectRef { workspace_id: workspace.into(), scope: super::file_scope::scope(intent.project_id),
             kind: ObjectKind::File, id: intent.document_id.to_string() };
         let file = self.directory_publish_locked(workspace, intent.project_id, Path::new(&intent.managed_path),
-            &object, true, None, None, Some((request_id, intent, register_current_bytes)))
+            &object, DirectoryPublish::Replace, None, None, Some((request_id, intent, register_current_bytes)))
             .map_err(|error| {
                 let error = FileServiceError::from_error(error);
                 let code = match error.code {
@@ -927,10 +939,26 @@ impl Database {
                 no_change: file.version_number == intent.expected_version_number } })
     }
     fn directory_refresh(&self, object: &ObjectRef) -> Result<DirectoryFile> {
+        self.directory_refresh_at(object, None)
+    }
+    fn directory_refresh_at(&self, object: &ObjectRef, event_path: Option<&Path>) -> Result<DirectoryFile> {
         let (project, id) = file_id(object)?;
         let _project_lock = self.file_project_lock(project, false)?;
         let _file_lock = self.file_version_lock(id)?;
         let (document, root) = self.directory_target(object)?;
+        if let Some(expected) = event_path {
+            if Path::new(&document.managed_path) != expected {
+                return Err(failure("revision_conflict", "文件位置已变化，请重新核对。"));
+            }
+            if let Err(error) = self.file_working_require_archived(id) {
+                if error.code == crate::agent::errors::ErrorCode::RevisionConflict {
+                    return self.directory_projection(object);
+                }
+                return Err(anyhow!(error.message));
+            }
+            let current = self.directory_projection(object)?;
+            if current.state == "ambiguous" || current.state == "missing" { return Ok(current); }
+        }
         let path = PathBuf::from(&document.managed_path);
         let relative = path
             .strip_prefix(&root)?
@@ -947,6 +975,13 @@ impl Database {
                 },
                 &error.to_string(),
             );
+        }
+        // A confirmed absence breaks same-path continuity. A later manual
+        // open must not bypass the watcher's identity guard.
+        if document.health == "missing" && document.storage_mode == "project_directory" {
+            let mut previous = self.directory_projection(object)?;
+            previous.reason = Some("原位置已有文件，请核对后再关联原有历史。".into());
+            return Ok(previous);
         }
         // A missing original (including a removed ancestor) is a navigation
         // state. Do not read its physical identity before reporting missing:
@@ -988,7 +1023,8 @@ impl Database {
             // Bootstrap only the existing legacy path. A known hash retains its
             // version; unknown historical bytes stay unknown and get a new head.
             return self.directory_publish_locked(
-                &object.workspace_id, project, &path, object, previous_hash.is_none(),
+                &object.workspace_id, project, &path, object,
+                if previous_hash.is_none() { DirectoryPublish::Replace } else { DirectoryPublish::Observe },
                 Some((document.current_version_number.try_into()?, previous_hash.as_deref().unwrap_or(""))),
                 None, None,
             );
@@ -1007,7 +1043,7 @@ impl Database {
                 document.project_id,
                 &path,
                 object,
-                false,
+                DirectoryPublish::Observe,
                 None,
                 None,
                 None,
@@ -1065,7 +1101,7 @@ impl Database {
             document.project_id,
             &path,
             object,
-            false,
+            DirectoryPublish::Observe,
             None,
             None,
             None,
@@ -1225,6 +1261,8 @@ impl Database {
         let (project, id) = file_id(object)?;
         let _project_lock = self.file_project_lock(project, false)?;
         let _file_lock = self.file_version_lock(id)?;
+        // Validate visibility and ownership before recovery uses this ObjectRef.
+        self.directory_target(object)?;
         self.directory_restore_recover_locked(object)?;
         self.working_recover_locked(object).map_err(|e| anyhow!(e.message))?;
         self.file_working_require_archived(id).map_err(|e| anyhow!(e.message))?;
@@ -1280,18 +1318,12 @@ impl Database {
             ));
         }
         self.directory_unclaimed(&path, object)?;
-        if confirmation == "location" && Some(file_versions::checksum(&path)?.as_str()) != hash {
-            return Err(failure(
-                "hash_mismatch",
-                "Relocation cannot replace registered content; explicitly confirm replacement",
-            ));
-        }
         self.directory_publish_locked(
             &object.workspace_id,
             project,
             &path,
             object,
-            true,
+            if confirmation == "location" { DirectoryPublish::ConfirmLocation } else { DirectoryPublish::Replace },
             Some((version, hash.unwrap_or(""))),
             None,
             None,
@@ -1721,11 +1753,23 @@ impl Database {
             return self.project_file_scan_page(workspace, project, None, limit, false, true, relative);
         }
         if !metadata.is_file() { return Ok(result); }
-        let known: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM documents WHERE project_id IS ?1 AND managed_path=?2 AND storage_mode='project_directory')",
+        let known: Option<i64> = self.conn.query_row(
+            "SELECT id FROM documents WHERE project_id IS ?1 AND managed_path=?2 AND storage_mode='project_directory'",
             params![project, self.encode_path_ref(&path)], |r| r.get(0),
-        )?;
-        if !known {
+        ).optional()?;
+        if let Some(id) = known {
+            let object = ObjectRef { workspace_id: workspace.into(), scope: super::file_scope::scope(project), kind: ObjectKind::File, id: id.to_string() };
+            let before = self.directory_projection(&object)?;
+            match self.directory_refresh_at(&object, Some(&path)) {
+                Ok(file) => {
+                    if before != file { result.files.push(file); }
+                }
+                Err(error) => {
+                    result.failures.push(ScanFailure { relative_path: relative.into(), reason: format!("{error:#}") });
+                    result.complete = false;
+                }
+            }
+        } else {
             match self.project_file_register(workspace, project, relative) {
                 Ok(file) => result.files.push(file),
                 Err(error) => {

@@ -192,3 +192,11 @@ it('persists undo back to the original source after an earlier working save',asy
  expect(fileWorkingApi.saveText).toHaveBeenLastCalledWith(binding,{...workingInput,expectedRevision:2,expectedContentHash:'hash2',text:original},expect.any(String));
  expect(view.onDirty).toHaveBeenLastCalledWith(false);view.cleanup();
 });
+
+it('shows saved working content awaiting archive like Office', async () => {
+  const view = await mount();
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'changed' } });
+  await act(() => view.flush());
+  expect(screen.getByRole('status')).toHaveTextContent('已保存 · 空闲后保留版本');
+  view.cleanup();
+});

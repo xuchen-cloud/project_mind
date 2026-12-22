@@ -99,8 +99,14 @@ fn source_replacement_keeps_snapshot_target_and_replacement() {
     let mut f = fixture();
     let p = source(&f, "source.md", b"captured");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     fs::remove_file(&p).unwrap();
     fs::write(&p, b"replacement").unwrap();
     let adapter = trash(&f, false);
@@ -125,8 +131,14 @@ fn cleanup_permission_failure_preserves_target_source_and_replay() {
     let mut f = fixture();
     let p = source(&f, "source.md", b"captured");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let adapter = trash(&f, true);
     let result =
         f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
@@ -151,29 +163,41 @@ fn cleanup_permission_failure_preserves_target_source_and_replay() {
     .is_file());
 }
 #[test]
-fn no_change_recycles_independent_external_copy_and_never_reimports() {
+fn no_change_retains_independent_external_copy_and_never_reimports() {
     let mut f = fixture();
     let file = import(&mut f);
     let p = source(&f, "independent.MD", b"original");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let adapter = trash(&f, false);
     let result =
         f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
             .unwrap();
     assert!(result.no_change);
     assert_eq!(result.version_number, 1);
-    assert!(!p.exists());
+    assert!(p.exists());
     let replay_prepare =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     assert_eq!(intent.intent_id, replay_prepare.intent_id);
     let replay =
         f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
             .unwrap();
     assert_eq!(replay.document_id, file.id);
-    assert_eq!(adapter.calls.get(), 1);
+    assert_eq!(adapter.calls.get(), 0);
     assert_eq!(
         f.db.document_list_versions(crate::models::DocumentListVersionsInput {
             document_id: file.id
@@ -196,14 +220,20 @@ fn managed_and_same_physical_sources_are_never_trashed() {
             PathBuf::from(&file.managed_path)
         };
         let intent =
-            f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-                .unwrap();
+            f.db.file_drop_prepare(
+                &f.request,
+                &f.binding,
+                &p,
+                update(&file),
+                Some(SourceDisposition::Move),
+            )
+            .unwrap();
         let adapter = trash(&f, false);
         let result =
             f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
                 .unwrap();
         assert!(result.no_change);
-        assert!(result.cleanup_warning.is_some());
+        assert!(result.cleanup_warning.is_none());
         assert!(p.exists());
         assert_eq!(adapter.calls.get(), 0);
     }
@@ -219,7 +249,8 @@ fn symlink_directory_and_format_are_rejected_without_cleanup() {
             &f.request,
             &f.binding,
             f.external.path(),
-            new_target("bad.md")
+            new_target("bad.md"),
+            Some(SourceDisposition::Move)
         )
         .is_err());
     #[cfg(unix)]
@@ -228,15 +259,27 @@ fn symlink_directory_and_format_are_rejected_without_cleanup() {
         std::os::unix::fs::symlink(&file.managed_path, &p).unwrap();
         assert!(f
             .db
-            .file_drop_prepare(&f.request, &f.binding, &p, update(&file))
+            .file_drop_prepare(
+                &f.request,
+                &f.binding,
+                &p,
+                update(&file),
+                Some(SourceDisposition::Move)
+            )
             .is_err());
         assert!(p.symlink_metadata().unwrap().file_type().is_symlink());
     }
     let p = source(&f, "binary.pdf", b"PDF");
     assert_eq!(
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap_err()
-            .code,
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move)
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::InvalidArgument
     );
     assert_eq!(adapter.calls.get(), 0);
@@ -247,8 +290,14 @@ fn failed_destination_never_cleans_and_retry_reuses_one_native_receipt() {
     let mut f = fixture();
     let p = source(&f, "source.md", b"captured");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let adapter = trash(&f, false);
     f.db.conn.execute_batch("CREATE TRIGGER reject_drop BEFORE INSERT ON document_versions BEGIN SELECT RAISE(ABORT,'fixture SQL failure'); END;").unwrap();
     assert!(f
@@ -270,8 +319,14 @@ fn partial_success_and_expired_binding_stay_separate() {
     let mut f = fixture();
     let p = source(&f, "first.md", b"first");
     let a =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let adapter = trash(&f, false);
     let result =
         f.db.file_drop_commit(&f.request, &f.binding, &a.intent_id, &adapter)
@@ -280,8 +335,14 @@ fn partial_success_and_expired_binding_stay_separate() {
     let mut next = f.request.clone();
     next.request_id = "second".into();
     let b =
-        f.db.file_drop_prepare(&next, &f.binding, &q, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &next,
+            &f.binding,
+            &q,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     assert!(f
         .db
         .file_drop_commit(&next, &f.binding, &b.intent_id, &adapter)
@@ -322,8 +383,14 @@ fn source_directory_permission_failure_keeps_committed_destination() {
     let source = folder.join("source.md");
     fs::write(&source, b"permission source").unwrap();
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &source, new_target("permission.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &source,
+            new_target("permission.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
     let adapter = trash(&f, false);
     let result =
@@ -372,8 +439,14 @@ fn history_and_workspace_resource_sources_are_retained() {
             )
         };
         let intent =
-            f.db.file_drop_prepare(&f.request, &f.binding, &source, new_target("retained.md"))
-                .unwrap();
+            f.db.file_drop_prepare(
+                &f.request,
+                &f.binding,
+                &source,
+                new_target("retained.md"),
+                Some(SourceDisposition::Move),
+            )
+            .unwrap();
         let adapter = trash(&f, false);
         let result =
             f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
@@ -389,8 +462,14 @@ fn identical_bytes_from_replaced_physical_source_are_retained() {
     let mut f = fixture();
     let p = source(&f, "source.md", b"captured");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let replacement = source(&f, "replacement.md", b"captured");
     fs::rename(replacement, &p).unwrap();
     let adapter = trash(&f, false);
@@ -406,8 +485,14 @@ fn committed_import_receipt_recovers_after_result_write_failure() {
     let mut f = fixture();
     let p = source(&f, "source.md", b"captured");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("new.md"))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            new_target("new.md"),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let adapter = trash(&f, false);
     f.db.conn.execute_batch("CREATE TRIGGER reject_drop_result BEFORE UPDATE OF result ON file_drop_intents BEGIN SELECT RAISE(ABORT,'result write failed'); END;").unwrap();
     assert!(f
@@ -456,8 +541,14 @@ fn saved_pending_working_is_archived_once_before_drop_and_changed_commit_ends_se
     let source = source(&f, "next.md", b"dropped bytes");
     let target = update(&file);
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &source, target.clone())
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &source,
+            target.clone(),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     assert_eq!(
         f.db.document_record(file.id)
             .unwrap()
@@ -466,8 +557,14 @@ fn saved_pending_working_is_archived_once_before_drop_and_changed_commit_ends_se
         "explicit drop prepare must preserve saved working as a version"
     );
     let repeated =
-        f.db.file_drop_prepare(&f.request, &f.binding, &source, target)
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &source,
+            target,
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     assert_eq!(intent.intent_id, repeated.intent_id);
     assert_eq!(
         f.db.document_record(file.id)
@@ -554,7 +651,13 @@ fn drop_archive_prepare_receipt_failure_resumes_once_and_commit_failure_keeps_se
     f.db.conn.execute_batch("CREATE TRIGGER fail_prepare BEFORE INSERT ON agent_operation_receipts WHEN NEW.operation='file.drop.prepare' BEGIN SELECT RAISE(ABORT,'prepare failure'); END;").unwrap();
     assert!(f
         .db
-        .file_drop_prepare(&f.request, &f.binding, &p, update(&file))
+        .file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move)
+        )
         .is_err());
     assert_eq!(
         f.db.document_record(file.id)
@@ -570,8 +673,14 @@ fn drop_archive_prepare_receipt_failure_resumes_once_and_commit_failure_keeps_se
         .execute_batch("DROP TRIGGER fail_prepare")
         .unwrap();
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     assert_eq!(
         f.db.document_record(file.id)
             .unwrap()
@@ -633,8 +742,14 @@ fn saved_pending_identical_drop_is_no_change_and_keeps_sessions() {
     let session = saved_pending(&mut f, &file);
     let p = source(&f, "same.md", b"saved pending");
     let intent =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let result =
         f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &trash(&f, false))
             .unwrap();
@@ -645,7 +760,7 @@ fn saved_pending_identical_drop_is_no_change_and_keeps_sessions() {
         .db
         .file_working_session_base(&f.request, &f.binding, &session)
         .is_ok());
-    assert!(!p.exists());
+    assert_eq!(fs::read(p).unwrap(), b"saved pending");
 }
 #[test]
 fn drop_prepare_saved_writer_change_fails_cas_without_rearchive() {
@@ -656,7 +771,13 @@ fn drop_prepare_saved_writer_change_fails_cas_without_rearchive() {
     f.db.conn.execute_batch("CREATE TRIGGER fail_prepare BEFORE INSERT ON agent_operation_receipts WHEN NEW.operation='file.drop.prepare' BEGIN SELECT RAISE(ABORT,'prepare failure'); END;").unwrap();
     assert!(f
         .db
-        .file_drop_prepare(&f.request, &f.binding, &p, update(&file))
+        .file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move)
+        )
         .is_err());
     f.db.conn
         .execute_batch("DROP TRIGGER fail_prepare")
@@ -686,9 +807,15 @@ fn drop_prepare_saved_writer_change_fails_cas_without_rearchive() {
     )
     .unwrap();
     assert_eq!(
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap_err()
-            .code,
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move)
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::RevisionConflict
     );
     assert_eq!(
@@ -720,8 +847,14 @@ fn changed_drop_keeps_directory_file_name_live_path_and_old_version_bytes() {
         .unwrap();
     let p = source(&f, "different.md", b"new body");
     let prepared =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&directory))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&directory),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let result =
         f.db.file_drop_commit(
             &f.request,
@@ -749,8 +882,14 @@ fn review_drop_freezes_legacy_head_independently_of_external_hardlink() {
     fs::hard_link(&file.managed_path, &alias).unwrap();
     let p = source(&f, "new.md", b"new body");
     let prepared =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let result =
         f.db.file_drop_commit(
             &f.request,
@@ -826,8 +965,14 @@ fn review_drop_after_owner_move_replaces_on_live_volume_under_exdev_injection() 
     );
     let p = source(&f, "new.md", b"new body");
     let prepared =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&moved))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&moved),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     let result =
         f.db.file_drop_commit(
             &f.request,
@@ -944,8 +1089,14 @@ fn review_move_baseline_rejects_committed_drop_residue_without_writes() {
     let file = import(&mut f);
     let p = source(&f, "new.md", b"new body");
     let prepared =
-        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file))
-            .unwrap();
+        f.db.file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move),
+        )
+        .unwrap();
     crash_drop(&f, &prepared.intent_id, None, 4, false);
     f.request.scope_grant.operations.push("file.move".into());
     assert_eq!(
@@ -1000,8 +1151,14 @@ fn review_drop_cross_volume_crashes_recover_snapshots_and_replay_once() {
         fs::hard_link(&moved.managed_path, &alias).unwrap();
         let p = source(&f, "replacement.md", b"replacement");
         let prepared =
-            f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&moved))
-                .unwrap();
+            f.db.file_drop_prepare(
+                &f.request,
+                &f.binding,
+                &p,
+                update(&moved),
+                Some(SourceDisposition::Move),
+            )
+            .unwrap();
         crash_drop(&f, &prepared.intent_id, moved.project_id, stage, true);
         assert!(p.exists(), "source must survive every destination crash");
         assert_eq!(
@@ -1075,4 +1232,48 @@ fn review_drop_cross_volume_crashes_recover_snapshots_and_replay_once() {
             0
         );
     }
+}
+
+#[test]
+fn default_copy_preserves_external_source() {
+    let mut f = fixture();
+    let p = source(&f, "copy.md", b"copied");
+    let intent =
+        f.db.file_drop_prepare(&f.request, &f.binding, &p, new_target("copy.md"), None)
+            .unwrap();
+    let adapter = trash(&f, false);
+    let result =
+        f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
+            .unwrap();
+    assert!(!result.no_change);
+    assert!(p.exists());
+    assert_eq!(adapter.calls.get(), 0);
+    assert!(result.cleanup_warning.is_none());
+}
+
+#[test]
+fn copy_update_preserves_source_and_prepare_binds_disposition() {
+    let mut f = fixture();
+    let file = import(&mut f);
+    let p = source(&f, "copy-update.md", b"changed");
+    let intent =
+        f.db.file_drop_prepare(&f.request, &f.binding, &p, update(&file), None)
+            .unwrap();
+    assert!(f
+        .db
+        .file_drop_prepare(
+            &f.request,
+            &f.binding,
+            &p,
+            update(&file),
+            Some(SourceDisposition::Move)
+        )
+        .is_err());
+    let adapter = trash(&f, false);
+    let result =
+        f.db.file_drop_commit(&f.request, &f.binding, &intent.intent_id, &adapter)
+            .unwrap();
+    assert!(!result.no_change);
+    assert!(p.exists());
+    assert_eq!(adapter.calls.get(), 0);
 }

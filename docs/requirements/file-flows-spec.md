@@ -1,5 +1,7 @@
 # Record/File 移动、拖入与 File Version 标记
 
+> 后续变更见 [File 全流程方案](file-lifecycle.md)。#320 修订 G14 的整区拖入、停留切换与默认剪切，以下保留原验收约定。
+
 对应 Issue：[#304](https://github.com/xuchen-cloud/project_mind/issues/304)。范围：G13、G14、G15。本文记录交付契约；实现与平台验收进度以 Issue 和本轮 `status/fileflows.json` 为准，不能由本文推断已完成。
 
 ## 范围与术语

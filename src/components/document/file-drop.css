@@ -1,0 +1,32 @@
+/* Drag-only controls leave normal row measurements and keyboard order intact. */
+[data-file-drop-update], .file-drop-copy { display:none; }
+[data-file-dragging] :is([data-file-drop-update], .file-drop-copy) {
+  display:block;
+  flex:none;
+  padding:2px 6px;
+  border:1px dashed var(--color-accent);
+  border-radius:6px;
+  color:var(--color-accent);
+  background:var(--color-bg);
+  font-size:var(--type-caption-size);
+  line-height:var(--type-caption-line);
+  white-space:nowrap;
+}
+[data-file-dragging] [data-file-drop-target] { position:relative; }
+[data-file-dragging] [data-file-drop-update] {
+  position:absolute;
+  inset-inline-end:4px;
+  top:50%;
+  transform:translateY(-50%);
+}
+[data-file-dragging] .file-drop-copy {
+  padding:8px;
+  margin-top:4px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  text-align:center;
+}
+[data-file-dragging] :is([data-file-drop-update], .file-drop-copy):hover {
+  background:var(--color-accent-ring);
+  border-style:solid;
+}

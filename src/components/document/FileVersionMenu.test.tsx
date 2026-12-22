@@ -68,7 +68,7 @@ it("marks the sidebar trigger as interactive and keeps dated row names stable", 
   expect(trigger.parentElement).toHaveAttribute("data-document-interactive", "true");
   open();
   const current = screen.getByRole("menuitemradio", { name: "v3" });
-  expect(current).toHaveTextContent("（当前）");
+  expect(current).toHaveTextContent("（最新归档）");
   expect(current.querySelector("time")).toHaveAttribute("datetime", "2026-10-15T08:30:00Z");
 });
 

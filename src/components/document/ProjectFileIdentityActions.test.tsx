@@ -79,10 +79,10 @@ it("requires explicit replacement confirmation for ambiguous identity and keeps 
   vi.mocked(projectFileApi.resolve).mockResolvedValue({ ...file, state: "ambiguous", reason: "Physical identity changed" });
   vi.mocked(projectFileApi.reconcile).mockResolvedValue({ ...file, versionNumber: 4, contentHash: "newhash", relativePath: "资料/new.txt" });
   view(); await open(); target();
-  const submit = screen.getByRole("button", { name: "确认这是同一File的内容替换" });
+  const submit = screen.getByRole("button", { name: "关联并保留为新版本" });
   expect(submit).toBeDisabled(); fireEvent.click(submit);
   expect(projectFileApi.reconcile).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("checkbox", { name: /登记新的不可变版本，保留旧版本和旧引用/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /保留旧版本和原有引用/ }));
   fireEvent.click(submit);
   await screen.findByText("v4");
   expect(projectFileApi.reconcile).toHaveBeenCalledWith(binding, object, "资料/new.txt", 3, "hash3", "replacement");

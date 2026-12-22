@@ -2,8 +2,9 @@ import { useSearchResultsMotion } from "../../hooks/useSearchResultsMotion";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 /** Fade only the edges with off-screen content; headings stay outside the mask. */
-export function HomeSidebarList({ label, children, searchKey, scrollRef, variant = "sidebar" }: {
+export function HomeSidebarList({ label, children, searchKey, scrollRef, fileDropArea, variant = "sidebar" }: {
   label: string;
+  fileDropArea?: boolean;
   children: ReactNode;
   searchKey?: string;
   scrollRef?: RefObject<HTMLDivElement | null>;
@@ -36,7 +37,7 @@ export function HomeSidebarList({ label, children, searchKey, scrollRef, variant
   useLayoutEffect(measure, [children]);
 
   return <div style={{ "--scroll-fade-top-opacity": edges.top, "--scroll-fade-bottom-opacity": edges.bottom } as CSSProperties} className={`home-side__list-frame${variant === "todo" ? " todo-rail__list-frame" : ""}`} data-overflow-top={edges.top > 0 || undefined} data-overflow-bottom={edges.bottom > 0 || undefined}>
-    <div ref={node => { viewport.current = node; if (scrollRef) scrollRef.current = node; }} className={`home-side__list${variant === "todo" ? " todo-rail__list-scroll" : ""}`} role="region" aria-label={label}
+    <div ref={node => { viewport.current = node; if (scrollRef) scrollRef.current = node; }} className={`home-side__list${variant === "todo" ? " todo-rail__list-scroll" : ""}`} role="region" aria-label={label} data-file-drop-add={fileDropArea || undefined}
     data-overflow-top={edges.top > 0 || undefined} data-overflow-bottom={edges.bottom > 0 || undefined} onScroll={measure}>
     <div ref={content}>{children}</div>
     </div>

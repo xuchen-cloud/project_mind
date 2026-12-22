@@ -676,7 +676,7 @@ impl Database {
                     project,
                     &target,
                     input.object(),
-                    true,
+                    DirectoryPublish::Replace,
                     Some((input.version(), input.hash())),
                     Some((request, input)),
                     None,

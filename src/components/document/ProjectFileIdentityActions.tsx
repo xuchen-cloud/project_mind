@@ -16,8 +16,10 @@ export interface ProjectFileIdentityActionsProps {
   fileId: number;
   visible: boolean;
   initialOpen?: boolean;
+  candidatePath?: string;
+  candidateBinding?: AgentWorkspaceBinding;
   onChanged?: () => void;
-  onRecovered?: () => void;
+  onRecovered?: (binding: AgentWorkspaceBinding, signal: AbortSignal, result: ProjectDirectoryFile) => void | Promise<void>;
 }
 interface Resolved { binding: AgentWorkspaceBinding; file: ProjectDirectoryFile }
 type Action = "move" | "rename" | "location" | "replacement" | "registration";
@@ -33,9 +35,9 @@ function sameObject(a: AgentObjectRef, b: AgentObjectRef) {
 
 /** Location is metadata of this File, never a substitute for its stable identity. */
 export function ProjectFileIdentityActions(props: ProjectFileIdentityActionsProps) {
-  return <IdentityActions key={JSON.stringify([props.workspaceRoot, props.projectId, props.fileId])} {...props} />;
+  return <IdentityActions key={JSON.stringify([props.workspaceRoot, props.projectId, props.fileId, props.candidatePath, props.candidateBinding])} {...props} />;
 }
-function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpen = false, onChanged, onRecovered }: ProjectFileIdentityActionsProps) {
+function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpen = false, candidatePath, candidateBinding, onChanged, onRecovered }: ProjectFileIdentityActionsProps) {
   const ownerLabel = projectId === null ? "工作区" : "项目";
   const client = useQueryClient();
   const panelId = useId();
@@ -43,7 +45,7 @@ function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpe
   const [resolved, setResolved] = useState<Resolved>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState(candidatePath ?? "");
   const [name, setName] = useState("");
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -82,9 +84,10 @@ function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpe
   async function refresh() {
     if (!active.current || request.current) return;
     const controller = new AbortController(); request.current = controller;
-    setBusy(true); setError(undefined); setResolved(undefined);
+    setBusy(true); setError(undefined); setResolved(undefined); setReplacementConfirmed(false);
     try {
-      const binding = await recordDocumentApi.bindingGet(workspaceRoot);
+      const binding = candidateBinding ?? await recordDocumentApi.bindingGet(workspaceRoot);
+      if (candidateBinding) await checkBinding(controller, binding);
       check(controller);
       const object: AgentObjectRef = { workspaceId: binding.workspaceId, scope: fileOwnerScope(projectId), kind: "file", id: String(fileId) };
       const file = await projectFileApi.resolve(binding, object);
@@ -104,7 +107,8 @@ function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpe
     setBusy(true); setError(undefined);
     try {
       await checkBinding(controller, resolved.binding);
-      await projectFileApi.openLocal(resolved.binding, resolved.file.object);
+      if (candidatePath && recovered.current) await recovered.current(resolved.binding, controller.signal, resolved.file);
+      else await projectFileApi.openLocal(resolved.binding, resolved.file.object);
     } catch (failure) { if (current(controller)) setError(message(failure)); }
     finally { if (current(controller)) { request.current = null; setBusy(false); } }
   }
@@ -136,7 +140,7 @@ function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpe
       setReplacementConfirmed(false);
       // Unavailable is an actual failed registration, not a successful new version.
       if (result.state !== "ready") setError(result.reason ?? "文件核对未完成；未确认新版本。");
-      else recovered.current?.();
+      else await recovered.current?.(binding, controller.signal, result);
     } catch (failure) { if (current(controller)) setError(message(failure)); }
     finally { if (current(controller)) { request.current = null; setBusy(false); } }
   }
@@ -144,36 +148,37 @@ function IdentityActions({ workspaceRoot, projectId, fileId, visible, initialOpe
   const canWrite = !busy && !!file?.contentHash;
   const needsConfirmation = file?.state === "ambiguous" || file?.state === "missing";
   return <section className="project-file-identity" hidden={!visible} aria-label="文件身份与位置">
-    <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => {
+    {!candidatePath ? <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => {
       request.current?.abort(); request.current = null; setBusy(false);
-      setResolved(undefined); setError(undefined); setTarget(""); setReplacementConfirmed(false); setOpen(value => !value);
-    }}>文件位置</button>
+      setResolved(undefined); setError(undefined); setTarget(candidatePath ?? ""); setReplacementConfirmed(false); setOpen(value => !value);
+    }}>文件位置</button> : null}
     {open && visible ? <div id={panelId} className="project-file-identity__panel project-file-identity__panel--location" role="region" aria-label="文件位置核对">
       <HomeSidebarList label="文件位置操作">
       <header><strong>文件位置</strong><button type="button" disabled={busy} onClick={() => void refresh()}>刷新核对</button></header>
       {busy ? <p role="status">正在核对文件…</p> : null}
-      {file ? <dl><dt>{ownerLabel}相对路径</dt><dd>{file.relativePath}</dd><dt>状态</dt><dd>{states[file.state]}</dd>
+      {file && candidatePath && needsConfirmation ? <p>最近归档 {file.contentHash ? `v${file.versionNumber}` : "暂无"} · 历史版本和引用仍保留</p>
+        : file ? <dl><dt>{ownerLabel}相对路径</dt><dd>{file.relativePath}</dd><dt>状态</dt><dd>{states[file.state]}</dd>
         {file.reason ? <><dt>原因</dt><dd>{file.reason}</dd></> : null}
         <dt>最新已登记版本</dt><dd>{file.contentHash ? `v${file.versionNumber}` : "尚未登记可核验的版本"}</dd></dl> : null}
-      <button type="button" disabled={busy || file?.state !== "ready"} onClick={() => void openCurrent()}>在本地打开当前文件</button>
-      <p className="project-file-identity__hint">此面板用于核对当前位置；文件缺失或身份待确认时，已保留的历史版本和引用仍可读取。</p>
+      {!candidatePath || file?.state === "ready" ? <button type="button" disabled={busy || file?.state !== "ready"} onClick={() => void openCurrent()}>{candidatePath ? "打开已核对的文件" : "在本地打开当前文件"}</button> : null}
+      {!candidatePath ? <p className="project-file-identity__hint">文件缺失或身份待确认时，已保留的历史版本和引用仍可读取。</p> : null}
       {file && !file.contentHash ? file.state === "ambiguous" ? <>
         <p>旧文件缺少已登记的内容校验信息。请确认当前位置的文件，登记后即可在应用内打开。</p>
         <label className="project-file-identity__confirmation"><input type="checkbox" checked={replacementConfirmed} disabled={busy} onChange={event => setReplacementConfirmed(event.target.checked)} />我确认当前位置的文件是要继续使用的文件：将当前内容登记为新版本，旧版本仍保留为未经核验的内容。</label>
         <button type="button" disabled={busy || !replacementConfirmed} onClick={() => void perform("registration")}>确认并登记当前文件</button>
       </> : <p>缺少已登记内容校验信息，暂不能移动或确认身份。读取失败或超出原生快照预算不会建立新版本。</p> : null}
-      {file?.contentHash && (file.state === "ready" || needsConfirmation) ? <>
-        <label>同{ownerLabel}目标相对路径<input value={target} disabled={busy} placeholder="例如：资料/说明.md" onChange={event => { setTarget(event.target.value); setReplacementConfirmed(false); }} /></label>
-        <p className="project-file-identity__hint">目标必须位于当前{ownerLabel}内。操作前会核对文件内容和版本。</p>
+      {file?.contentHash && ((file.state === "ready" && !candidatePath) || needsConfirmation) ? <>
+        <label>{candidatePath ? `新位置（${ownerLabel}内）` : `同${ownerLabel}目标相对路径`}<input value={target} disabled={busy} placeholder="例如：资料/说明.md" onChange={event => { setTarget(event.target.value); setReplacementConfirmed(false); }} /></label>
+        {!candidatePath ? <p className="project-file-identity__hint">目标必须位于当前{ownerLabel}内。操作前会核对文件内容和版本。</p> : null}
         {file.state === "ready" ? <>
           <button type="button" disabled={!canWrite || !target.trim()} onClick={() => void perform("move")}>移动文件</button>
           <label>新文件名<input value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
           <button type="button" disabled={!canWrite || !name.trim()} onClick={() => void perform("rename")}>重命名文件</button>
         </> : <>
-          <p>确认新位置时，内容须与已登记版本一致。内容发生变化时，请确认是否属于同一文件的内容更新。</p>
+          <p>只改了位置或文件名时，系统会核对内容。内容一致才会关联。</p>
           <button type="button" disabled={!canWrite || !target.trim()} onClick={() => void perform("location")}>确认同一文件的新位置</button>
-          <label className="project-file-identity__confirmation"><input type="checkbox" checked={replacementConfirmed} disabled={busy} onChange={event => setReplacementConfirmed(event.target.checked)} />我确认目标内容属于同一 File 的内容替换：登记新的不可变版本，保留旧版本和旧引用。</label>
-          <button type="button" disabled={!canWrite || !target.trim() || !replacementConfirmed} onClick={() => void perform("replacement")}>确认这是同一File的内容替换</button>
+          <label className="project-file-identity__confirmation"><input type="checkbox" checked={replacementConfirmed} disabled={busy} onChange={event => setReplacementConfirmed(event.target.checked)} />我确认这是同一文件的修改稿，保留旧版本和原有引用。</label>
+          <button type="button" disabled={!canWrite || !target.trim() || !replacementConfirmed} onClick={() => void perform("replacement")}>关联并保留为新版本</button>
         </>}
       </> : null}
       {error ? <p role="alert">{error}</p> : null}

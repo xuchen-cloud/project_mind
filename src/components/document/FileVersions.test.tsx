@@ -41,7 +41,7 @@ it("loads metadata only on open and pages original text at the same immutable ve
 it("compares complete bounded actual snapshots and shows added, removed and unchanged lines", async () => {
   vi.mocked(fileDocumentApi.sourceRead).mockResolvedValueOnce(source()).mockResolvedValueOnce(source()).mockResolvedValueOnce(source(3, "new\ncommon\n"));
   render(<FileVersions {...props} />); await selectOld();
-  fireEvent.click(screen.getByRole("button", { name: "与当前版本比较" }));
+  fireEvent.click(screen.getByRole("button", { name: "与最新归档版本比较" }));
   expect(await screen.findByLabelText("新增行")).toHaveTextContent("new");
   expect(screen.getByLabelText("删除行")).toHaveTextContent("old");
   expect(screen.getByLabelText("未变化行")).toHaveTextContent("common");
@@ -49,7 +49,7 @@ it("compares complete bounded actual snapshots and shows added, removed and unch
 });
 it("does not present a truncated page as a complete text difference", async () => {
   vi.mocked(fileDocumentApi.sourceRead).mockResolvedValueOnce(source()).mockResolvedValueOnce({ ...source(), complete: false, totalChars: 50000, nextCursor: "next" }).mockResolvedValueOnce(source(3));
-  render(<FileVersions {...props} />); await selectOld(); fireEvent.click(screen.getByRole("button", { name: "与当前版本比较" }));
+  render(<FileVersions {...props} />); await selectOld(); fireEvent.click(screen.getByRole("button", { name: "与最新归档版本比较" }));
   await screen.findByText(/尚未比较全文/); expect(screen.queryByLabelText("新增行")).not.toBeInTheDocument();
 });
 it("freezes restore baseline before confirmation, prevents duplicate submits, and refreshes actual receipt", async () => {
@@ -93,7 +93,7 @@ it("shows binary metadata without fetching text and disables unknown-hash restor
   vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({ ...page, currentContentHash: null, versions: [{ ...old, name: "report.pdf", contentHash: null }] });
   render(<FileVersions {...props} mimeType="application/pdf" />);
   fireEvent.click(await screen.findByRole("button", { name: /^查看 v2 / }));
-  expect(await screen.findByText(/此格式仅查看版本元数据/)).toBeInTheDocument();
+  expect(await screen.findByText(/此处仅查看归档版本元数据/)).toBeInTheDocument();
   expect(fileDocumentApi.sourceRead).not.toHaveBeenCalled(); expect(screen.getByRole("button", { name: "恢复此版本" })).toBeDisabled();
 });
 
@@ -107,4 +107,16 @@ it("offers a fixed-version preview only to an explicit preview consumer without 
   expect(fileDocumentApi.restore).not.toHaveBeenCalled();
   rendered.rerender(<FileVersions {...props} />);
   expect(screen.queryByRole("button", { name: "查看此版本" })).not.toBeInTheDocument();
+});
+
+it("uses named important archive labels in selection, preview, comparison and restore", async () => {
+  vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({ ...page, versions: [{ ...latest, displayName: "最近成果", isImportant: false }, { ...old, displayName: "评审稿", isImportant: true }] });
+  vi.mocked(fileDocumentApi.sourceRead).mockResolvedValueOnce(source()).mockResolvedValueOnce(source()).mockResolvedValueOnce(source(3));
+  render(<FileVersions {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "查看 v2 · 评审稿 · 重要版本" }));
+  await screen.findAllByText("v2 · 评审稿 · 重要版本");
+  fireEvent.click(screen.getByRole("button", { name: "与最新归档版本比较" }));
+  await screen.findByText(/v2 · 评审稿 · 重要版本 → 最新归档 v3 · 最近成果/);
+  fireEvent.click(screen.getByRole("button", { name: "恢复此版本" }));
+  await waitFor(() => expect(desktopApi.confirm).toHaveBeenCalledWith(expect.stringContaining("v2 · 评审稿 · 重要版本"), "恢复文件版本"));
 });

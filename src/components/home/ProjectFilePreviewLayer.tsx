@@ -1,4 +1,7 @@
-import type { AgentScope } from "../../lib/agent-types";
+import { ProjectFileIdentityActions } from "../document/ProjectFileIdentityActions";
+import type { ProjectDirectoryFile } from "../../lib/file-types";
+import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
+import type { AgentScope, AgentWorkspaceBinding } from "../../lib/agent-types";
 import { useEffect, useState } from "react";
 import { useProjectFileNavigation } from "../../lib/project-file-navigation";
 import { getErrorMessage } from "../../lib/errors";
@@ -15,6 +18,7 @@ import { resolveFixedFileLocator, validateInternalReferenceSourceRef } from "../
 export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { currentProjectId: number | null; workspaceRoot?: string }) {
   const request = useProjectFileNavigation(state => state.request);
   const close = useProjectFileNavigation(state => state.close);
+  const [candidate, setCandidate] = useState<{ file: ProjectDirectoryFile; path: string; binding: AgentWorkspaceBinding; request: typeof request }>();
   const [error, setError] = useState("");
   useEffect(() => {
     if (request && (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) close();
@@ -22,6 +26,7 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
   useEffect(() => {
     const controller = new AbortController();
     setError("");
+    setCandidate(undefined);
     if (!request || (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) return;
     void (async () => {
       if (!workspaceRoot) throw new Error("请先打开工作区");
@@ -39,9 +44,19 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
         const requestedPath = request.projectId === null && request.originSessionId && normalized.startsWith("files/") ? normalized.slice(6) : request.path;
         const path = await projectDirectoryApi.resolveReference(request.projectId, requestedPath);
         controller.signal.throwIfAborted();
-        return projectFileApi.register(binding, request.projectId, path);
+        const registered = await projectFileApi.register(binding, request.projectId, path);
+        controller.signal.throwIfAborted();
+        const relocation = registered.state === "ambiguous" && registered.relativePath !== path;
+        const reusedPath = registered.state === "missing" && registered.relativePath === path && !!registered.contentHash;
+        if ((relocation || reusedPath)
+          && registered.object.workspaceId === binding.workspaceId && registered.object.kind === "file"
+          && sameFileOwner(registered.object.scope, fileOwnerScope(request.projectId))) {
+          setCandidate({ file: registered, path, binding, request });
+          return null;
+        }
+        return registered;
       })();
-      if (controller.signal.aborted) return;
+      if (!file || controller.signal.aborted) return;
       if (file.state !== "ready") throw new Error(file.reason ?? "文件身份需要核对");
       const targetProjectId = file.object.scope.kind === "project" ? file.object.scope.projectId : null;
       const layout = getContentLayout(useProjectContentStore.getState(), { workspaceId: binding.workspaceId, projectId: targetProjectId });
@@ -58,6 +73,18 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
   }, [request, currentProjectId, workspaceRoot, close]);
   if (!request || (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) return null;
   return <Dialog open title={request.projectId === null ? "工作区文件" : "项目文件"} onClose={close}>
-    {error ? <p role="alert">{error}</p> : <p role="status">正在定位文件…</p>}
+    {candidate?.request === request && workspaceRoot ? <>
+      <p>{candidate.file.state === "missing"
+        ? "原路径再次出现文件。请确认它是否属于原文件，取消会保留原有历史。"
+        : "检测到文件可能已在外部改名或移动，请核对原路径与新位置。"}</p>
+      <p className="break-words">原路径：{candidate.file.relativePath}</p>
+      <ProjectFileIdentityActions workspaceRoot={workspaceRoot} projectId={request.projectId} fileId={Number(candidate.file.object.id)} visible initialOpen candidatePath={candidate.path} candidateBinding={candidate.binding}
+        onRecovered={async (binding, signal, result) => {
+          await openProjectContent({ workspaceRoot, projectId: request.projectId,
+            object: { kind: "file", id: result.object.id, title: result.name }, expectedBinding: binding, signal,
+            ...(request.line ? { view: { line: request.line } } : {}) });
+          if (!signal.aborted) close();
+        }} />
+    </> : error ? <p role="alert">{error}</p> : <p role="status">正在定位文件…</p>}
   </Dialog>;
 }
