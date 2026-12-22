@@ -168,8 +168,8 @@ pub(super) fn validate_options(options: &Options, command: &str) -> AgentResult<
             "Text file options belong to record replace or record edit",
         ));
     }
-    if options.version_id.is_some() && command != "record.restore" {
-        return Err(invalid("--version is supported by record restore"));
+    if options.version_id.is_some() && (!matches!(command,"record.restore"|"source.read"|"file.get") || options.input_file.is_some()) {
+        return Err(invalid("--version requires record restore, source read or file get shorthand"));
     }
     if options.input_file.is_some()
         && matches!(
@@ -222,7 +222,7 @@ pub(super) fn object_id<'a>(options: &'a Options, positional: Option<&'a str>) -
 fn object(
     options: &Options,
     kind: &str,
-    id: i64,
+    id: impl ToString,
     binding: &WorkspaceBinding,
 ) -> AgentResult<Value> {
     Ok(
@@ -233,7 +233,7 @@ fn object(
 pub(super) fn get_params(
     options: &Options,
     command: &str,
-    id: i64,
+    id: impl ToString,
     binding: &WorkspaceBinding,
 ) -> AgentResult<Value> {
     if options.query.is_some() {
@@ -250,9 +250,9 @@ pub(super) fn get_params(
     if command == "todo.get" {
         return Ok(json!({"target":object(options,kind,id,binding)?}));
     }
-    Ok(
-        json!({"source":{"object":object(options,kind,id,binding)?,"revision":options.revision,"recordVersion":null,"fileVersion":null},"view":"full","selection":null,"cursor":options.cursor,"budgetChars":options.budget_chars}),
-    )
+    let mut params=json!({"source":{"object":object(options,kind,id,binding)?,"revision":options.revision,"recordVersion":null,"fileVersion":null},"view":"full","selection":null,"cursor":options.cursor,"budgetChars":options.budget_chars});
+    cli_fields::source(options,kind,&mut params)?;
+    Ok(params)
 }
 
 pub(super) fn search_params(options: &Options, positional: Option<&str>) -> AgentResult<Value> {

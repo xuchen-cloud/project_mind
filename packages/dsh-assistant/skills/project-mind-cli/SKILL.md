@@ -28,12 +28,13 @@ Use verified targets, unique request IDs and the numeric head revision for edits
 
 ```sh
 mind todo create 'Review draft' 'Send notes' --request-id plan-1
-mind todo done 12 13 --request-id close-1
+mind todo update 12 13 --priority urgent_important --request-id rank-1
+mind batch -- todo done 12 --request-id close-1 :: record query '交付'
 mind record create --title 'Plan' --body 'Draft' --request-id note-1
 mind record replace 44 --old 'Mon' --new 'Tue' --base-revision 7 --dry-run
 ```
 
-For [Record edits](references/record-file.md#record-text-edits) replace `--dry-run` with `--request-id ID` to commit. [Todo](references/todo.md) done/reopen leaves children unchanged. [Batch](references/batch.md) reads JSONL and stops at the first failure. Earlier writes persist. Verify receipts and [recover](references/writes.md) before retrying.
+For [Record edits](references/record-file.md#record-text-edits) and [blocks](references/blocks.md) replace `--dry-run` with `--request-id ID` to commit. [Todo and child edits](references/todo.md) and [File patch/restore](references/record-file.md#file-text-patch-restore-and-staged-status) accept flags. [Batch](references/batch.md) separates commands with `::` and stops on failure. Earlier writes persist. Verify receipts and [recover](references/writes.md) before retrying.
 
 [Contacts](references/contacts.md) · [Scheduled Tasks](references/scheduled-tasks.md) · [JSON and PowerShell](references/shell-input.md) · [Binding errors](references/binding.md)
 

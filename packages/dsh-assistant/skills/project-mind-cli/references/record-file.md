@@ -72,7 +72,17 @@ mind record create --title 'Release notes' --body-file note.md --dry-run --json
 mind record create --title 'Release notes' --body-file note.md --request-id "$CREATE_REQUEST_ID" --json
 ```
 
-The runtime's authorized default scope determines ownership; select an explicit authorized scope when needed. Native block-level `record patch --patch-file patch.json` remains available for structured patches. Read `record.blocks.get` to obtain canonical block IDs/hashes, and construct the native RecordPatch against its current base revision. Add `--dry-run` for a preview, then commit the same intended patch with its stable request ID. Use `mind schema record.patch --json` for the actual contract. Keep these details on the block-patch path rather than requiring them for ordinary reads or text edits.
+Use `--tag-ids 1,3` and optional `--code-language LANG` on creation. For a targeted change, use [block commands](blocks.md). For complex Markdown use `record edit`. Arbitrary native trees and mixed atomic block operations still accept `--patch-file PATH`.
+
+## File text patch, restore and staged status
+
+Use `mind file patch ID --old 'before' --new 'after' --expected-version N --expected-hash HASH --request-id RID` for exact original UTF-8 text edits. Repeat `--old` and `--new` for up to 100 edits: the first old pairs with the first new, and so on, applied in order. Missing or ambiguous matches fail; for a single replacement, `--occurrence N` selects a one-based occurrence. Empty new text deletes a match. Use `--old-text-file old.txt --new-text-file new.txt` for complex text instead of literal pairs.
+
+Append with `mind file patch ID --append 'more text' --expected-version N --expected-hash HASH --request-id RID`, or `--body-file additions.txt` (also `-` for stdin). Append adds exactly those bytes without inserting a newline. Replacement, replacement-file and append modes are exclusive; at most one input may consume stdin. Native patch limits still apply (100 edits, 1 MiB patch budget, supported UTF-8 File formats/storage).
+
+Restore through `mind file restore ID VERSION_ID --expected-version N --expected-hash HASH --request-id RID`. Both patch and restore require the explicit current version/hash from the actual read; they never guess the baseline. Keep the request ID and exact payload after an uncertain outcome and follow the shared recovery guide.
+
+Use `mind file content status STAGED_ID` to inspect a known upload stage during troubleshooting. For a confirmed ready upload, `mind file create --name NAME --staged-id STAGED_ID --request-id RID` or `mind file update ID --staged-id STAGED_ID --expected-version N --expected-hash HASH --request-id RID` commits that stage against its original target. Ordinary creation and full replacement use `file create` / `file update`, which already perform native staging begin/chunk/complete; a ready stage alone is not a committed File.
 
 ## File create / replace
 
@@ -107,10 +117,10 @@ A stable `request_id` identifies the original complete create payload. In a Proj
 
 `file_office_inspect` accepts exactly one of `file_path` or `source_ref`. For a native saved File, pass its complete returned SourceRef directly as `source_ref`, retaining its actual object, revision and File version. Do not reconstruct a local path or reduce the SourceRef to an ID. Inspection checks the document's semantic content; inspect headings, paragraphs and table values that establish the requested deliverable.
 
-To read back exact saved bytes for local inspection or editing, first obtain the authorized ObjectRef and fixed version/hash from the native result or version read. Build the exact `file.bytes.read` DTO from `mind schema file.bytes.read --json`, then:
+To read back exact saved bytes for local inspection or editing, first obtain the authorized ObjectRef and fixed version/hash from the native result or version read. Use the returned version number and hash.
 
 ```bash
-mind file download --input-file read.json --out downloaded.docx --json
+mind file download "$FILE_ID" --version "$FILE_VERSION" --expected-hash "$FILE_HASH" --out downloaded.docx --json
 ```
 
 The output path must be new. The CLI verifies returned byte length and SHA-256 before writing; stdout contains metadata without base64. Compare its fixed version/hash/length to the save result, then perform Office semantic inspection. After replacing the same File to create v2, reread and use v2's actual version/hash for every later edit; successful v1 verification does not establish v2 content.

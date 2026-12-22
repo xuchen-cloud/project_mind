@@ -12,7 +12,10 @@ mind record versions compare 42 BEFORE_VERSION_ID AFTER_VERSION_ID --project 7
 mind operation get OPERATION_ID
 mind operation list --project 7 --limit 10
 mind knowledge search 'release decisions' --project 7 --limit 8
-mind knowledge get node:topic --project 7 --budget-chars 2000
+mind knowledge search 'release' --kind topic,decision
+mind knowledge get node:topic --project 7 --view outline --budget-chars 2000
+mind knowledge get NODE_ID --sections SECTION_A,SECTION_B --version 4
+mind context overview get --sections profile,actions --item-ids ITEM_A,ITEM_B --version 5
 mind context overview get --project 7 --budget-chars 4000
 ```
 
@@ -24,7 +27,5 @@ commands accept `--limit`. Version get and operation get have no cursor.
 
 Knowledge search defaults to the human search-card presentation; `--json`
 returns the native envelope. Other navigation commands return JSON metadata
-or bounded native read pages. Knowledge get always requests the summary
-view, avoiding full body dumps. Use the existing `--input-file PATH|-` DTO
-interface for explicit knowledge views, overview sections or snapshot versions.
+or bounded native read pages. Knowledge get defaults to `summary`. Use `--view outline` for headings and `--sections ID,ID` for specific content. Sections imply `--view content`. Overview accepts `--sections profile,progress,knowledgeMap,actions,openQuestions` and optional `--item-ids`. Keep the returned numeric snapshot version and filters fixed while paging.
 Use `--budget-chars` for knowledge, overview, Record version reads and operation list. Check `mind schema METHOD --json` for each limit. Use `mind operation get ID` to verify one receipt.

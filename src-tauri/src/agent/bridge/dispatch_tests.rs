@@ -523,7 +523,7 @@ async fn real_local_credentials_client_roundtrip() {
             workspace_content: true,
             all_projects: true,
             project_ids: vec![],
-            write_operations: vec!["content.create".into(), "record.patch".into(), "record.restore".into(), "file.update".into(), "file.restore".into(), "operation.undo".into()],
+            write_operations: vec!["content.create".into(), "todo.update".into(), "record.patch".into(), "record.restore".into(), "file.update".into(), "file.restore".into(), "operation.undo".into()],
         },
         &grant_id,
         &token,
@@ -1154,6 +1154,27 @@ async fn real_local_credentials_client_roundtrip() {
             assert!(output.status.success(), "{output:?}");
             String::from_utf8(output.stdout).unwrap()
         };
+        let todo: Value = serde_json::from_str(&read(&["todo","create","检查发布","--add-child","核对",
+            "--child-progress-date","2026-12-22","--request-id","cli-native-child","--json"])).unwrap();
+        let parent = todo["data"]["result"]["object"]["id"].as_str().unwrap();
+        let before: Value = serde_json::from_str(&read(&["todo","get",parent,"--json"])).unwrap();
+        let child = before["data"]["snapshot"]["children"][0]["id"].as_i64().unwrap().to_string();
+        let receipt = read(&["todo","update",parent,"--edit-child",&child,"--child-status","finished",
+            "--request-id","cli-native-child-edit"]);
+        assert!(receipt.contains("operationId="),"{receipt}");
+        let after: Value = serde_json::from_str(&read(&["todo","get",parent,"--json"])).unwrap();
+        assert_eq!(after["data"]["snapshot"]["children"][0]["status"],"finished");
+        assert_eq!(after["data"]["snapshot"]["children"][0]["progressDate"],"2026-12-22");
+        let blocks: Value = serde_json::from_str(&read(&["record","blocks","get",&id,"--json"])).unwrap();
+        let block = blocks["data"]["items"][0]["node"]["attrs"]["blockId"].as_str().unwrap();
+        let revision = blocks["data"]["headRevision"].to_string();
+        for op in [vec!["--append-block"], vec!["--replace-block",block]] {
+            let mut args = vec!["record","patch",&id,"--base-revision",&revision,"--dry-run","--body","预览不落库","--json"];
+            args.extend(op);
+            let preview: Value = serde_json::from_str(&read(&args)).unwrap();
+            assert!(preview["data"].is_object());
+        }
+        assert!(!read(&["record","query","预览不落库"]).contains("预览不落库"));
         let found = read(&["record", "query", "附注中文"]);
         assert!(found.contains(&format!("L{expected_line}: ")), "{found}");
         assert_eq!(found.matches("附注中文").count(), 1);

@@ -23,6 +23,12 @@ Write and batch (choose a unique request ID per task):
   mind record create --title TITLE --body TEXT --request-id ID
   mind record replace ID --old TEXT --new TEXT --base-revision N --dry-run
   mind record append ID --body TEXT --base-revision N --request-id ID
+  mind todo update ID... --due-date YYYY-MM-DD --request-id ID
+  mind record patch ID --append-block --body TEXT --base-revision N --dry-run
+  mind file patch ID --old A --new B --expected-version N --expected-hash HASH --request-id ID
+  mind operation undo ID --base-revision N --request-id RID
+  mind schedule pause ID... --request-id RID
+  mind batch -- record query TERM :: todo list --status unfinished
   mind batch [--input-file PATH|-]    Native JSONL, one method + params per line
   Up to 100 items. First error stops execution. Earlier writes stay committed.
   Use mind record --help for file-based edits and mind contact --help for fields.
@@ -189,6 +195,10 @@ fn usages(command: &str) -> Vec<String> {
         .chain(super::cli_navigation::USAGES.lines())
         .chain(super::cli_preview::USAGES.lines())
         .chain(super::cli_schedule::USAGES.lines())
+        .chain(super::cli_fields::USAGES.lines())
+        .chain(super::cli_blocks::USAGES.lines())
+        .chain(super::cli_file_changes::USAGES.lines())
+        .chain(super::cli_todo_fields::USAGES.lines())
         .filter_map(|line| {
             let usage = line.strip_prefix("  mind ")?;
             let tokens = usage.split_whitespace().collect::<Vec<_>>();
@@ -223,7 +233,9 @@ pub(super) fn group(command: &str) -> Option<String> {
 
 pub(super) fn command(command: &str) -> String {
     let path = cli_path(command);
-    let usage = usages(command).join("\n");
+    let mut examples = usages(command);
+    examples.sort_by_key(|usage| usage.contains("--input-file") || usage.contains("--patch-file"));
+    let usage = examples.join("\n");
     let mut out = format!("mind {path}\n\nUsage:\n{usage}\n");
     match command {
         "capabilities" => out.push_str("\nLists available bridge methods (method, description, readOnly). --verbose includes input schemas and shared capabilities.\nUse `mind schema METHOD --json` for one method's exact input DTO.\n"),
@@ -237,12 +249,13 @@ pub(super) fn command(command: &str) -> String {
                 "search" | "record.query" | "file.query" => "source.search",
                 "record.preview" => "record.get",
                 "file.preview" => "source.read",
+                "schedule.pause" | "schedule.resume" => "schedule.update",
                 "file.get" => "source.read",
                 "record.replace" | "record.append" | "record.edit" => "record.text.patch",
                 _ => command,
             };
             if let Some(entry) = registry::registered_methods().into_iter().find(|entry| entry.method == method) {
-                if command != "todo.create" {
+                if !matches!(command, "todo.create" | "schedule.pause" | "schedule.resume" | "schedule.update") {
                     out.push_str(&format!("\n{}\n", entry.description));
                 }
                 if !entry.read_only {
@@ -284,6 +297,15 @@ pub(super) fn command(command: &str) -> String {
         "record.list" | "todo.list" | "file.list" | "session.list"
     ) {
         out.push_str("\nUse --ids 1,2 --detail to fetch up to 50 selected IDs within the page budget. --limit 0 counts only. --all follows cursors in text, plain or ids format. --format ids prints one ID per row. Check stderr and exit before using the results.\n");
+    }
+    match command {
+        "schedule.update" | "schedule.pause" | "schedule.resume" =>
+            out.push_str("Reads schedule.list once and preserves the original Session and omitted fields. No revision guard. Use --json for full task data. Changing --repeat requires all fields for the new rule.\n"),
+        "todo.update" => out.push_str("Reads current revisions unless --base-revision is supplied for one target. Child edits fetch the existing fields. Status is finished or unfinished. Use --json for full receipts.\n"),
+        "record.patch" => out.push_str("Use record blocks get ID for block IDs and headRevision. Replace, delete and append-inline fetch hashes unless --block-hash is supplied. Repeat --delete-block for multiple blocks.\n"),
+        "file.patch" => out.push_str("Repeat --old and --new in pairs. Use one-based --occurrence with one pair. Get the current baseline from file versions list ID.\n"),
+        "search" | "source.search" | "file.query" | "record.query" => out.push_str("--select record:42,file:9 prioritizes sources. Use --include-history for history.\n"),
+        _ => {}
     }
     if command == "todo.list" {
         out.push_str("Dates are inclusive YYYY-MM-DD. Use --undated alone without date bounds. Child rows emit the parent ID. Use --parents-only to omit children.\n");

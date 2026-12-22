@@ -53,7 +53,15 @@ bridge 仅监听本机随机端口，发现文件不存 secret。CLI 通过 `--w
 | 导出筛选结果的 ID | `mind file list --tag '合同' --all --format ids` |
 | 新建两条待办 | `mind todo create '核对排期' '整理周报' --request-id plan-1` |
 | 完成多条父待办 | `mind todo done 12 13 --request-id close-1` |
-| 原生方法混合读写 | [`mind batch` 的 JSONL 格式和失败恢复](../../../packages/dsh-assistant/skills/project-mind-cli/references/batch.md) |
+| 批量更新期限 | `mind todo update 12 13 --due-date 2027-01-08 --request-id plan-2` |
+| 完成一个子任务 | `mind todo update 12 --edit-child 8 --child-status finished --request-id child-1` |
+| [记录块](../../../packages/dsh-assistant/skills/project-mind-cli/references/blocks.md)增补预览 | `mind record patch 44 --append-block --body '结论' --base-revision 7 --dry-run` |
+| 文件内容替换 | `mind file patch 9 --old '原文' --new '改文' --expected-version 2 --expected-hash "$HASH" --request-id file-1` |
+| 恢复历史版本 | `mind file restore 9 "$VERSION_ID" --expected-version 3 --expected-hash "$HASH" --request-id file-2` |
+| 撤销操作 | `mind operation undo "$OPERATION_ID" --base-revision 4 --request-id undo-1` |
+| 改定时任务 | `mind schedule update "$TASK_ID" --time 09:00 --request-id move-1` |
+| 混合批次 | `mind batch -- record query '进展' :: todo list --status unfinished` |
+| 批量失败恢复 | [短命令与原生 JSONL 输入](../../../packages/dsh-assistant/skills/project-mind-cli/references/batch.md) |
 
 示例 ID 仅供说明。实际写入要选定授权目标和唯一请求 ID，按回执核对。批处理按顺序执行，遇错停止，已提交项保留。每个写入目标继续使用原生鉴权和版本约束。
 

@@ -32,6 +32,9 @@ pub(super) fn run(command: &str, mut options: Options, bridge: &mut impl CliBrid
             if !(common
                 || record && matches!(flag.as_str(), "--limit" | "--offset")
                 || !blocks && flag == "--revision"
+                || !blocks
+                    && !record
+                    && matches!(flag.as_str(), "--page" | "--paragraphs" | "--version")
                 || blocks && flag == "--base-revision")
             {
                 return Err(AgentError::new(

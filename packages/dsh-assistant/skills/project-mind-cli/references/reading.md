@@ -27,6 +27,18 @@ Both preview commands fetch just one page per object, even for enormous lines. U
 
 Search accepts `--limit 1..50`, `--kind` with a comma-separated kind list, and a returned `--cursor`. `--all` follows pages in readable output; JSON plus `--all` is rejected. Keep the same scope, query and filters while continuing. `source search` accepts the same shorthand or a `--input-file` DTO; `search` itself does not accept a DTO file. Report coverage/stale warnings and restart after a changed-source error.
 
+## Select a source or a range
+
+```sh
+mind search 'release' --select record:44,file:9 --include-history
+mind file preview 9 --version 2 --paragraphs 3:5
+mind file preview 9 --page 2:0:120
+mind source read --kind record --id 44 --block BLOCK_ID --json
+mind source read --kind transcript --id 44 --time-ms 3000:9000 --json
+```
+
+`--select` prioritizes sources within the permitted scope. It does not restrict results to those IDs. Use `--include-history` when looking for historical material. Record and File reads accept numeric `--version`. Paragraph bounds are one-based and inclusive. PDF page numbers start at 1 and character offsets start at 0 with the end excluded. Use `--json` on source reads to stop after one page. Use Record preview for a saved Markdown line.
+
 ## Multiple objects
 
 Use `mind record get 44 45 --limit 8` to read the first eight lines of each Record. File, Todo and Contact also accept multiple IDs. For a small set of bodies prefer `list --ids 44,45 --detail` when available. Get keeps argument order and reuses a connection, with one or more native calls per object. Up to 100 IDs and 8 MiB combined stdout. The first failure stops processing. Use a single ID for a pinned revision, cursor or edit baseline. Plain and Markdown concatenate without separators. JSONL contains one native page per ID.

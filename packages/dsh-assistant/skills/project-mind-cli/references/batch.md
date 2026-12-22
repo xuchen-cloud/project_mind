@@ -1,4 +1,17 @@
-# Native request batches
+# Run multiple commands
+
+Use one command for the same operation on many IDs. For different operations, pass ordinary arguments to `mind batch --` in the bound shell. Separate commands with a standalone `::`. Quote arguments as usual. Use `--body=::` for that literal text.
+
+```sh
+mind batch -- record query '发布' :: file query '交付' :: todo list --status unfinished
+mind batch -- todo update 12 --due-date 2027-01-08 --request-id plan-a :: todo done 13 --request-id plan-b
+```
+
+- Up to 100 commands and 8 MiB total stdout. Each command keeps its own output format. Use `--json` on each command for machine-readable responses. Ordinary calls share one binding. Binary uploads handle their own transport.
+- Use the runtime Workspace and connection. Set `--project ID` or `--workspace-scope` on individual scoped commands if needed. No nested batches or shell syntax inside the batch.
+- Use distinct request IDs, including derived IDs. Empty commands and duplicate explicit IDs fail up front. Each command validates its own inputs when reached. A nonzero exit stops later commands and reports the failing index. Earlier writes persist. Inspect receipts before retrying.
+
+## Native request batches
 
 `mind batch --input-file requests.jsonl --json` runs 1–100 native DTO requests in order with the current Workspace and connection (or explicit `--workspace PATH --connection ID`). Omit the file or use `-` to read stdin. UTF-8 and a leading UTF-8 BOM are accepted; the input limit is 2 MiB.
 

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
-pub(super) const HELP: &str = "Usage: mind batch [--input-file PATH|-] [--json] [--workspace PATH --connection ID]\nRead 1–100 JSONL native requests from stdin (default) or a UTF-8/BOM file.\nEach row: {\"method\":\"contact.search\",\"params\":{\"query\":\"Ada\"}}\nAll rows are validated before connecting. DTO scope must be explicit per row.\nMutations require distinct requestId values. Output is compact JSONL. Stops on\nfirst failure; earlier writes remain committed. No rollback or retries.\nLimits: input 2 MiB, output 8 MiB. --help works offline.\n";
+pub(super) const HELP: &str = "Usage: mind batch -- COMMAND ARGS :: COMMAND ARGS ...\nExample: mind batch -- record query term :: todo list --status unfinished\nUses runtime binding, one scope per command, no nested batches. Validates each command as it runs. A standalone :: separates commands. Stops at first nonzero exit.\n\nUsage: mind batch [--input-file PATH|-] [--json] [--workspace PATH --connection ID]\nRead 1–100 JSONL native requests from stdin (default) or a UTF-8/BOM file.\nEach row: {\"method\":\"contact.search\",\"params\":{\"query\":\"Ada\"}}\nAll rows are validated before connecting. DTO scope must be explicit per row.\nMutations require distinct requestId values. Output is compact JSONL. Stops on\nfirst failure; earlier writes remain committed. No rollback or retries.\nLimits: input 2 MiB, output 8 MiB. --help works offline.\n";
 fn invalid(s: impl Into<String>) -> AgentError {
     AgentError::new(ErrorCode::InvalidArgument, s)
 }
@@ -60,7 +60,9 @@ pub(super) fn writes(
             )
         })
         .collect();
-    execute(options, requests, bridge, sink, false)
+    let compact =
+        !options.json && matches!(method, "todo.create" | "todo.update" | "schedule.update");
+    execute(options, requests, bridge, sink, compact)
 }
 
 fn preflight(text: &str) -> AgentResult<Vec<Request>> {
@@ -92,6 +94,9 @@ pub(super) fn run(
     bridge: &mut impl CliBridge,
     sink: Option<&mut dyn FnMut(&str) -> AgentResult<()>>,
 ) -> CliOutput {
+    if args.first().is_some_and(|a| a == "--") {
+        return commands(&args[1..], bridge, sink);
+    }
     let mut options = match parse_options(args) {
         Ok(options) => options,
         Err(error) => return super::response(super::request_id(), Err(error)),
@@ -193,7 +198,7 @@ fn execute(
     prepared: AgentResult<Vec<Request>>,
     bridge: &mut impl CliBridge,
     mut sink: Option<&mut dyn FnMut(&str) -> AgentResult<()>>,
-    compact_todos: bool,
+    compact: bool,
 ) -> CliOutput {
     let requests = match prepared {
         Ok(requests) => requests,
@@ -226,17 +231,35 @@ fn execute(
             );
             let failure = result.as_ref().err().cloned();
             let line = match result {
-                Ok(data) if compact_todos => {
+                Ok(data) if compact && request.input.method == "schedule.update" => {
+                    let id = data["id"].as_str().ok_or_else(|| {
+                        AgentError::new(ErrorCode::RuntimeIncompatible, "Missing scheduled task ID")
+                    })?;
+                    format!(
+                        "schedule {id} enabled={} requestId={active_id}\n",
+                        data["enabled"]
+                    )
+                }
+                Ok(data) if compact => {
                     let (Some(id), Some(op)) = (
                         data["result"]["object"]["id"].as_str(),
                         data["operation"]["operationId"].as_str(),
                     ) else {
                         return Err(AgentError::new(
                             ErrorCode::RuntimeIncompatible,
-                            "Missing native Todo creation receipt",
+                            "Missing native Todo receipt",
                         ));
                     };
-                    format!("todo {id} created operationId={op} requestId={active_id}\n")
+                    let action = if request.input.method == "todo.create" {
+                        "created"
+                    } else {
+                        "updated"
+                    };
+                    let revision = data["operation"]["afterRevision"]
+                        .as_u64()
+                        .map(|v| format!(" revision={v}"))
+                        .unwrap_or_default();
+                    format!("todo {id} {action} operationId={op} requestId={active_id}{revision}\n")
                 }
                 result => {
                     let mut envelope =
@@ -287,6 +310,109 @@ fn execute(
         },
     }
 }
+/// A shell has already split these arguments. Never evaluate shell source or
+/// split ordinary argument strings. Only a standalone :: separates commands.
+pub(super) fn commands(
+    args: &[String],
+    bridge: &mut impl CliBridge,
+    mut sink: Option<&mut dyn FnMut(&str) -> AgentResult<()>>,
+) -> CliOutput {
+    let mut out = CliOutput {
+        stdout: String::new(),
+        stderr: String::new(),
+        exit_code: 0,
+    };
+    let rows: Vec<_> = args.split(|a| a == "::").collect();
+    let mut ids = HashSet::new();
+    let check = (|| {
+        if rows.len() > 100 {
+            return Err(invalid("At most 100 commands per batch"));
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let Some(first) = row.first() else {
+                return Err(invalid("Empty batch command"));
+            };
+            if matches!(first.as_str(), "batch" | "mcp" | "mind") || first.starts_with('-') {
+                return Err(invalid(
+                    "Use command words after batch -- without mind, batch or mcp",
+                ));
+            }
+            // The cached bridge is tied to the runtime's single authorized binding.
+            let mut flags = row.iter().take_while(|arg| arg.as_str() != "--");
+            while let Some(arg) = flags.next() {
+                let (flag, attached) = super::cli_syntax::flag(arg);
+                if matches!(flag, "--workspace" | "--connection") {
+                    return Err(invalid("batch -- uses runtime binding. Select scope per command with --project or --workspace-scope"));
+                }
+                if flag == "--request-id" {
+                    let id = attached
+                        .or_else(|| flags.next().map(String::as_str))
+                        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.starts_with("--"))
+                        .ok_or_else(|| {
+                            invalid(format!("Invalid request ID for command {}", index + 1))
+                        })?;
+                    if !ids.insert(id) {
+                        return Err(invalid("Duplicate --request-id in command batch"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = check {
+        return super::response(super::request_id(), Err(error));
+    }
+    let mut remaining = MAX_OUTPUT;
+    for (index, row) in rows.iter().enumerate() {
+        let newline = std::cell::Cell::new(true);
+        let mut write = |s: &str| -> AgentResult<()> {
+            if s.len() > remaining {
+                return Err(AgentError::new(
+                    ErrorCode::BudgetExceeded,
+                    "Batch output exceeds 8 MiB",
+                ));
+            }
+            remaining -= s.len();
+            if !s.is_empty() {
+                newline.set(s.ends_with('\n'));
+            }
+            if let Some(send) = sink.as_deref_mut() {
+                send(s)
+            } else {
+                out.stdout.push_str(s);
+                Ok(())
+            }
+        };
+        let result = super::run_with_bridge_output(row, bridge, Some(&mut write));
+        let sent = write(&result.stdout).and_then(|_| {
+            if !newline.get() && index + 1 < rows.len() {
+                write("\n")
+            } else {
+                Ok(())
+            }
+        });
+        if !result.stderr.is_empty() {
+            out.stderr
+                .push_str(&format!("Command {}: {}", index + 1, result.stderr));
+        }
+        if let Err(error) = sent {
+            out.stderr.push_str(&format!("{}\n", error.message));
+            out.exit_code = exit_code(&error);
+        } else {
+            out.exit_code = result.exit_code;
+        }
+        if out.exit_code != 0 {
+            out.stderr.push_str(&format!(
+                "Stopped at command {} of {}. Earlier changes remain committed.\n",
+                index + 1,
+                rows.len()
+            ));
+            break;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -552,4 +552,23 @@ async fn actual_cli_creates_chinese_binary_replays_identity_and_downloads_exact_
         assert_eq!(fs::read(path).unwrap(),expected);
     }
 
+    let text = |words: &[&str]| {
+        let mut args: Vec<String> = words.iter().map(|s|s.to_string()).collect();
+        args.extend(["--project".into(),project.clone()]);
+        run(args)
+    };
+    let first = text(&["file","create","--name","example.txt","--body","alpha","--request-id","text-1"]).await;
+    let id = first["data"]["result"]["object"]["id"].as_str().unwrap();
+    let hash = first["data"]["result"]["contentHash"].as_str().unwrap();
+    let history = text(&["file","versions","list",id]).await;
+    let vid = history["data"]["versions"][0]["id"].as_str().unwrap();
+    let next = text(&["file","patch",id,"--old","alpha","--new","beta","--expected-version","1",
+        "--expected-hash",hash,"--request-id","text-2"]).await;
+    assert_eq!(f.bytes(&next["data"]),b"beta");
+    let hash = next["data"]["result"]["receipt"]["contentHash"].as_str().unwrap();
+    let restored = text(&["file","restore",id,vid,"--expected-version","2","--expected-hash",hash,"--request-id","text-3"]).await;
+    assert_eq!(f.bytes(&restored["data"]),b"alpha");
+    let op = restored["data"]["operation"]["operationId"].as_str().unwrap();
+    let undone = run(["operation","undo",op,"--base-revision","3","--request-id","text-4"].into_iter().map(String::from).collect()).await;
+    assert!(undone["data"]["operation"]["operationId"].is_string());
 }

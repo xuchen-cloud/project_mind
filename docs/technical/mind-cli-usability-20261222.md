@@ -67,7 +67,7 @@ Token 使用 `gpt-tokenizer@3.4.0` 的 `o200k_base`，按实际 stdout 加 stder
 
 - [文件版本](../../packages/dsh-assistant/skills/project-mind-cli/references/record-file.md#native-file-history-and-downloads)以已登记的 File ID 为入口。版本列表返回数字版本号和版本 ID，详情使用 ID。读源与下载使用版本号和内容哈希。参数齐备时跳过元数据请求，否则只查一个版本。目录监听由应用维护。CLI 不提供任意路径搜索、监听启动或冲突决策命令。
 - [记录历史、知识与回执](../../packages/dsh-assistant/skills/project-mind-cli/references/navigation.md)支持版本列表、详情、差异、知识搜索和摘要、范围概览、当前连接的操作列表和单条回执。会话列表的 schema 去掉不支持的标签筛选，计数、标题和正文条件保持可用。
-- [定时任务](../../packages/dsh-assistant/skills/project-mind-cli/references/scheduled-tasks.md)支持短命令创建、一次运行或删除多个指定任务。用隔离服务检查输入、批量回执和部分失败，没有触发实际任务。更新和暂停仍使用完整 DTO。触发时间预演、运行时错误分类等 #244 其余工作尚未交付。
+- [定时任务](../../packages/dsh-assistant/skills/project-mind-cli/references/scheduled-tasks.md)支持短命令创建、一次运行或删除多个指定任务。用隔离服务检查输入、批量回执和部分失败，没有触发实际任务。第三轮增加了更新和暂停参数。触发时间预演、运行时错误分类等 #244 其余工作尚未交付。
 - [混合批次](../../packages/dsh-assistant/skills/project-mind-cli/references/batch.md)复用注册方法。结构化补丁、撤销和高级筛选仍可用 JSON。涉及运行时版本和权限的失败只能在实际执行时判定。
 
 ### 第二轮验证记录
@@ -75,3 +75,26 @@ Token 使用 `gpt-tokenizer@3.4.0` 的 `o200k_base`，按实际 stdout 加 stder
 - CLI 与搜索改动运行 Rust 库测试，筛选 `agent::bridge::`、`source_record_search`、`source_search_index`、`source_search_paging`、`source_session_summary`、`db::file_reads`、`agent::record_blocks`、`agent::record_get`。293 项通过，9 项默认忽略。单独运行其中 6 项需要真实二进制或 worker 的测试并通过。另有 2 项二进制单测通过。
 - 批量预览和原生查询读回断言补齐后，复测 CLI 和相关 source service 共 163 项、原生读回和文件版本 2 项。会话 schema 修改后复测 registry、read tests、MCP、命令帮助等 28 项。各组有重叠，不累加。未执行 E16 全量索引性能基准。
 - 最终 `node --test scripts/cli-usability.test.mjs` 通过 29 项，跳过 2 项 PowerShell 7。助手绑定、shell 和 Skill 测试通过 47 项、跳过 2 项。精简 Skill 与调整会话契约后复测 Skill 和会话清单共 27 项。Skill 校验器、相对链接及锚点检查通过。
+
+## 第三轮业务参数和合入验证
+
+关联 [#337](https://github.com/xuchen-cloud/project_mind/issues/337)、#121 V5 和 #106。基于前两轮提交 `059c016`、`9c01dac`，对齐含 #333、#334 的 `bb37262`。目标是让现有原生业务方法能直接接受用户任务所需的字段，降低输出和重复读取成本。继续使用原有权限、版本条件、幂等和回执，不改变目录监听、文件存储或调度引擎。
+
+| 场景 | 参数与实测边界 |
+| --- | --- |
+| 多业务 | `mind batch -- record query 交付 :: todo list --status unfinished` 在一个进程内复用一次连接。每批最多 100 条命令，总输出最多 8 MiB。先检查分隔符与显式请求 ID，每条执行前检查自己的参数。第二条失败时第三条未发送，前序结果保留。原生 JSONL 仍先检查所有行。 |
+| 待办 | `todo update` 批量改正文、状态、标签、优先级和日期。显式版本改单条父任务只发一次 update。子任务可新增、修改、删除，实测只改完成状态时保留原进展日期。默认回执省略正文。 |
+| 记录 | 可指定标签、代码语言、历史版本，按块替换、删除、插入、追加或追加行内文本。缺哈希时只读取指定块并核对版本。真实预览后查询未命中临时文字。复杂 Markdown 走 `record edit`，任意节点树和混合原子补丁保留结构化输入。 |
+| 文件 | `file patch` 支持多次替换、匹配序号、追加和文本文件。真实创建、替换、历史恢复、撤销验证通过。恢复用版本 ID，写入检查当前版本号与哈希。上传由 `--source-file` 驱动分段协议，已有上传可查状态、按 `--staged-id` 提交。 |
+| 回执和调度 | `operation undo`、`restore-created` 支持单项版本条件和多项 ID@REV。定时任务更新、暂停和恢复共用一次列表读取，保留原会话与未修改字段，默认不输出提示词。调度接口没有版本条件，应避免并发编辑。测试没有触发用户任务。 |
+| 查询 | 标签 ID、历史搜索、来源优先级、指定段落、PDF 页内字符、转写时间、记录块、知识章节与概览条目均可用命令参数指定。范围参数通过隔离 Bridge 验证。 |
+
+新版共享运行时清单指定 Node 24.24.0。按清单准备资源后，旧版硬编码的 24.21.0 校验导致真实转换和来源提取失败。统一从编译时清单生成进程版本检查，并在来源回执中核对同一版本。DSH 模型和 Office 共用这个运行时。文件哈希、目录权限和进程限制保持生效。
+
+### 验证与复现
+
+- `cargo build --locked --bin mind` 和 `cargo test --locked --bin mind` 通过。Rust 库按第二轮范围加 `source_service::` 运行，327 项首次通过，一项文件读取遇到共享缓存失效。用 `agent::bridge::read_tests:: db::file_reads --test-threads 1` 复核 18 项通过。之后读测试在双线程下也通过。
+- 使用清单锁定的运行时、真实转换与提取资源，显式运行 14 项原生 CLI、worker、Office 权限与旧记录用例，全部通过。补齐同版本 XLSX 构建产物后 7 项 Office 复算测试通过。首次并行时超时的 DSH 取消测试独立复测通过。未运行手工 E16 性能基准。
+- `node --test scripts/cli-usability.test.mjs` 通过 35 项。DSH 0.3.0-rc.4 下 `mind-cli`、`mind-cli-shell`、`skills`、`scheduled-tasks`、`session-inventory`、`context-session-reads` 共通过 78 项。两组各跳过 2 项 PowerShell 用例，本机未提供 pwsh。未验证 Windows 真机或 GUI。
+
+- 从锁文件准备全新 DSH 生产包后，运行 `dsh_model::tests::staged_distribution_validates` 通过，实际启动工具并读取模型容量。内置 Skill 格式检查及 95 处本地链接和锚点检查通过。
