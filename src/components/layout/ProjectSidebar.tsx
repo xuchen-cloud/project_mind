@@ -1,3 +1,4 @@
+import { fileRelativePath, matchesFileFilter } from "../home/file-view-state";
 import type { FileBrowserScope } from "../../lib/file-types";
 import { projectFilePathMatches } from "../../lib/project-file-navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -104,6 +105,8 @@ export interface ProjectSidebarDocumentItem {
 }
 
 export interface ProjectFileMenuControls {
+  documents?: ProjectSidebarDocumentItem[];
+  filter?: { query: string; tagId: number | null };
   openContextMenu: (document: ProjectSidebarDocumentItem, x: number, y: number) => void;
   renderRenameInput: (relativePath: string) => ReactNode;
   busy?: boolean;
@@ -368,18 +371,14 @@ export function ProjectSidebar({
   }
 
   const normalizedFileQuery = fileQuery.trim().toLowerCase();
-  const filteredDocuments = sortedDocuments.filter((document) => {
-    const matchesQuery =
-      !normalizedFileQuery ||
-      document.name.toLowerCase().includes(normalizedFileQuery) ||
-      (effectiveDocumentTagsById.get(document.id) ?? document.tags).some((tag) =>
-        tag.label.toLowerCase().includes(normalizedFileQuery),
-      );
-    const matchesTag =
-      documentTagId === null ||
-      (effectiveDocumentTagsById.get(document.id) ?? document.tags).some((tag) => tag.id === documentTagId);
-    return matchesQuery && matchesTag;
-  });
+  const filteredDocuments = sortedDocuments.filter(document => matchesFileFilter(document.name, fileRelativePath(document.managedPath, owner.rootPath), effectiveDocumentTagsById.get(document.id) ?? document.tags, { query: fileQuery, tagId: documentTagId }));
+  const seenNames = new Set<string>(); const duplicateNames = new Set<string>();
+  for (const document of sortedDocuments) { if (seenNames.has(document.name)) duplicateNames.add(document.name); seenNames.add(document.name); }
+
+  useEffect(() => {
+    if (fileContent || activeFileId == null) return;
+    Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-file-selection-id]") ?? []).find(row => row.dataset.fileSelectionId === String(activeFileId))?.scrollIntoView?.({ block: "nearest" });
+  }, [fileContent, activeFileId, fileQuery, documentTagId]);
 
   const contextMenuDocument = contextMenu
     ? sortedDocuments.find((document) => document.id === contextMenu.documentId) ?? contextMenu.document
@@ -785,7 +784,7 @@ export function ProjectSidebar({
 
       <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-            {!fileContent && (!filesOnly || !fileFilter) ? <div className="grid shrink-0 gap-3">
+            {(!filesOnly || !fileFilter) ? <div className="grid shrink-0 gap-3">
               {!filesOnly ? <SidebarTabs
                 ariaLabel="项目侧边栏视图"
                 value={activeTab}
@@ -862,6 +861,8 @@ export function ProjectSidebar({
             </div> : null}
 
             {(typeof fileContent === "function" ? fileContent({
+              documents: sortedDocuments.map(document => ({ ...document, tags: effectiveDocumentTagsById.get(document.id) ?? document.tags })),
+              filter: { query: fileQuery, tagId: documentTagId },
               busy: navigationTrash.busy,
               renaming: editingDocument !== null,
               openContextMenu,
@@ -1035,6 +1036,7 @@ export function ProjectSidebar({
                                 >
                                   {document.baseName}
                                 </p>
+                                {duplicateNames.has(document.name) ? <span className="text-caption text-text-muted" title={fileRelativePath(document.managedPath, owner.rootPath)}>{fileRelativePath(document.managedPath, owner.rootPath)}</span> : null}
                                 {document.versionCount > 0 ? (
                                   <DocumentVersionDropdown
                                     document={document as DocumentRecord}

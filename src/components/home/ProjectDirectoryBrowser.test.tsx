@@ -1,3 +1,4 @@
+import { fileViewPreferences } from "./file-view-state";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -193,6 +194,9 @@ it.each(["unmount", "scope switch"])("disposes a dirty wait on %s without refres
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // Existing-user fixture explicitly starts in flat view without remembered folders.
+  vi.spyOn(fileViewPreferences, "read").mockReturnValue({ tree: false, expanded: [] });
+  vi.spyOn(fileViewPreferences, "write").mockImplementation(() => {});
   trashActions.busy = false;
   trashActions.capture.mockReturnValue(trashActions.run);
   trashActions.run.mockResolvedValue(undefined);
@@ -402,16 +406,15 @@ it.each(["collapse", "external deletion", "toggle"])("retires a captured bulk me
   expect(trashActions.run).not.toHaveBeenCalled();
 });
 
-it("switches presentation with an icon and ignores filters only in the tree", async () => {
+it("switches presentation with an icon and retains filters in both views", async () => {
   panel({ query: "不匹配", tagId: 42 });
   expect(screen.getByText("平铺文件：不匹配:42")).toBeVisible();
   const toggle = screen.getByRole("button", { name: "文件树展示" });
   expect(toggle).toHaveTextContent("");
   expect(screen.queryByRole("tab", { name: "已管理文件" })).toBeNull();
   tree();
-  fireEvent.click(await screen.findByRole("button", { name: "generated" }));
-  expect(await screen.findByRole("button", { name: /result.txt/ })).toBeVisible();
-  expect(screen.getByRole("button", { name: "generated" })).toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByText("没有匹配的文件")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "generated" })).toBeNull();
   expect(screen.queryByRole("button", { name: "纳管整个目录" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "平铺展示" }));
   expect(screen.getByText("平铺文件：不匹配:42")).toBeVisible();
@@ -574,6 +577,7 @@ it("ignores stale directory replies after switching project or presentation", as
   vi.mocked(projectDirectoryApi.list).mockReturnValueOnce(stale.promise);
   const view = panel(); tree();
   view.rerender(view.wrap(8));
+  tree();
   await waitFor(() => expect(projectDirectoryApi.list).toHaveBeenLastCalledWith(8, ""));
   await act(async () => stale.resolve([file]));
   expect(screen.queryByRole("button", { name: /result.txt/ })).toBeNull();
@@ -982,7 +986,7 @@ it.each(["scoped", "all"])("orders %s native dirty reads before a deleted expand
   removed = false;
   act(() => view.dirty());
   await screen.findByRole("button", { name: "generated" });
-  fireEvent.click(await screen.findByRole("button", { name: "deep" }));
+  expect(await screen.findByRole("button", { name: "deep" })).toHaveAttribute("aria-expanded", "true");
   expect(await screen.findByRole("button", { name: "result.txt" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -1050,4 +1054,55 @@ it("dismisses a file menu failure and shows the next explicit operation error", 
   expect(await screen.findByRole("alert")).toHaveTextContent("工作区信息尚未就绪");
   fireEvent.click(screen.getByRole("button", { name: "关闭文件操作错误" })); expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.contextMenu(row); expect(await screen.findByRole("alert")).toHaveTextContent("工作区信息尚未就绪");
+});
+it("filters registered paths and tags with ancestors without enumerating unrelated branches", async () => {
+  const docs = [managedFile(1, "/project/a/deep/result.txt", { tags: [{ id: 9, label: "交付", colorKey: "blue" }] }), managedFile(2, "/project/other/result.txt")];
+  vi.mocked(projectDirectoryApi.list).mockImplementation(async (_id, path) => path === "" ? [{ ...folder, name: "a", relativePath: "a" }, { ...folder, name: "other", relativePath: "other" }] : path === "a" ? [{ ...folder, name: "deep", relativePath: "a/deep" }] : [{ ...file, relativePath: "a/deep/result.txt" }]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ProjectDirectoryBrowser projectId={7} rootPath="/project" documents={docs} filter={{ query: "a/deep", tagId: 9 }} /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: "result.txt", exact: true })).toBeVisible(); expect(screen.queryByRole("button", { name: "other", exact: true })).toBeNull();
+  expect(vi.mocked(projectDirectoryApi.list).mock.calls.every(([, path]) => path !== "other")).toBe(true);
+});
+it("finds an already read unmanaged file after its parent collapses without scanning other directories", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrap = (filter?: { query: string; tagId: number | null }) => <QueryClientProvider client={client}><ProjectDirectoryBrowser projectId={7} rootPath="/project" filter={filter} /></QueryClientProvider>;
+  const view = render(wrap()); fireEvent.click(await screen.findByRole("button", { name: "generated" })); await screen.findByRole("button", { name: "result.txt" });
+  fireEvent.click(screen.getByRole("button", { name: "generated" })); vi.mocked(projectDirectoryApi.list).mockClear();
+  view.rerender(wrap({ query: "result", tagId: null })); expect(await screen.findByRole("button", { name: "result.txt" })).toBeVisible();
+  expect(vi.mocked(projectDirectoryApi.list).mock.calls.every(([, path]) => path === "generated")).toBe(true);
+  view.rerender(wrap({ query: "result", tagId: 9 })); await waitFor(() => expect(screen.queryByRole("button", { name: "result.txt" })).toBeNull());
+});
+it("removes filtered-out rows from the captured bulk selection", async () => {
+  const first = { ...file, name: "first.txt", relativePath: "first.txt" }, second = { ...file, name: "second.txt", relativePath: "second.txt" };
+  vi.mocked(projectDirectoryApi.list).mockResolvedValue([first, second]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); const menu = { openContextMenu: vi.fn(), renderRenameInput: () => null };
+  const wrap = (query = "") => <QueryClientProvider client={client}><ProjectDirectoryBrowser projectId={7} rootPath="/project" documents={[managedFile(1, "/project/first.txt", { name: "first.txt" }), managedFile(2, "/project/second.txt", { name: "second.txt" })]} filter={{ query, tagId: null }} fileMenu={menu} /></QueryClientProvider>;
+  const view = render(wrap()); fireEvent.click(await screen.findByRole("button", { name: "first.txt" }), { ctrlKey: true }); fireEvent.click(screen.getByRole("button", { name: "second.txt" }), { ctrlKey: true });
+  fireEvent.contextMenu(screen.getByRole("button", { name: "first.txt" })); expect(screen.getByRole("menuitem", { name: "删除所选 2 项" })).toBeVisible();
+  view.rerender(wrap("first")); await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+  fireEvent.contextMenu(screen.getByRole("button", { name: "first.txt" })); expect(menu.openContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), expect.any(Number), expect.any(Number)); expect(trashActions.run).not.toHaveBeenCalled();
+});
+it("does not use another Workspace generation's cached unmanaged matches", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const binding = { workspaceId: "w", generation: "current" };
+  native.binding.mockResolvedValue(binding);
+  const { projectDirectoryQueryKey } = await import("../../lib/project-directory-query");
+  client.setQueryData(projectDirectoryQueryKey("/project", 7, "generated", "/workspace", { ...binding, generation: "old" }), [file]);
+  render(<QueryClientProvider client={client}><ProjectDirectoryBrowser binding={binding} workspaceRoot="/workspace" projectId={7} rootPath="/project" filter={{ query: "result", tagId: null }} /></QueryClientProvider>);
+  expect(await screen.findByText("没有匹配的文件")).toBeVisible(); expect(screen.queryByRole("button", { name: "generated" })).toBeNull();
+});
+it("lets users collapse a search ancestor without overwriting their normal expansion", async () => {
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const docs=[managedFile(1,"/project/generated/result.txt")];
+  const wrap=(query:string)=><QueryClientProvider client={client}><ProjectDirectoryBrowser projectId={7} rootPath="/project" documents={docs} filter={{query,tagId:null}}/></QueryClientProvider>;
+  const view=render(wrap("result"));
+  expect(await screen.findByRole("button",{name:"result.txt"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"generated"}));
+  expect(screen.queryByRole("button",{name:"result.txt"})).toBeNull();
+  view.rerender(wrap("result.txt"));
+  expect(await screen.findByRole("button",{name:"result.txt"})).toBeVisible();
+  view.rerender(wrap(""));
+  expect(screen.queryByRole("button",{name:"result.txt"})).toBeNull();
+  view.rerender(wrap("result"));
+  expect(await screen.findByRole("button", { name: "result.txt" })).toBeVisible();
 });

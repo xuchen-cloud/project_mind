@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { RichEditor } from "../rich-editor/RichEditor";
+import { fileViewPreferences } from "../home/file-view-state";
 import { HomeProjectFiles } from "../home/HomeProjectFiles";
 import { createUiStoreState, useUiStore } from "../../state/ui-store";
 import type { ProjectSidebarDocumentItem } from "../layout/ProjectSidebar";
@@ -16,6 +17,8 @@ function mount(content: React.ReactNode, sidebar = true) {
 const originalHitTest = document.elementFromPoint;
 afterEach(() => Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalHitTest }));
 beforeEach(() => {
+  vi.spyOn(fileViewPreferences, "read").mockReturnValue({ tree: false, expanded: [] });
+  vi.spyOn(fileViewPreferences, "write").mockImplementation(() => {});
   // jsdom has no layout hit-testing. No caret hit means no drop-cursor move;
   // the real editor DOM and its event propagation remain mounted.
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => null });
