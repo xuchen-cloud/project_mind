@@ -6,7 +6,7 @@ import { recordDocumentApi } from "../../services/recordDocumentApi";
 import type { useFileDropReports } from "./useFileDropReports";
 
 type Preview = {
-  paths: string[]; parent: string; plan?: FileDropPlan; binding?: AgentWorkspaceBinding; error?: string;
+  paths: string[]; parent: string; move: boolean; plan?: FileDropPlan; binding?: AgentWorkspaceBinding; error?: string;
 };
 
 // Closing invalidates even an outstanding binding lookup. Native inspection
@@ -14,6 +14,7 @@ type Preview = {
 export function useDropPreview(scope: string, workspaceRoot: string | undefined, projectId: number | null,
   navigation: AgentWorkspaceBinding | undefined, run: ReturnType<typeof useFileDropReports>["run"]) {
   const [preview, setPreview] = useState<Preview>();
+  const [copyInstead, setCopyInstead] = useState(false);
   const request = useRef(0);
   const generation = useRef(0);
   const active = useRef<Preview | undefined>(undefined);
@@ -21,17 +22,18 @@ export function useDropPreview(scope: string, workspaceRoot: string | undefined,
     ++request.current;
     active.current = undefined;
     setPreview(undefined);
+    setCopyInstead(false);
   };
   useLayoutEffect(() => {
     close();
     return () => { ++generation.current; ++request.current; active.current = undefined; };
   }, [scope]);
 
-  async function check(paths: string[], parent: string, alwaysReview = false) {
+  async function check(paths: string[], parent: string, alwaysReview = false, move = false, expected = navigation) {
     if (!workspaceRoot) return;
     const id = ++request.current;
     const opening = generation.current;
-    const pending: Preview = { paths, parent };
+    const pending: Preview = { paths, parent, move, binding: expected };
     active.current = pending;
     const current = () => request.current === id;
     const show = () => { if (current()) setPreview(pending); };
@@ -41,14 +43,14 @@ export function useDropPreview(scope: string, workspaceRoot: string | undefined,
     try {
       const binding = await recordDocumentApi.bindingGet(workspaceRoot);
       if (!current()) return;
-      if (navigation && (navigation.workspaceId !== binding.workspaceId || navigation.generation !== binding.generation)) {
+      if (expected && (expected.workspaceId !== binding.workspaceId || expected.generation !== binding.generation)) {
         throw new Error("工作区已切换，请刷新文件列表后再试。");
       }
-      const plan = await inspectFileDrop(binding, projectId, parent, paths);
+      const plan = await inspectFileDrop(binding, projectId, parent, paths, move);
       if (!current()) return;
       window.clearTimeout(timer);
       if (!plan.entries.length) throw new Error("未找到可复制的项目，请检查源文件后再试。");
-      if (alwaysReview || plan.entries.some(entry => entry.directory || entry.problem || entry.conflict)) {
+      if (move || alwaysReview || plan.entries.some(entry => entry.directory || entry.problem || entry.conflict)) {
         active.current = { ...pending, plan, binding };
         setPreview(active.current);
       } else {
@@ -64,17 +66,17 @@ export function useDropPreview(scope: string, workspaceRoot: string | undefined,
     } finally { window.clearTimeout(timer); }
   }
 
-  async function confirm(choices: DropChoices) {
+  async function confirm(choices: DropChoices, move = false) {
     if (!preview?.plan || !preview.binding || active.current !== preview) return;
-    const inputs = fileDropInputs(preview.plan, choices, projectId, preview.parent);
+    const inputs = fileDropInputs(preview.plan, choices, projectId, preview.parent, move);
     if (!inputs.length) return;
     close();
     const id = request.current;
     const opening = generation.current;
     try { await run(preview.binding, inputs, () => generation.current === opening); }
     catch (reason) {
-      if (request.current === id) setPreview({ paths:preview.paths, parent:preview.parent, error:getErrorMessage(reason) });
+      if (request.current === id) setPreview({ paths:preview.paths, parent:preview.parent, move, binding:preview.binding, error:getErrorMessage(reason) });
     }
   }
-  return { preview, check, close, confirm };
+  return { preview, check, close, confirm, copyInstead, setCopyInstead };
 }

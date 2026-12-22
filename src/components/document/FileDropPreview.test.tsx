@@ -59,3 +59,14 @@ it("isolates identical top-level directory names from different source locations
   fireEvent.click(within(screen.getAllByRole("group", { name: "notes处理方式" })[0]).getByLabelText("跳过"));
   expect(screen.getByText("notes (3)/b.md")).toBeVisible(); fireEvent.click(screen.getByRole("button", { name: "确认复制" })); expect(confirm).toHaveBeenCalledWith({ 0: "skip", 1: "skip", 2: "keep", 3: "keep" });
 });
+
+it("requires explicit copy-only consent for folders and labels mixed move sources separately",()=>{
+  const confirm=vi.fn();
+  const props={parentLabel:"资料",moveRequested:true,onCancel:vi.fn(),onRecheck:vi.fn(),onConfirm:confirm};
+  const view=render(<FileDropPreview {...props} plan={plan}/>);
+  expect(screen.getByRole("button",{name:/确认移入 0/})).toBeDisabled();
+  view.rerender(<FileDropPreview {...props} plan={{...plan,entries:[...plan.entries,entry("external.md",{canMove:true,moveProof:"proof"})]}}/>);
+  expect(screen.getAllByText("仅复制 · 保留原件")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button",{name:"确认移入 1 个文件并复制 3 项"}));
+  expect(confirm).toHaveBeenCalledWith(expect.anything(),true);
+});

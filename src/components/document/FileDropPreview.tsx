@@ -8,12 +8,16 @@ type Choice = "keep" | "skip" | "update";
 interface Props {
   parentLabel: string; plan?: FileDropPlan; error?: string;
   onCancel: () => void; onRecheck: () => void;
-  onConfirm: (choices: Record<number, Choice>) => void;
+  onConfirm: (choices: Record<number, Choice>, move?:boolean) => void;
+  moveRequested?: boolean;
+  copyInstead?: boolean; onCopyInstead?: (value:boolean)=>void;
+  onChooseParent?: () => void;
 }
 function size(value: number | null) { return value === null ? "大小未知" : `${value.toLocaleString("zh-CN")} B`; }
 function time(value: number | null) { return value === null ? "修改时间未知" : new Date(value).toLocaleString("zh-CN"); }
 
-export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck, onConfirm }: Props) {
+export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck, onConfirm, moveRequested, onChooseParent, copyInstead=false, onCopyInstead }: Props) {
+  const move = !!moveRequested && !copyInstead;
   const [selection, setSelection] = useState<{ plan: FileDropPlan | undefined; choices: Record<number, Choice>; page: number; issue?: number }>({ plan, choices: {}, page: 0 });
   if (selection.plan !== plan) setSelection({ plan, choices: {}, page: 0 });
   const { choices, page }: Pick<typeof selection, "choices" | "page"> = selection.plan === plan ? selection : { choices: {}, page: 0 };
@@ -54,7 +58,8 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
   }
   const executable = entries.length - skipped;
   const updates = Object.values(effective).filter(choice => choice === "update").length;
-  const confirmLabel = updates === 0 ? "确认复制" : updates === executable
+  const eligible = entries.filter((entry,index) => effective[index] !== "skip" && entry.canMove && entry.moveProof && !entry.directory).length;
+  const confirmLabel = move ? `确认移入 ${eligible} 个文件${executable>eligible ? `并复制 ${executable-eligible} 项` : ""}${updates ? `（更新 ${updates} 个版本）` : ""}` : updates === 0 ? "确认复制" : updates === executable
     ? `确认更新 ${updates} 个文件` : `确认复制并更新 ${updates} 个文件`;
   const pageCount = Math.max(1, Math.ceil(entries.length / 50));
   const visible = entries.slice(page * 50, (page + 1) * 50);
@@ -63,9 +68,16 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
     const next = issues.find(index => selection.issue === undefined ? index >= page * 50 : index > selection.issue) ?? issues[0];
     if (next !== undefined) setSelection(previous => ({ ...previous, page: Math.floor(next / 50), issue: next }));
   };
-  return <Dialog open title="确认复制文件" description={`复制到：${parentLabel}。源文件不会删除。`} onClose={onCancel} widthClassName="max-w-4xl" bodyClassName="file-drop-preview__body"
-    footer={<><button type="button" data-file-drop-block onClick={onCancel}>取消</button><button type="button" data-file-drop-block disabled={!plan && !error} onClick={onRecheck}>重新检查</button><button type="button" data-file-drop-block disabled={!plan || !!error || !executable} className="file-drop-preview__confirm" onClick={() => onConfirm(effective)}>{confirmLabel}</button></>}>
+  return <Dialog open title={move ? "确认移入文件" : "确认复制文件"} description={move
+    ? `移入到 ${parentLabel}。目标写入并核验成功后，才会把原件移到系统回收站。内容未变化时保留原件。`
+    : `复制到：${parentLabel}。源文件不会删除。`} onClose={onCancel} widthClassName="max-w-4xl" bodyClassName="file-drop-preview__body"
+    footer={<><button type="button" data-file-drop-block onClick={onCancel}>取消</button><button type="button" data-file-drop-block disabled={!plan && !error} onClick={onRecheck}>重新检查</button><button type="button" data-file-drop-block disabled={!plan || !!error || !executable || (move && !eligible)} className="file-drop-preview__confirm" onClick={() => move ? onConfirm(effective,true) : onConfirm(effective)}>{confirmLabel}</button></>}>
     <div className="file-drop-preview" data-file-drop-block>
+      {moveRequested && (plan || error) ? <div className="file-drop-preview__mode">
+        {plan ? <label><input type="checkbox" checked={copyInstead} onChange={event=>onCopyInstead?.(event.target.checked)}/>改为仅复制，保留所有原件</label> : null}
+        {onChooseParent ? <button type="button" onClick={onChooseParent}>更改目录</button> : null}
+      </div> : null}
+      {move && plan && eligible < executable ? <p>目录、目录内文件和无法安全回收的来源只可复制。{!eligible ? "请改为仅复制，或取消后重新选择文件。" : ""}</p> : null}
       {!plan && !error ? <p role="status">正在检查目录与同名文件…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {plan ? <><p>总计 {entries.length} 项 · 跳过 {skipped} 项 · 新增 {executable - updates} 项{updates ? ` · 更新 ${updates} 个文件，保留原版本` : ""}</p>{hasDirectory ? <p>同名目录整棵改名保留两份，不合并。子项随父目录处理。</p> : null}
@@ -75,12 +87,13 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
           const index = page * 50 + offset;
           return <li key={`${index}:${entry.relativePath}`} data-preview-index={index} tabIndex={-1}>
             <h3>{entry.directory ? "目录" : "文件"}：{entry.relativePath}</h3>
+            {move && effective[index] !== "skip" ? <p>{entry.canMove && entry.moveProof ? "移入 · 成功后回收原件" : "仅复制 · 保留原件"}</p> : null}
             <p className="file-drop-preview__path">来源：{entry.sourcePath}</p>
             <p>{entry.directory ? "目录" : size(entry.size)} · {time(entry.modifiedMs)}</p>
             {entry.problem !== null ? <p>跳过：{entry.problem}</p> : <>
               {controlled[index] ? <p>随父目录处理：{effective[index] === "skip" ? "跳过" : "复制"}</p> : <fieldset aria-label={`${entry.relativePath}处理方式`}>
                 <legend>处理方式</legend>
-                <label><input type="radio" name={`choice-${index}`} checked={effective[index] === "keep"} onChange={() => setChoices(previous => ({ ...previous, [index]: "keep" }))} />{entry.conflict ? "保留两份" : "复制"}</label>
+                <label><input type="radio" name={`choice-${index}`} checked={effective[index] === "keep"} onChange={() => setChoices(previous => ({ ...previous, [index]: "keep" }))} />{entry.conflict ? "保留两份" : move && entry.canMove && entry.moveProof ? "移入" : "复制"}</label>
                 <label><input type="radio" name={`choice-${index}`} checked={effective[index] === "skip"} onChange={() => setChoices(previous => ({ ...previous, [index]: "skip" }))} />跳过</label>
                 {!entry.directory && entry.conflict?.update ? <label><input type="radio" name={`choice-${index}`} checked={effective[index] === "update"} onChange={() => setChoices(previous => ({ ...previous, [index]: "update" }))} />更新现有文件 · 现版 v{entry.conflict.update.expectedVersionNumber}</label> : null}
               </fieldset>}

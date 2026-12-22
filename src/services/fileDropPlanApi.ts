@@ -9,6 +9,8 @@ export interface FileDropPlan {
     sourcePath: string;
     relativePath: string;
     directory: boolean;
+    canMove?: boolean;
+    moveProof?: string | null;
     sourceStamp: string;
     size: number;
     modifiedMs: number | null;
@@ -23,13 +25,13 @@ export interface FileDropPlan {
   }>;
 }
 
-export function inspectFileDrop(binding: AgentWorkspaceBinding, owner: number | null, parentRelative: string, paths: string[]) {
-  return desktopApi.fileCommand<FileDropPlan>("file_drop_plan", { binding, owner, parentRelative, paths });
+export function inspectFileDrop(binding: AgentWorkspaceBinding, owner: number | null, parentRelative: string, paths: string[], reviewMove = false) {
+  return desktopApi.fileCommand<FileDropPlan>("file_drop_plan", { binding, owner, parentRelative, paths, reviewMove });
 }
 
 // The host emits each tree in preorder. Use the current root by index, since
 // two unrelated sources can have exactly the same relative paths.
-export function fileDropInputs(plan: FileDropPlan, choices: DropChoices, owner: number | null, parent: string): FileDropInput[] {
+export function fileDropInputs(plan: FileDropPlan, choices: DropChoices, owner: number | null, parent: string, move = false): FileDropInput[] {
   const inputs: FileDropInput[] = [];
   let rootName = "";
   let skippedTree = "";
@@ -46,14 +48,15 @@ export function fileDropInputs(plan: FileDropPlan, choices: DropChoices, owner: 
       return;
     }
     const { sourcePath, sourceStamp } = item;
+    const moveProof = move && top && !item.directory && item.canMove ? item.moveProof ?? undefined : undefined;
     if (choices[index] === "update" && item.conflict?.update) {
-      inputs.push({ sourcePath, sourceStamp, target: item.conflict.update, recheckParent: parent });
+      inputs.push({ sourcePath, moveProof, sourceStamp, target: item.conflict.update, recheckParent: parent });
       return;
     }
     parts[0] = rootName;
     const name = parts.pop()!;
     const parentRelative = [parent, ...parts].filter(Boolean).join("/");
-    inputs.push({ sourcePath, recheckParent: parentRelative, target: {
+    inputs.push({ sourcePath, moveProof, recheckParent: parentRelative, target: {
       kind: item.directory ? "directory" : "copy_to", owner, parentRelative, name,
       parentIdentity: top ? plan.parentIdentity : null, sourceStamp,
     } });

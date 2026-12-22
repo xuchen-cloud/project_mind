@@ -237,6 +237,113 @@ fn drop_owner(target: &DropTarget) -> Option<i64> {
 }
 
 #[tauri::command]
+pub(crate) async fn file_move_plan(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    owner: Option<i64>,
+    parent_relative: String,
+    sources: Vec<crate::db::file_move_plan::MoveSource>,
+) -> AgentResult<Vec<crate::db::file_move_plan::MoveEntry>> {
+    caller_scope(&caller, owner)?;
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        format!("move-plan:{:032x}", rand::random::<u128>()),
+        move |db, binding, id| {
+            let request = gui_request(binding, id, &[owner], &["file.move"])?;
+            request.authorize(binding, &crate::db::file_scope::scope(owner), "file.move")?;
+            request.require_scope_context()?;
+            db.plan_file_moves(binding, owner, &parent_relative, sources)
+                .map_err(|e| AgentError::new(ErrorCode::IoFailed, format!("无法检查移动目标。{e}")))
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn file_move_reviewed(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    request_id: String,
+    input: crate::db::project_directory_files::ReviewedFileMove,
+) -> AgentResult<crate::db::project_directory_files::DirectoryFile> {
+    let owner = crate::db::file_scope::owner(&input.object.scope);
+    caller_scope(&caller, owner)?;
+    if input.generation != binding.generation || input.object.workspace_id != binding.workspace_id {
+        return Err(AgentError::new(
+            ErrorCode::WorkspaceChanged,
+            "工作区已切换，请重新拖动。",
+        ));
+    }
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        request_id,
+        move |db, binding, id| {
+            let request = gui_request(binding, id, &[owner], &["file.move"])?;
+            request.authorize(binding, &input.object.scope, "file.move")?;
+            request.require_scope_context()?;
+            db.project_file_move_reviewed(&input, id).map_err(|error| {
+                let service =
+                    crate::db::project_directory_files::FileServiceError::from_error(error);
+                let pending = service.code == "move_pending";
+                AgentError::new(
+                    if pending {
+                        ErrorCode::IoFailed
+                    } else {
+                        ErrorCode::RevisionConflict
+                    },
+                    service.message,
+                )
+                .with_details(serde_json::json!({"movePending":pending}))
+            })
+        },
+    )
+    .await
+}
+
+#[derive(Serialize)]
+pub(crate) struct MoveRecovery {
+    external: Vec<crate::db::file_drop::RecoveredMove>,
+    internal: Vec<crate::db::project_directory_files::RecoveredInternalMove>,
+}
+
+#[tauri::command]
+pub(crate) async fn file_drop_recover_interrupted(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    owner: Option<i64>,
+) -> AgentResult<MoveRecovery> {
+    caller_scope(&caller, owner)?;
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        format!("drop-recovery:{:032x}", rand::random::<u128>()),
+        move |db, binding, id| {
+            let request = gui_request(
+                binding,
+                id,
+                &[owner],
+                &["content.create", "file.update", "file.move"],
+            )?;
+            request.authorize(binding, &crate::db::file_scope::scope(owner), "file.move")?;
+            request.require_scope_context()?;
+            let internal = db
+                .recover_reviewed_moves(owner, &binding.generation)
+                .map_err(|e| {
+                    AgentError::new(ErrorCode::IoFailed, format!("无法核对中断的文件移动。{e}"))
+                })?;
+            let external = db.file_drop_recover_interrupted(&request, binding, owner)?;
+            Ok(MoveRecovery { internal, external })
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn file_drop_plan(
     caller: Webview,
     state: tauri::State<'_, AppState>,
@@ -244,6 +351,7 @@ pub(crate) async fn file_drop_plan(
     owner: Option<i64>,
     parent_relative: String,
     paths: Vec<String>,
+    review_move: Option<bool>,
 ) -> AgentResult<crate::db::file_drop_plan::DropPlan> {
     caller_scope(&caller, owner)?;
     native_task(
@@ -253,10 +361,14 @@ pub(crate) async fn file_drop_plan(
         move |db, binding, id| {
             let request = gui_request(binding, id, &[owner], &["content.create"])?;
             db.authorize_drop_location(&request, binding, owner)?;
-            db.file_drop_plan(owner, &parent_relative, paths)
-                .map_err(|error| {
-                    AgentError::new(ErrorCode::IoFailed, format!("无法检查拖入内容。{error}"))
-                })
+            if review_move == Some(true) {
+                db.file_drop_plan_bound(binding, owner, &parent_relative, paths)
+            } else {
+                db.file_drop_plan(owner, &parent_relative, paths)
+            }
+            .map_err(|error| {
+                AgentError::new(ErrorCode::IoFailed, format!("无法检查拖入内容。{error}"))
+            })
         },
     )
     .await
@@ -293,9 +405,25 @@ pub(crate) async fn file_drop_prepare(
     target: DropTarget,
     source_disposition: Option<crate::db::file_drop::SourceDisposition>,
     source_stamp: Option<String>,
+    move_proof: Option<String>,
 ) -> AgentResult<DropPrepared> {
     let owner = drop_owner(&target);
     caller_scope(&caller, owner)?;
+    if source_disposition == Some(crate::db::file_drop::SourceDisposition::Move)
+        && !matches!(
+            &target,
+            DropTarget::CopyTo { .. }
+                | DropTarget::Update {
+                    reviewed_location: Some(_),
+                    ..
+                }
+        )
+    {
+        return Err(AgentError::new(
+            ErrorCode::InvalidArgument,
+            "请先通过移入区域核对独立的外部文件。",
+        ));
+    }
     let coordinator = state.file_editors.clone();
     let window = caller.label().to_owned();
     native_task(
@@ -314,6 +442,7 @@ pub(crate) async fn file_drop_prepare(
                 target,
                 source_disposition,
                 source_stamp,
+                move_proof,
             )?;
             if let Some(guard) = guard {
                 guard.prepared()?;

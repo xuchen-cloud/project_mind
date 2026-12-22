@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
 import { FileDropResults } from "./FileDropResults";
@@ -10,6 +10,9 @@ import { planFileDrop } from "../../lib/file-drop-plan";
 import { getErrorMessage } from "../../lib/errors";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { FileDropPreview } from "./FileDropPreview";
+import { InternalMoveDialog, type MoveSelection } from "./InternalMoveDialog";
+import { FileDestinationPicker } from "./FileDestinationPicker";
+import { useInternalFileDrag } from "./useInternalFileDrag";
 import { useDropPreview } from "./useDropPreview";
 import { useFeedbackStore } from "../../state/feedback-store";
 
@@ -41,6 +44,13 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
   const scopeKey = JSON.stringify([workspaceRoot, fileRootPath, projectId, navigationBinding?.workspaceId, navigationBinding?.generation]);
   const target = useFileDropTarget<FileDropRow>({ enabled: true, scopeKey });
   const directory = useFileDropTarget<{ id: string }>({ enabled: true, scopeKey });
+  const externalMove = useFileDropTarget<{id:string}>({ enabled:true, scopeKey });
+  const [moving, setMoving] = useState<MoveSelection>();
+  const [choosing, setChoosing] = useState(false);
+  const dragHint = useInternalFileDrag({elementRef,scopeKey,projectId,onMove:(sources,parent)=>{
+    if (workspaceRoot) setMoving({sources,parent});
+    else pushToast({tone:"error",title:"工作区尚未就绪，请稍后重新拖动。"});
+  }});
   const review = useDropPreview(scopeKey, workspaceRoot, projectId, navigationBinding, results.run);
   const destination = (parent?: string) => [fileRootPath ?? (projectId === null ? "工作区" : "项目"), parent].filter(Boolean).join("/");
   const [active, setActive] = useState(false);
@@ -61,6 +71,7 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
     copyHovered.current = false;
     target.leave();
     directory.leave();
+    externalMove.leave();
     root()?.removeAttribute("data-file-dragging");
     setActive(false);
   };
@@ -79,15 +90,18 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
       copyHovered.current = false;
       target.leave();
       directory.leave();
+      externalMove.leave();
       setActive(false);
       return;
     }
     root()?.setAttribute("data-file-dragging", "");
     const row = updateRow(element);
     const folder = folderZone(element);
-    const zone = folder ?? row;
+    const relocate = element.closest<HTMLElement>("[data-file-drop-move]");
+    const zone = relocate ?? folder ?? row;
     if (zone !== hoveredRow.current) { target.leave(); directory.leave(); }
     hoveredRow.current = zone;
+    externalMove.hover(relocate ? {id:"move"} : null);
     directory.hover(folder ? { id: folder.dataset.fileDropDirectory! } : null);
     copyHovered.current = !zone && !blockedHit(element);
     const baseline: FileDropRow | null = row ? JSON.parse(row.dataset.fileDropTarget!) : null;
@@ -100,20 +114,22 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
     // uncommitted update affordance must never fall through to creation.
     const row = updateRow(element);
     const folder = folderZone(element);
+    const relocate = element.closest<HTMLElement>("[data-file-drop-move]");
+    const move = externalMove.consume();
     const parent = directory.consume();
     const ready = target.consume();
     const wasCopy = copyHovered.current;
-    const sameRow = (folder ?? row) === hoveredRow.current;
+    const sameRow = (relocate ?? folder ?? row) === hoveredRow.current;
     clear();
-    if (folder ? !sameRow || !parent || parent.id !== folder.dataset.fileDropDirectory
-      : row ? !sameRow || !ready || JSON.parse(row.dataset.fileDropTarget!).id !== ready.id : !wasCopy || ready || parent) {
+    if (relocate ? !sameRow || !move : folder ? !sameRow || !parent || parent.id !== folder.dataset.fileDropDirectory
+      : row ? !sameRow || !ready || JSON.parse(row.dataset.fileDropTarget!).id !== ready.id : !wasCopy || ready || parent || move) {
       pushToast({ tone: "error", title: "拖放目标已失效", detail: "请重新拖到复制区域或目标文件的更新区域。" });
       return;
     }
     const plan = planFileDrop(paths, ready);
     if (plan.kind === "reject") { pushToast({ tone: "error", title: "无法拖入文件", detail: plan.message }); return; }
     if (!workspaceRoot) { pushToast({ tone: "error", title: "无法拖入文件", detail: "工作区信息尚未就绪。" }); return; }
-    if (plan.kind === "import") return review.check(plan.paths, parent?.id ?? "");
+    if (plan.kind === "import") return review.check(plan.paths, parent?.id ?? "", !!move, !!move);
     const current = generation.current;
     try {
       const binding = await recordDocumentApi.bindingGet(workspaceRoot);
@@ -131,9 +147,10 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
   // Keep event handlers current without resubscribing during a drag/hint commit.
   const handlers = useRef({ hover, clear, inside, accepts, handleDrop, native: native.nativeWindowFileDrop });
   useLayoutEffect(() => { handlers.current = { hover, clear, inside, accepts, handleDrop, native: native.nativeWindowFileDrop }; });
-  useLayoutEffect(() => {
+  useEffect(() => {
     generation.current++;
     setActive(false);
+    setMoving(undefined); setChoosing(false);
     delivered.current = false;
     const fileDrag = (event: DragEvent) => !!event.dataTransfer && (Array.from(event.dataTransfer.types).some(type => type === "Files" || type === "text/uri-list") || event.dataTransfer.files.length > 0);
     const over = (event: DragEvent) => {
@@ -186,13 +203,34 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
     };
   }, [scopeKey, elementRef]);
   return <>
-    {review.preview ? <FileDropPreview parentLabel={destination(review.preview.parent)}
+    {dragHint}
+    {moving && workspaceRoot ? <InternalMoveDialog key={`move:${scopeKey}`} workspaceRoot={workspaceRoot} projectId={projectId}
+      rootLabel={destination()} selection={moving} binding={moving.binding ?? navigationBinding} onClose={()=>setMoving(undefined)}
+      onCommit={(owner,inputs)=>{
+        const opening = generation.current;
+        void results.run(owner,inputs,()=>opening === generation.current).catch(error=>{
+          if (generation.current === opening) pushToast({tone:"error",title:"无法开始移动",detail:getErrorMessage(error)});
+        });
+      }} /> : null}
+    {review.preview && choosing && workspaceRoot ? <FileDestinationPicker workspaceRoot={workspaceRoot}
+      projectId={projectId} rootLabel={destination()} initialParent={review.preview.parent} binding={review.preview.binding}
+      onCancel={()=>setChoosing(false)} onChoose={(next,owner)=>{
+        setChoosing(false);
+        void review.check(review.preview!.paths,next,true,review.preview!.move,owner);
+      }}/> : review.preview ? <FileDropPreview parentLabel={destination(review.preview.parent)}
       plan={review.preview.plan} error={review.preview.error} onCancel={review.close} onConfirm={review.confirm}
-      onRecheck={() => void review.check(review.preview!.paths, review.preview!.parent, true)} /> : null}
+      moveRequested={review.preview.move} copyInstead={review.copyInstead} onCopyInstead={review.setCopyInstead} onChooseParent={()=>setChoosing(true)}
+      onRecheck={() => void review.check(review.preview!.paths, review.preview!.parent, true, review.preview!.move, review.preview!.binding)} /> : null}
+    {results.recoveryFailure ? <span data-file-drop-block role="alert">{results.recoveryFailure}
+      <button type="button" onClick={results.retryRecovery}>重试读取移动恢复记录</button>
+      <button type="button" onClick={results.dismissRecovery}>关闭提醒</button></span> : null}
     {results.lookupFailure ? <button type="button" data-file-drop-block title={results.lookupFailure} onClick={results.retryLookup}>重试读取拖入结果</button> : null}
-    {results.batches.length ? <FileDropResults key={scopeKey} batches={results.batches} onRetry={results.retry} onClear={results.clear} onDiscard={results.discard} onRecheck={(path,parent) => void review.check([path],parent,true)} /> : null}
+    {results.batches.length ? <FileDropResults key={scopeKey} batches={results.batches} onRetry={results.retry} onClear={results.clear} onDiscard={results.discard} onRecheck={(item,parent,owner) => {
+      if (item.moveSource) setMoving({sources:[item.moveSource],parent,binding:owner});
+      else void review.check([item.sourcePath],parent,true,!!item.moveRequested,owner);
+    }} /> : null}
     {active ? createPortal(<div role="status" data-file-drop-hint className="pointer-events-none fixed bottom-6 left-1/2 z-[100] max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-lg border border-border bg-bg px-4 py-2 text-ui text-text shadow-lg">
-    {target.readyTarget
+    {externalMove.readyTarget ? "移入文件 · 确认并写入成功后，符合条件的原件将移到系统回收站" : target.readyTarget
       ? `更新此文件版本 · ${target.readyTarget.managedPath} · v${target.readyTarget.expectedVersionNumber}，源文件保留`
       : `复制到 ${destination(directory.readyTarget?.id)}，源文件保留`}
   </div>, document.body) : null}
