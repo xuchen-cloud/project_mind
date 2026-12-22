@@ -1,0 +1,27 @@
+# 文件管理第一批交付记录
+
+需求见[文件全流程](../requirements/file-lifecycle.md)，总议题 [#320](https://github.com/xuchen-cloud/project_mind/issues/320) 继续跟踪完整验收。基线为 develop 1654f87。下列记录仅覆盖两个子议题。
+
+| 议题与提交 | 实际行为及边界 |
+| --- | --- |
+| [#321](https://github.com/xuchen-cloud/project_mind/issues/321) WP01 · 0b6d9ad | 拖入仅在文件列表空白、复制区或就绪行的更新区生效。前端传入复制意图，原生缺省也复制。明确移入仍保留原生能力，本批没有移入按钮。无变化不回收。滚动、失去目标和切换后的旧落点不能提交 |
+| [#322](https://github.com/xuchen-cloud/project_mind/issues/322) WP02a/b · 0463b21 | 独立路径事件等候 750ms 静默并复查长度、修改时间等文件信息，变化后重新计时。已登记目录文件按内容核验，保护未归档工作内容、待确认及已确认缺失的身份。重复事件同内容不增加版本。原文件超限后缩小可再次登记 |
+| WP03a · 0463b21、7c520f5 | 从树中打开候选时显示旧位置并预填新位置。已确认缺失后旧路径再次出现文件也须核对。仅确认位置会核对实际快照与原归档，内容不同须单独确认。核对过程检查归属、工作区代次与取消。关闭对话框会终止后续打开，不会撤销已完成的原生操作 |
+| WP04a · 7c84bc8 | 版本历史、比较及恢复展示命名和重要标记，区分最新归档与 Markdown 当前内容的保存状态 |
+| WP05a · 1795c91 | 加号批量导入逐项结算并汇总。保留成功结果和回调，区分列表刷新失败。调用异常无法证明是否落盘，显示文件名、原因并提示先核对，不盲目重试 |
+
+## 验证
+
+在独立工作树静默运行。测试之间有重叠，数字不能相加作为去重总数。
+
+- 原生变更至 0463b21，执行 `cargo test --offline --manifest-path src-tauri/Cargo.toml --lib -- db::project_directory_files:: project_file_maintenance::tests db::file_working:: db::file_drop:: db::file_versions::`。174 通过，4 个仅由父用例启动的崩溃子进程入口默认忽略。使用临时目录、数据库和回收适配器。工作区索引测试依赖项目指定的 Node 运行时以及 record、source worker，构建并暂存这两组资源后复测通过。
+- WP01 拖放规则、服务和订阅验证 `vitest run FileDropSurface ProjectSidebar.test fileDropApi.test useFileDropTarget HomeProjectFiles.test ProjectDirectoryBrowser.test useWindowFileDrop file-drop-plan`，214 通过。后续修改的组件与新增用例在下方集成验证中覆盖。
+- WP03a、04a、05a 执行 `vitest run useDocumentImportFlow ProjectFilePreviewLayer ProjectFileIdentityActions ProjectFileContent.test FileVersionMenu FileVersions.test MarkdownFileContent.test`，220 通过。保留原有工作区用例并增加部分成功、全部失败、刷新失败和上下文切换。
+- 最终组件集成至 1795c91，执行 `vitest run FileDropSurface ProjectSidebar.test ProjectFilePreviewLayer ProjectFileIdentityActions ProjectFileContent.test HomeProjectFiles.test ProjectDirectoryBrowser.test ProjectOverviewPage.test HomeSidebarList.test`，347 通过。覆盖拖动中丢失目标和项目切换、跨间隙到达复制区、同路径复用及取消确认。`tsc --noEmit` 与 `git diff --check` 均通过。
+- Standards 主审自查了原生意图绑定、权限、保存屏障与回执、文件锁和内容校验、异步取消、交互区域和列表遮罩。Spec 主审按 #321 与 #322 的验收逐项核对，修正了再次打开时绕过缺失保护、同路径工作区重新打开后继承旧候选、复制区间隙导致落点消失等问题。本批范围内无剩余阻塞发现。
+
+## 后续验证与未交付项
+
+- 静默窗口不保证第三方完成写入。首次全树扫描、目录级合并、超过 256 个待处理路径的溢出补扫，以及通知漏报，仍需单独处理。未确认缺失的同路径替换沿用现有外部编辑规则。尚未提供自动跟随、多候选选择、已移除入口或内容冲突副本。
+- 后续包括目录落点、同名决策、可重试的逐项清单、双视图一致性、根事件增量刷新、历史来源及容量管理。保持 #320 打开。
+- 本批没有启动应用窗口。DOM 和模拟 Tauri 事件不能证明 Finder 或 Windows 真实坐标、慢盘写入、文件管理器拖放中滚动、外部编辑器以及系统回收站行为。平台验收仍需单独记录。

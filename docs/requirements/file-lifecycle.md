@@ -1,6 +1,6 @@
 # 本地文件、目录变更与历史版本
 
-总议题 [#320](https://github.com/xuchen-cloud/project_mind/issues/320)。基线 develop 1654f87。适用于 Workspace files/ 和每个 Project 的文件区。沿用 [File 领域](../../CONTEXT.md)、[目录操作](file-directory-navigation.md)、[事件发现](project-file-discovery-events-20261026.md)、[同路径修改](project-file-external-replacement-20261015.md)、[人工保存](../implementation/file-save-sessions.md)。本方案优先于 [#304 原拖放约定](file-flows-spec.md) 的整区接收、停留切换与默认移入，也调整 [#142](project-file-auto-management-20261015.md) 的视图和筛选。以下是目标行为，交付以分包验证为准。
+总议题 [#320](https://github.com/xuchen-cloud/project_mind/issues/320)。基线 develop 1654f87。适用于 Workspace files/ 和每个 Project 的文件区。沿用 [File 领域](../../CONTEXT.md)、[目录操作](file-directory-navigation.md)、[事件发现](project-file-discovery-events-20261026.md)、[同路径修改](project-file-external-replacement-20261015.md)、[人工保存](../implementation/file-save-sessions.md)。本方案优先于 [#304 原拖放约定](file-flows-spec.md) 的整区接收、停留切换与默认移入，也调整 [#142](project-file-auto-management-20261015.md) 的视图和筛选。以下是目标行为，交付以分包验证为准。[第一批交付记录](../implementation/file-lifecycle.md) 对应 [#321](https://github.com/xuchen-cloud/project_mind/issues/321) 和 [#322](https://github.com/xuchen-cloud/project_mind/issues/322)。
 
 ## 一、用户要完成的事
 
