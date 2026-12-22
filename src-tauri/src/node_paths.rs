@@ -1,6 +1,28 @@
-//! Paths passed to Node's permission matcher must use Win32 spelling.
+//! Shared pinned Node version and filesystem permission paths.
 use std::path::{Path, PathBuf};
 
+// Use the same build-time manifest as the resource staging scripts. A stale
+// executable must fail before the worker entry point handles any request.
+pub(crate) static PINNED_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let manifest: serde_json::Value = serde_json::from_str(include_str!(
+        "../../packages/agent-host/runtime-manifest.json"
+    ))
+    .expect("valid bundled runtime manifest");
+    let version = manifest["nodeVersion"]
+        .as_str()
+        .expect("pinned Node version");
+    assert!(
+        version.split('.').count() == 3
+            && version.split('.').all(|part| part.parse::<u32>().is_ok())
+    );
+    version.to_owned()
+});
+
+pub(crate) fn version_guard() -> String {
+    format!("--import=data:text/javascript,if(process.versions.node!==%27{}%27)throw%20new%20Error(%27Unsupported%20utility%20runtime%27)", *PINNED_VERSION)
+}
+
+/// Paths passed to Node's permission matcher must use Win32 spelling.
 pub(crate) fn permission_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
@@ -61,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires staged fixed Node 24.21.0 and record worker resources"]
+    #[ignore = "requires staged pinned Node and record worker resources"]
     fn fixed_node_permissions_allow_worker_and_reject_outside_file() {
         use std::{
             io::Write,
@@ -75,13 +97,23 @@ mod tests {
         let mut child = Command::new(&node)
             .creation_flags(0x08000000)
             .arg("--permission")
-            .arg("--import=data:text/javascript,if(process.versions.node!==%2724.21.0%27)throw%20new%20Error(%27Unsupported%20utility%20runtime%27)")
-            .arg(format!("--allow-fs-read={}", permission_path(&source).display()))
-            .arg(format!("--allow-fs-read={}", permission_path(&distribution).display()))
+            .arg(version_guard())
+            .arg(format!(
+                "--allow-fs-read={}",
+                permission_path(&source).display()
+            ))
+            .arg(format!(
+                "--allow-fs-read={}",
+                permission_path(&distribution).display()
+            ))
             .arg(source.join("record-worker-entry.mjs"))
-            .env_clear().env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-            .spawn().unwrap();
+            .env_clear()
+            .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         child
             .stdin
             .take()

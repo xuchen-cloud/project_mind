@@ -24,7 +24,6 @@ pub(crate) const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const DISTRIBUTION_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const METADATA_BYTES: usize = 4 * 1024 * 1024;
-const NODE_GUARD: &str = "data:text/javascript,if(process.versions.node!==%2724.21.0%27)throw%20new%20Error(%27Unsupported%20model%20runtime%27)";
 const PINNED_NODE: &str = include_str!("../../packages/agent-host/runtime-manifest.json");
 
 fn unavailable() -> AgentError {
@@ -167,7 +166,6 @@ impl ModelRuntime {
         let pinned: Value = serde_json::from_str(PINNED_NODE).map_err(|_| unavailable())?;
         let target = target()?;
         if receipt["target"] != target
-            || receipt["nodeVersion"] != "24.21.0"
             || receipt["nodeVersion"] != pinned["nodeVersion"]
             || receipt["sourceArchive"] != pinned["targets"][target]["archive"]
             || receipt["sourceArchiveChecksum"] != pinned["targets"][target]["sha256"]
@@ -250,7 +248,7 @@ impl ModelRuntime {
             .arg("--use-env-proxy")
             .arg("--max-old-space-size=512")
             .arg(format!("--allow-fs-read={}", self.root.display()))
-            .arg(format!("--import={NODE_GUARD}"))
+            .arg(crate::node_paths::version_guard())
             .arg(self.root.join("scripts/model-utility-entry.mjs"))
             .current_dir(temporary.path())
             .env_clear()

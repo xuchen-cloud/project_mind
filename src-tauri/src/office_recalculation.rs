@@ -386,7 +386,7 @@ impl Session {
             .arg(format!("--allow-fs-read={}", process_temp.display()))
             .arg(format!("--allow-fs-write={}", process_temp.display()))
             .arg("--allow-child-process")
-            .arg(format!("--import={NODE_GUARD}"))
+            .arg(crate::node_paths::version_guard())
             .arg(&worker.entry)
             .arg(if lease.baseline.view_owner.is_some() {
                 "--view-baseline"
