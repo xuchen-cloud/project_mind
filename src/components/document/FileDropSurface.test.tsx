@@ -115,10 +115,15 @@ it("consumes duplicate DOM drops once and retains each success, failure and clea
   fireEvent.drop(blank, { dataTransfer }); fireEvent.drop(blank, { dataTransfer }); await settle();
   expect(native.ipc.mock.calls.filter(([command]) => command === "file_drop_prepare")).toHaveLength(2);
   expect(native.ipc.mock.calls.filter(([command]) => command === "file_drop_commit")).toHaveLength(1);
-  expect(useFeedbackStore.getState().toasts).toEqual(expect.arrayContaining([
-    expect.objectContaining({ tone: "error", title: "内容未变化，保留 v3", detail: expect.stringContaining("源回收失败") }),
-    expect.objectContaining({ tone: "error", title: "拖入文件失败", detail: expect.stringContaining("/bad.md") }),
-  ]));
+  expect(useFeedbackStore.getState().toasts).toHaveLength(1);
+  expect(useFeedbackStore.getState().toasts[0].tone).toBe("error");
+  fireEvent.click(screen.getByRole("button", {name:"查看拖入结果"}));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveTextContent("源回收失败");
+  expect(dialog).toHaveTextContent("v3");
+  expect(dialog).toHaveTextContent("bad.md");
+  expect(dialog).toHaveTextContent("target failed");
+  expect(screen.queryByRole("button", {name:"重试确认"})).toBeNull();
 });
 it("retries an uncertain response from its original batch without new request or cleanup identity", async () => {
   let attempts = 0;
@@ -195,4 +200,106 @@ it("requires a fresh copy hover after the destination changes", async () => {
   fireEvent.drop(screen.getByTestId("blank"), { dataTransfer: transfer() });
   await settle();
   expect(native.ipc).not.toHaveBeenCalled();
+});
+
+it("can dismiss the toast, switch views and retry the original uncertain receipt without recopying successful files", async () => {
+  const client = new QueryClient();
+  const panel = (tree: boolean) => <QueryClientProvider client={client}><Panel key={String(tree)} tree={tree}/></QueryClientProvider>;
+  const rendered = render(panel(false));
+  let lost = true;
+  native.ipc.mockImplementation(async (command, args) => {
+    if (command === "file_drop_prepare") return {intentId: args.sourcePath};
+    if (args.intentId === "/b.md" && lost) { lost = false; throw new Error("回执超时"); }
+    return {documentId:4,versionNumber:2,contentHash:"hash",noChange:false,cleanupWarning:null,oldSessionsClosed:false};
+  });
+  enter(screen.getByTestId("blank")); fireEvent.drop(screen.getByTestId("blank"), { dataTransfer: transfer(["/a.md","/b.md"]) });
+  await settle();
+  act(() => useFeedbackStore.setState({toasts:[]}));
+  rendered.rerender(panel(true)); await settle();
+  const open = () => fireEvent.click(screen.getByRole("button", { name:"查看拖入结果" }));
+  open();
+  expect(screen.getByRole("dialog")).toHaveTextContent("回执超时");
+  fireEvent.keyDown(document, { key:"Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  open();
+  fireEvent.click(screen.getByRole("button", {name:"重试确认"})); await settle();
+  expect(native.ipc.mock.calls.filter(([op]) => op === "file_drop_prepare")).toHaveLength(2);
+  const commits = native.ipc.mock.calls.filter(([op]) => op === "file_drop_commit");
+  expect(commits).toHaveLength(3); expect(commits[2]).toEqual(commits[1]);
+  expect(screen.queryByRole("button", {name:"重试确认"})).toBeNull();
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("回执超时");
+  fireEvent.click(screen.getByRole("button", {name:"清除已完成记录"}));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(screen.queryByRole("button", {name:"查看拖入结果"})).toBeNull();
+});
+
+it("never replays a retained batch in a reopened workspace", async () => {
+  native.ipc.mockRejectedValue(new Error("offline"));
+  setup(); enter(screen.getByTestId("blank")); fireEvent.drop(screen.getByTestId("blank"), {dataTransfer:transfer()}); await settle();
+  native.binding.mockResolvedValueOnce({workspaceId:"w",generation:"other"});
+  fireEvent.click(screen.getByRole("button", {name:"查看拖入结果"}));
+  fireEvent.click(screen.getByRole("button", {name:"重试确认"})); await settle();
+  expect(native.ipc).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("clearing reports retains pending requests and a refresh retry never copies twice", async () => {
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockRejectedValueOnce(new Error("无法刷新列表")).mockResolvedValue(undefined);
+  render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
+  enter(screen.getByTestId("blank")); fireEvent.drop(screen.getByTestId("blank"), {dataTransfer:transfer()}); await settle();
+  fireEvent.click(screen.getByRole("button", {name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("列表刷新失败");
+  fireEvent.click(screen.getByRole("button", {name:"清除已完成记录"}));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  fireEvent.click(screen.getByRole("button", {name:"重试刷新"})); await settle();
+  expect(invalidate).toHaveBeenCalledTimes(4);
+  expect(native.ipc).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("列表刷新失败");
+  expect(useFeedbackStore.getState().toasts.some(toast => toast.tone === "error")).toBe(false);
+});
+
+it("retains a failed editor release after the toast closes and only retries release", async () => {
+  let failed = false;
+  native.agent.mockImplementation(async (command, args) => {
+    if (command === "file_editors_release" && !failed) { failed = true; throw new Error("release failed"); }
+    return {apiVersion:1,requestId:args.input.requestId,ok:true,data:null};
+  });
+  setup(); enter(screen.getByText("brief.md")); fireEvent.drop(screen.getByText("brief.md"), { dataTransfer:transfer() }); await settle();
+  act(() => useFeedbackStore.setState({ toasts:[] }));
+  fireEvent.click(screen.getByRole("button", {name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("release failed");
+  fireEvent.click(screen.getByRole("button", {name:"重试确认"})); await settle();
+  expect(native.agent.mock.calls.map(([name]) => name)).toEqual(["file_editors_flush","file_editors_release","file_editors_release"]);
+  expect(native.ipc).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", {name:"重试确认"})).toBeNull();
+});
+
+it("can retry the receipt list after workspace lookup fails during a view change", async () => {
+  const client = new QueryClient();
+  const panel = (tree:boolean) => <QueryClientProvider client={client}><Panel key={String(tree)} tree={tree}/></QueryClientProvider>;
+  native.ipc.mockRejectedValueOnce(new Error("先前丢失响应"));
+  const rendered = render(panel(false));
+  enter(screen.getByTestId("blank")); fireEvent.drop(screen.getByTestId("blank"), {dataTransfer:transfer()}); await settle();
+  native.binding.mockRejectedValueOnce(new Error("目录离线"));
+  rendered.rerender(panel(true)); await settle();
+  expect(screen.queryByRole("button", {name:"查看拖入结果"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"重试读取拖入结果"})); await settle();
+  fireEvent.click(screen.getByRole("button", {name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("先前丢失响应");
+  expect(native.ipc).toHaveBeenCalledTimes(1);
+});
+
+it("does not refresh a newly selected owner on late drop completion", async () => {
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  let finish!: () => void;
+  native.ipc.mockImplementationOnce(async () => ({intentId:"first"})).mockImplementationOnce(() =>
+    new Promise(resolve => { finish = () => resolve({documentId:4,versionNumber:1,noChange:false,cleanupWarning:null}); }));
+  const panel = (owner:number) => <QueryClientProvider client={client}><Panel owner={owner}/></QueryClientProvider>;
+  const rendered = render(panel(7));
+  enter(screen.getByTestId("blank")); fireEvent.drop(screen.getByTestId("blank"), {dataTransfer:transfer()}); await settle();
+  rendered.rerender(panel(8)); await act(async () => finish()); await settle();
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", {name:"查看拖入结果"})).toBeNull();
 });
