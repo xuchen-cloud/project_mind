@@ -156,6 +156,7 @@ export default defineConfig({
       "scripts/file-flows/**",
       "packages/dsh-ui/vendor-integrity.test.mjs",
       "packages/dsh-ui/host-boundary.test.mjs",
+      "packages/dsh-ui/modules/*.test.mjs",
       "packages/dsh-ui/preview/assets-integrity.test.mjs",
     ],
     environment: "jsdom",

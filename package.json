@@ -164,6 +164,6 @@
   },
   "workspaces": [
     "packages/dsh-ui",
-    "packages/dsh-office-client"
+    "packages/dsh-assistant/vendor/dsh-office-kit"
   ]
 }

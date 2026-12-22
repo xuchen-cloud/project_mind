@@ -47,7 +47,7 @@ it.each([7, null])('encodes actual attachment bytes and cancels an in-flight upl
   const transport = createTauriTransport(projectId, call);
   const controller = new AbortController();
   const request = transport.fetch('api/session/uploadFileBinary?sessionId=s-a', { method: 'POST', body: new Uint8Array([0, 1, 255]), signal: controller.signal });
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('dsh_assistant_fetch', expect.objectContaining({ projectId, bodyBase64: 'AAH/' })));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('dsh_assistant_fetch', expect.objectContaining({ projectId, path: '/api/session/uploadFileBinary?sessionId=s-a', bodyBase64: 'AAH/' })));
   controller.abort();
   expect(call).toHaveBeenCalledWith('dsh_assistant_cancel', expect.objectContaining({ projectId }));
   resolveFetch({ status: 200, headers: { 'content-type': 'application/octet-stream' }, bodyBase64: 'AAH/' });

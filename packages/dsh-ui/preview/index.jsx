@@ -1,3 +1,4 @@
+import { absoluteFileAddress } from '@deepseek-ai/dsh-util-workspace-path';
 import { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect, lazy, Suspense } from 'react';
 import { TextBody } from '../upstream/client/ui-sidebar-documentpreview/src/client/text/TextBody.tsx';
 import { CodeBody } from '../upstream/client/ui-sidebar-documentpreview/src/client/code/CodeBody.tsx';
@@ -12,7 +13,7 @@ import './preview.css';
 import { withResolvedMarkdownImages } from './resources.mjs';
 import { HtmlBody } from '../upstream/client/ui-sidebar-documentpreview/src/client/html/HtmlBody.tsx';
 import { zh as htmlZh } from '../upstream/client/ui-sidebar-documentpreview/src/client/html/locales.ts';
-import { HostPortalProvider } from '../adapters/host-portal';
+import { DshSurface, useDshPortal } from '../adapters/surface.jsx';
 const PdfBody = lazy(() => import('../upstream/client/ui-sidebar-documentpreview/src/client/pdf/pdf.tsx').then(module => ({ default: module.PdfBody })));
 const words = { ...imageZh, ...pdfZh, ...htmlZh, copy: '复制', copied: '已复制', 'code.copy': '复制', 'code.copied': '已复制', footnotes: '脚注', 'codeBlock.title': '代码', 'codeBlock.wrap': '自动换行', 'codeBlock.unwrap': '取消换行' };
 const translate = (dictionary, key, values = {}) => (dictionary[key] ?? words[key] ?? key).replace(/\{(\w+)\}/gu, (_, name) => String(values[name] ?? ''));
@@ -23,13 +24,7 @@ const useResource = () => ({ status: 'live' });
 export function DshFilePreview({ kind, name, text = '', bytes, line, page, signal, initialView, resources = {}, onViewChange }) {
   const t = useMemo(() => (key, values) => translate(kind === 'image' ? imageZh : kind === 'pdf' ? pdfZh : kind === 'html' ? htmlZh : {}, key, values), [kind]);
   const host = useRef(null);
-  const [portal, setPortal] = useState(null);
-  useEffect(() => {
-    const node = document.createElement('div'); node.className = 'dsh-ui-host dsh-file-preview-portals'; document.body.append(node); setPortal(node);
-    const update = () => { const dark = document.body.hasAttribute('data-ds-dark-theme') || document.documentElement.dataset.theme === 'dark'; node.toggleAttribute('data-ds-dark-theme', dark); host.current?.toggleAttribute('data-ds-dark-theme', dark); };
-    update(); const observer = new MutationObserver(update); observer.observe(document.documentElement, {attributes:true,attributeFilter:['data-theme']}); observer.observe(document.body, {attributes:true,attributeFilter:['data-ds-dark-theme']});
-    return () => { observer.disconnect(); node.remove(); };
-  }, []);
+  const portal = useDshPortal(host, 'dsh-file-preview-portals');
   const [view, setView] = useState({ page: page ?? initialView?.page ?? 1, zoom: initialView?.zoom ? {kind:'fixed',scale:initialView.zoom} : undefined });
   const callback = useRef(onViewChange);
   callback.current = onViewChange;
@@ -137,7 +132,7 @@ export function DshFilePreview({ kind, name, text = '', bytes, line, page, signa
   }, [kind, line, page, text, bytes, scrollNode, measure]);
   const content = bytes ? { kind: 'bytes', data: bytes } : { kind: 'text', text, eof: true, pages: [{ offset: 1, text, lines: text.split('\n').length }] };
   const presentationContent = useMemo(() => kind === 'markdown' ? { ...content, text: withResolvedMarkdownImages(text, resources) } : content, [kind, text, bytes, resources]);
-  const props = { useInteractivePreview: selector => selector(false), addResource: retainTab, setResources: retainTab, content: presentationContent, resourceAddress: name, wrap: true, useTabInfo, useStore, useResource, actions, retainTab, t, scrollportRef: bindScrollport, ZoomViewport, zoomSurfaceClass };
+  const props = { useInteractivePreview: selector => selector(false), addResource: retainTab, setResources: retainTab, content: presentationContent, resourceAddress: absoluteFileAddress(name), wrap: true, useTabInfo, useStore, useResource, actions, retainTab, t, scrollportRef: bindScrollport, ZoomViewport, zoomSurfaceClass };
   const body = kind === 'html' ? <HtmlBody {...props} /> : kind === 'code' ? <CodeBody {...props} /> : kind === 'markdown' ? <MarkdownBody {...props} /> : kind === 'image' ? <ImageBody {...props} /> : kind === 'pdf' ? <Suspense fallback={<p role="status">文档渲染中…</p>}><PdfBody {...props} loading={<p role="status">文档渲染中…</p>} /></Suspense> : <TextBody {...props} />;
   return <div ref={host} className="dsh-ui-host dsh-file-preview" style={{ '--preview-fade-top': edges.top, '--preview-fade-bottom': edges.bottom }} onWheelCapture={cancelRestoration} onPointerDownCapture={cancelRestoration} onKeyDownCapture={cancelRestoration} onScrollCapture={event => {
     if (event.target !== scrollport.current) return;
@@ -146,6 +141,6 @@ export function DshFilePreview({ kind, name, text = '', bytes, line, page, signa
     callback.current?.({ scrollTop: scrollTop.current }); measure();
   }}>
     {line !== undefined && (kind === 'text' || kind === 'code') && (line < 1 || line > text.split('\n').length) ? <p role="status">请求行不在此版本的源码范围内。</p> : null}
-    {portal ? <HostPortalProvider value={portal}>{kind === 'text' || kind === 'markdown' ? <div className="dsh-file-preview__scroll" ref={bindScrollport}>{body}</div> : body}</HostPortalProvider> : null}
+    {portal ? <DshSurface value={portal}>{kind === 'text' || kind === 'markdown' ? <div className="dsh-file-preview__scroll" ref={bindScrollport}>{body}</div> : body}</DshSurface> : null}
   </div>;
 }

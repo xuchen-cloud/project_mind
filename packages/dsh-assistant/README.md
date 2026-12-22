@@ -157,7 +157,7 @@ Node 最终日志：`$TMPDIR/project-mind-dsh-runtime-final-all.log`、`$TMPDIR/
 - `dsh-client-ui-sidebar-documentpreview/lib/client.js` 通过 `officeToPdf/render` 获取 PDF，随后交给 PDF viewer 展示。官方组件仍保留。主应用的原生 File 预览使用既有 GenOffice；不为此启动 LibreOffice。
 - `dsh-tool-cordis` 的官方 API catalog 也描述 `officeToPdf.convert/render`。因此它不只是 UI 代码；启用服务时可进行明确的 PDF 转换操作。但本仓库原有 desktop overlay 已禁用该服务，现有可用功能不会因此减少，也不宣称 GenOffice 提供同等 Office → PDF 导出能力。
 - DSH 的原生 Office 操作走 `scripts/office-service.mjs` 的 `file_office_inspect` / `file_office_edit` → Rust `dsh_office` → GenOffice。它们保留 Project 归属校验、版本/哈希 CAS 和原生保存收据，不依赖 LibreOffice。官方文件、Shell、工具、模型组件及预设没有裁剪。
-- 根浏览器依赖使用 [dsh-office-client](../dsh-office-client/package.json)，逐字保留官方生成的 `/remote` JavaScript、类型声明与许可证，保留原有 remotes 挂载；仅暴露浏览器入口，不携带 Host 转换引擎。版本、发布包校验和与逐文件校验见其 `provenance.json`。
+- 浏览器与运行时共用 [Office Kit Remote](vendor/dsh-office-kit/package.json)，逐字保留官方生成的 `/remote` JavaScript、类型声明与许可证，保留原有 remotes 挂载；仅暴露浏览器入口，不携带 Host 转换引擎。版本、发布包校验和与逐文件校验见其 `provenance.json`。
 - `.doc/.xls/.ppt` 的转换及 Office → PDF 导出仍不在当前启用功能内；若以后启用，需要单独实现有输入/输出预算和字体策略的转换服务，再接回原有 Remote，不能用 GenOffice 编辑结果冒充 PDF 转换。
 
 `model-utility-entry.mjs` 提供不落盘的 `capacity/generate/probe` 调用，直接使用官方 DSH LLM 服务及适配器；打包共用固定 Node，所有文件受 DSH distribution 收据校验。旧 DB 和归档数据不删除。

@@ -8,7 +8,7 @@
 
 ## 依赖与交付行为
 
-- 复用 DSH 0.2.0-rc.2 的原 Chat、Trajectory、composer、工具结果、权限与 Plugin 组件。前端源码固定于 `639ed015397290b3745d163aafe02ffee4aa3f84`，闭包、许可与必要改造见 [组件 README](../../packages/dsh-ui/README.md)。同一个 React 19 根树加载这些组件。
+- 复用 DSH 0.3.0-rc.4 的原 Chat、Trajectory、composer、工具结果、权限与 Plugin 组件。前端源码固定于 `22a53e17f6b4c38096bfa655da76c46f2f9887b3`，闭包、许可与必要改造见 [组件 README](../../packages/dsh-ui/README.md)。同一个 React 19 根树加载这些组件。
 - 主应用 Project 对应 DSH workspace，cwd 使用数据库记录的真实项目目录；项目下列出、创建、选择及移除对应会话。移除使用上游 archive，保留历史文件。
 - 原生端管理当前 Workspace 的一个常驻 Node Harness，读取主工作区的 General 模型、解密凭据及网络配置，通过私有 stdin 注入；前端只接收经过当前 Session scope 授权的 HTTP RPC 和 WebSocket mux 数据，不接收密钥或 runtime 认证令牌。
 - 主应用“助手”入口使用组件面板，替换旧 Pi 聊天面板及消息 UI。保留原业务后台 Overview/Memory 与文档 worker。

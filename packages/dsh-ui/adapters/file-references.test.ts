@@ -2,12 +2,33 @@ import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { UserMessageNodeView } from '../upstream/client/ui-chat/src/client/chat/MessageItem';
-import { projectUserText } from '../upstream/client/ui-primitives/src/user-text';
-import { adaptFileReferences, fileReferenceToken, fixedFileFromPath, adaptFileMessageRenderer } from './file-references.mjs';
+import { UserContent } from '../upstream/client/ui-chat/src/client/chat/UserContent';
+import { UserText, PlainUserText } from '../upstream/client/ui-conversation/src/client/user-text/UserText';
+import { UserTextDocument } from '../upstream/client/ui-conversation/src/client/conversation/user-text-document';
+import { fileReferenceRule } from '../upstream/client/ui-reference/src/client/user-text-rules';
+import { adaptFileReferences, fileReferenceToken, fixedFileFromPath, sourceRule, selectionRule, MindFileReference } from './file-references.mjs';
+
+// Exercise the actual message, content and text factories with the same pure
+// matching rules and keyed file renderer that are registered in client.jsx.
+function View({ node, t, openFile }: any) {
+  const renderFactorySlot = (name: string, props: any): any => {
+    if (name === 'conversation.chat.user.content') return createElement(UserContent, { ...props, t, renderFactorySlot });
+    expect(name).toBe('conversation.user.text');
+    return createElement(UserText, { ...props, useUserTextRevision: () => 0,
+      createUserTextEvaluator: () => {
+        const doc = new UserTextDocument();
+        return (input: any) => doc.evaluate(input, [sourceRule, selectionRule, fileReferenceRule]);
+      },
+      reportTransformFailure: (error: Error) => { throw error; },
+      renderSlot: (_slot: string, owner: any) => createElement(
+        owner.node.id === 'text' ? PlainUserText : MindFileReference, { ...owner, openFile }),
+    });
+  };
+  return createElement(UserMessageNodeView, { node, t, renderFactorySlot, renderSlotChain: () => null } as any);
+}
 
 it.each(['null', '[]', '{"selectionId":"pasted"}'])('preserves invalid pasted Office selection JSON: %s', json => {
   const text = `<mind-office-selection>${json}</mind-office-selection>`;
-  const View = adaptFileMessageRenderer(UserMessageNodeView);
   const view = render(createElement(View, {node: {kind: 'user', data: {content: [{type: 'text', text}], time: 1}},
     t: (key: string) => key, renderMessageImages: () => null, openSkill: vi.fn(), openFile: vi.fn()}));
   expect(view.container.textContent).toContain(text);
@@ -25,7 +46,6 @@ it('a live Office selection serializes its Session-bound snapshot without resolv
 it('sent selection metadata is compact without changing the model message',()=>{
   const text='润色这段 '+`<mind-office-selection>${JSON.stringify({selectionId:'selection',format:'docx',label:'work.docx',text:'PRIVATE SELECTED TEXT',saved:false})}</mind-office-selection>`;
   const node=Object.freeze({kind:'user',data:Object.freeze({content:Object.freeze([{type:'text',text}]),time:1})});
-  const View=adaptFileMessageRenderer(UserMessageNodeView);
   const view=render(createElement(View,{node,t:(key:string)=>key,renderMessageImages:()=>null,openSkill:vi.fn(),openFile:vi.fn()}));
   expect(view.container.textContent).toContain('work.docx · 选区');
   expect(view.container.textContent).not.toContain('PRIVATE SELECTED TEXT');
@@ -54,7 +74,8 @@ it('a persisted ordinary message File token opens the exact SourceRef instead of
   const sourceRef = { object: { workspaceId: 'ws', scope: { kind: 'project', projectId: 7 }, kind: 'file', id: '9' }, revision: 'sha256:old', fileVersion: 1, title: 'old.md' };
   const tokenPath = `mind-source/${btoa(JSON.stringify(sourceRef)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}/old.md`;
   const open = vi.fn();
-  render(createElement('div', null, projectUserText(`@${tokenPath}\nfixed content`, [], [], 'skill', { openFile: path => open(fixedFileFromPath(path)) })));
+  render(createElement(View, {node: {kind: 'user', data: {content: [{type: 'text', text: `@${tokenPath}\nfixed content`}], time: 1}},
+    t: (key: string) => key, openFile: (path: string) => open(fixedFileFromPath(path))}));
   fireEvent.click(screen.getByRole('button', { name: /old.md/ }));
   expect(open).toHaveBeenCalledWith({ path: 'old.md', sourceRef });
 });
@@ -83,7 +104,6 @@ it.each(['user', 'steering'])('sent fixed File projections display friendly vers
   const content = Object.freeze([Object.freeze({ type: 'text', text })]);
   const node = Object.freeze({ kind, data: Object.freeze({ content, time: 1 }) });
   const open = vi.fn();
-  const View = adaptFileMessageRenderer(UserMessageNodeView);
   const view = render(createElement(View, { node, t: (key: string) => key, renderMessageImages: () => null, openSkill: vi.fn(), openFile: (path: string) => open(fixedFileFromPath(path) ?? { path }) }));
   expect(view.container.textContent).toContain('Compare these versions:');
   expect(view.container.textContent).toContain('acceptance');
@@ -101,7 +121,6 @@ it('same filename and version from different stable Files retain distinct fixed 
   const refs = ['old-file', 'new-file'].map(id => ({ object: { workspaceId: 'ws', scope: { kind: 'project', projectId: 7 }, kind: 'file', id }, revision: `sha256:${id}`, fileVersion: 1, title: 'sample.txt' }));
   const text = `Ordinary @"sample.txt · v1" and @"sample.txt · v1 (2)"\n` + refs.map(sourceRef => `@mind-source/${btoa(JSON.stringify(sourceRef)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}/sample.txt\n<mind-file-source>${JSON.stringify({ sourceRef, content: 'private bytes' })}</mind-file-source>`).join('\n');
   const open = vi.fn();
-  const View = adaptFileMessageRenderer(UserMessageNodeView);
   const view = render(createElement(View, { node: { kind: 'user', data: { content: [{ type: 'text', text }], time: 1 } }, t: (key: string) => key, renderMessageImages: () => null, openSkill: vi.fn(), openFile: (path: string) => open(fixedFileFromPath(path) ?? { path }) }));
   expect(view.container.innerHTML).not.toMatch(/mind-source|mind-file-source|private bytes|sha256/);
   fireEvent.click(screen.getByRole('button', { name: 'sample.txt · v1' }));
@@ -129,7 +148,6 @@ it.each([
   const text = `Literal acceptance${literal}\nValid @${validPath}\n<mind-file-source>{"content":"model projection"}</mind-file-source>`;
   const node = Object.freeze({ kind: 'user', data: Object.freeze({ content: Object.freeze([Object.freeze({ type: 'text', text })]), time: 1 }) });
   const open = vi.fn();
-  const View = adaptFileMessageRenderer(UserMessageNodeView);
   const view = render(createElement(View, { node, t: (key: string) => key, renderMessageImages: () => null, openSkill: vi.fn(), openFile: (path: string) => open(fixedFileFromPath(path)) }));
   expect(view.container.textContent).toContain(`Literal acceptance${literal}`);
   expect(view.container.textContent).not.toContain('model projection');

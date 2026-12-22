@@ -1,9 +1,10 @@
-import { cleanup, render } from '@testing-library/react';
+import { DshSurface } from './adapters/surface.jsx';
+import { cleanup, render, waitFor } from '@testing-library/react';
 import { createPortal as createApplicationPortal } from 'react-dom';
 import { afterEach, expect, it } from 'vitest';
-import { HostPortalProvider, createPortal } from './adapters/host-portal';
-import { Modal } from './upstream/client/ui-primitives/src/Modal';
-import { MenuSurface } from './upstream/client/ui-primitives/src/MenuSurface';
+import { HostPortalProvider, HostDocumentPortal, createPortal } from './adapters/host-portal';
+import { Modal } from './upstream/client/ui-primitives/src/client/Modal';
+import { MenuSurface } from './upstream/client/ui-primitives/src/client/MenuSurface';
 
 const containers: HTMLElement[] = [];
 afterEach(() => {
@@ -71,4 +72,21 @@ it('moves mounted modal, menu and backing completely when provider changes and c
   expect(second).toBeEmptyDOMElement();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.querySelector('[data-menu-backing]')).toBeNull();
+});
+
+it('shares the official sprite until the last pane closes and scopes rc.4 document portals', async () => {
+  const left = container(), right = container();
+  const pane = (target: HTMLElement) => <DshSurface value={target}>
+    <HostDocumentPortal><Floating name={target === left ? 'Left' : 'Right'}/></HostDocumentPortal>
+  </DshSurface>;
+  const one = render(pane(left)), two = render(pane(right));
+  expect(document.querySelectorAll('[data-dsh-icon-sprite]')).toHaveLength(1);
+  expect(left.querySelector('[data-document-portal]')).toBeInTheDocument();
+  const symbol = right.querySelector('use')!.getAttribute('href')!;
+  expect(document.querySelector(symbol)?.tagName).toBe('symbol');
+  one.unmount();
+  expect(left.querySelector('[data-document-portal]')).toBeNull();
+  expect(document.querySelector(symbol)).toBeInTheDocument();
+  two.unmount();
+  await waitFor(() => expect(document.querySelector('[data-dsh-icon-sprite]')).toBeNull());
 });

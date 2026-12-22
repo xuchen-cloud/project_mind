@@ -1,3 +1,4 @@
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,14 @@ const sha = data => createHash('sha256').update(data).digest('hex');
 
 test('inventory verifies every pinned source byte and limits changes to recorded host integration patches', async () => {
   const allowed = new Set(manifest.localChanges.flatMap(change => change.paths));
+  const root = new URL('./upstream/', import.meta.url);
+  const actual = (await fs.readdir(root, { recursive: true, withFileTypes: true }))
+    .filter(entry => !entry.isDirectory())
+    .map(entry => 'upstream/' + relative(fileURLToPath(root), join(entry.parentPath, entry.name)).split(sep).join('/'));
+  const recorded = manifest.files.filter(file => file.path.startsWith('upstream/'));
+  assert.deepEqual(actual.sort(), recorded.map(file => file.path).sort());
+  const changed = manifest.files.filter(file => file.added || file.originalSha256 !== file.sha256);
+  assert.deepEqual(new Set(changed.map(file => file.path)), allowed);
   for (const file of manifest.files) {
     const data = await fs.readFile(new URL(file.path, import.meta.url));
     assert.equal(sha(data), file.sha256, file.path);
@@ -33,7 +42,7 @@ test('all browser aliases select real source entries without capturing generated
     if (pkg.name === '@deepseek-ai/dsh-client-ui-primitives') {
       assert.equal(matching[0].replacement, new URL('./adapters/primitives.tsx', import.meta.url).pathname);
       const wrapper = await fs.readFile(matching[0].replacement, 'utf8');
-      assert.match(wrapper, /export \* from "\.\.\/upstream\/client\/ui-primitives\/src\/index"/u);
+      assert.match(wrapper, /export \* from "\.\.\/upstream\/client\/ui-primitives\/src\/client\/index"/u);
       assert.match(wrapper, /export function FileTypeIcon/u);
       assert.match(wrapper, /<UpstreamFileTypeIcon \{\.\.\.props\}/u);
     } else assert.ok(matching[0].replacement.endsWith(pkg.entry), id);
@@ -74,15 +83,15 @@ test('embedded browser install graph excludes native Office conversion engines',
 
 
 test('Office browser Remote is the original upstream contribution without a converter export', async () => {
-  const directory = new URL('../dsh-office-client/', import.meta.url);
+  const directory = new URL('../dsh-assistant/vendor/dsh-office-kit/', import.meta.url);
   const provenance = JSON.parse(await fs.readFile(new URL('provenance.json', directory), 'utf8'));
   const pkg = JSON.parse(await fs.readFile(new URL('package.json', directory), 'utf8'));
-  assert.equal(pkg.version, '0.2.0-rc.2');
-  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./package.json', './remote', './types']);
-  for (const [file, hash] of Object.entries(provenance.upstreamSha256)) {
+  assert.equal('dsh-v' + pkg.version, manifest.tag);
+  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./package.json', './remote']);
+  for (const [file, hash] of Object.entries(provenance.files)) {
     assert.equal(sha(await fs.readFile(new URL(file, directory))), hash, file);
   }
-  assert.equal(typeof (await import('@deepseek-ai/dsh-office-to-pdf/remote')).default, 'object');
+  assert.equal(typeof (await import('@deepseek-ai/dsh-office-kit/remote')).default, 'object');
 });
 
 test('browser aliases keep client-only exports separate from host and Remote entries', () => {
@@ -97,7 +106,7 @@ test('browser aliases keep client-only exports separate from host and Remote ent
 });
 
 test('file icon chunk adapter preserves the original upstream path matcher', () => {
-  const base = '/checkout/packages/dsh-ui/upstream/client/ui-primitives/src/';
+  const base = '/checkout/packages/dsh-ui/upstream/client/ui-primitives/src/client/';
   for (const name of ['FileTypeIcon.tsx', 'CodeFileIcon.tsx', 'code-file-icon-artwork.ts', 'code-file-types.ts']) {
     assert.equal(isDshFileIconModule(base + name), true, name);
   }
@@ -108,7 +117,7 @@ test('file icon chunk adapter preserves the original upstream path matcher', () 
 
 test('floating primitives retain upstream bytes apart from menu backing order', () => {
   for (const name of ['HoverCard.tsx', 'ImageLightbox.tsx', 'Menu.tsx', 'Modal.tsx', 'Toast.tsx', 'Tooltip.tsx', 'index.ts']) {
-    const file = manifest.files.find(item => item.path === 'upstream/client/ui-primitives/src/' + name);
+    const file = manifest.files.find(item => item.path === 'upstream/client/ui-primitives/src/client/' + name);
     assert.equal(file.sha256, file.originalSha256, name);
   }
 });
@@ -117,7 +126,7 @@ test('only DSH primitive imports of react-dom receive the local portal implement
   const { dshUiPlugin } = await import('./vite-aliases.mjs');
   const plugin = dshUiPlugin();
   const file = path => fileURLToPath(new URL(path, import.meta.url));
-  const primitive = file('./upstream/client/ui-primitives/src/Modal.tsx');
+  const primitive = file('./upstream/client/ui-primitives/src/client/Modal.tsx');
   assert.equal(plugin.resolveId('react-dom', primitive), file('./adapters/host-portal.tsx'));
   for (const importer of [undefined, file('./adapters/host-portal.tsx'), file('../../src/App.tsx'),
     file('./upstream/client/ui-primitives/src-other/Modal.tsx')]) {

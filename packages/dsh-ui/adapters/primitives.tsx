@@ -1,8 +1,8 @@
-import { FileTypeIcon as UpstreamFileTypeIcon, classifyFileType, type FileTypeIconProps } from "../upstream/client/ui-primitives/src/FileTypeIcon";
+import { FileTypeIcon as UpstreamFileTypeIcon, classifyFileType, type FileTypeIconProps } from "../upstream/client/ui-primitives/src/client/FileTypeIcon";
 import { useContext } from 'react';
 import { HostFileIconContext } from './host-file-icon';
 
-export * from "../upstream/client/ui-primitives/src/index";
+export * from "../upstream/client/ui-primitives/src/client/index";
 
 /** Keep upstream mapped artwork/context; host unknown filenames use system type icons. */
 export function FileTypeIcon(props: FileTypeIconProps) {

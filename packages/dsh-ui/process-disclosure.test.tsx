@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { ProcessActivitySummary } from './upstream/client/ui-chat/src/client/contract/process-groups';
-import type { ComponentProps } from 'react';
+import { useLayoutEffect, type ComponentProps } from 'react';
 import { ChatGroupSeat } from './upstream/client/ui-chat/src/client/chat/ChatGroupSeat';
+import { useSearchableHidden } from './upstream/client/ui-chat/src/client/chat/searchable-hidden';
 import { presentationPolicyFor } from './upstream/client/ui-chat/src/client/presentation-policy';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -15,10 +16,13 @@ function fixture(mode: 'standard' | 'detailed' | 'verbose' = 'detailed') {
   } };
   const nodes = Object.fromEntries(['reasoning', 'tool', 'new-tool'].map((key, index) => [key, {
     key, kind: 'assistant-step', anchorSeq: index + 1,
-    location: { kind: 'step', turn }, data: { step: index + 1 },
+    location: { kind: 'step', turn }, data: { step: index + 1, blocks: [] },
   }]));
   const props = {
     groupKey: 'process',
+    useChatNodeBottom: () => false,
+    useGroupAction: useSearchableHidden,
+    useGroupHeaderAction: (ref: any, hidden: boolean) => { useLayoutEffect(() => { if (hidden) ref.current?.setAttribute('hidden', ''); else ref.current?.removeAttribute('hidden'); }, [ref, hidden]); },
     useChatGroup: (_key: string, select: (value: typeof group) => unknown) => select(group),
     useChatNode: (key: string, select?: (value: unknown) => unknown) => select ? select(nodes[key]) : nodes[key],
     useChatNodeProcess: () => ({ turnClosed: turn.status === 'closed' }),

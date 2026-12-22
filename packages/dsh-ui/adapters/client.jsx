@@ -24,36 +24,41 @@ import * as references from '@deepseek-ai/dsh-client-ui-reference/client';
 import * as permissions from '@deepseek-ai/dsh-client-ui-permission-presets/client';
 import * as questions from '@deepseek-ai/dsh-client-ui-user-questions/client';
 import * as plugins from '@deepseek-ai/dsh-client-ui-plugin-manager/client';
-import * as settingsPlugins from '@deepseek-ai/dsh-client-ui-settings-plugins/client';
-import * as settingsInventory from '@deepseek-ai/dsh-client-ui-settings-plugin-inventory/client';
+import * as general from '@deepseek-ai/dsh-client-ui-settings-general/client';
+import * as remoteAccess from '@deepseek-ai/dsh-api-remote-access/client';
+import * as sessionStatus from '@deepseek-ai/dsh-client-ui-session-status/client';
+import * as responsive from '@deepseek-ai/dsh-client-ui-responsive/client';
+import * as fileDrag from '@deepseek-ai/dsh-client-ui-file-drag/client';
+import * as contextMenu from '@deepseek-ai/dsh-client-ui-context-menu/client';
 import * as settingsAgent from '@deepseek-ai/dsh-client-ui-settings-agent-loop/client';
 import * as settingsSubagent from '@deepseek-ai/dsh-client-ui-settings-subagent/client';
 import * as settingsShell from '@deepseek-ai/dsh-client-ui-settings-shell/client';
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar';
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path';
+import { HostDocumentPortal } from './host-portal';
+import { bindDocumentViewport } from '../upstream/client/ui-renderer/src/client/document-viewport.ts';
+import { $composerLayout } from '../upstream/client/ui-conversation/src/client/input/editor/projection.ts';
 import { SlotRegistry } from '../upstream/client/ui-renderer/src/client/registry.ts';
 import { createSlotRenderer } from '../upstream/client/ui-renderer/src/client/scoped-slots.tsx';
 import { FileUploadRuntime } from '../upstream/client/file-upload/src/client/runtime.ts';
-import { GeneralSection } from '../upstream/client/ui-settings-general/src/client/GeneralSection.tsx';
-import { zh, en } from '../upstream/client/ui-settings-general/src/client/locales.ts';
-import { installPluginInventory } from './plugin-inventory.mjs';
+import { installSettings } from './plugin-inventory.mjs';
 import { ModelPicker } from './model-picker.jsx';
 import { createTauriTransport } from './transport.mjs';
-import { adaptFileReferences, adaptFileMessageRenderer, fileReferenceToken, fixedFileFromPath, resolveFileReference } from './file-references.mjs';
+import { adaptFileReferences, installFileMessages, fileReferenceToken, fixedFileFromPath, resolveFileReference } from './file-references.mjs';
 
 const MAX_IDLE_SESSIONS = 4;
 const SESSION_IDLE_TTL_MS = 5 * 60_000;
-const PASSIVE_STREAMS = new Set(['$events', 'session/control', 'workspace/follow', 'session/follow']);
+const PASSIVE_STREAMS = new Set(['$events', 'session/control', 'workspace/follow', 'session/follow', 'remoteAccess/follow', 'sessionStatus/follow']);
 
 function requestSession(payload) {
   const args = payload?.args;
   return args?.agentId ?? args?.sessionId ?? args?.request?.address?.sessionId ?? null;
 }
 
-function HostFrame({ mode, reference, renderSlot, SessionProvider }) {
+function HostFrame({ mode, reference, renderSlot, renderFactorySlot, SessionProvider }) {
   return <div className="dsh-ui-frame">
     {mode === 'settings'
-      ? <div className="dsh-ui-settings">{renderSlot('settings.section', {})}</div>
+      ? <div className="dsh-ui-settings">{renderFactorySlot('settings.section.view', { id: 'general', close: () => {} })}</div>
       : mode === 'plugins' ? renderSlot('main', {}, { entryKey: 'plugins' })
         : <SessionProvider session={reference}>{renderSlot('main', {}, { entryKey: 'conversation' })}</SessionProvider>}
     {renderSlot('shell.overlay', {})}
@@ -92,10 +97,7 @@ export async function createDshClient(projectId) {
     ...transport.rpc,
     async call(channel, endpoint, payload, signal) {
       const finish = beginOperation(requestSession(payload));
-      // The embedded picker and subagent settings share the original Session
-      // descriptor. DSH 0.3 routes this read through the Models controller.
-      const method = endpoint === 'session/modelCatalog' ? 'models/catalog' : endpoint;
-      try { return await transport.rpc.call(channel, method, payload, signal); }
+      try { return await transport.rpc.call(channel, endpoint, payload, signal); }
       finally { finish(); }
     },
     async *open(channel, endpoint, payload, signal, uplink) {
@@ -128,16 +130,11 @@ export async function createDshClient(projectId) {
     const fibers = [];
     const install = (plugin, config) => { const fiber = ctx.plugin(plugin.default ?? plugin, config); fibers.push(fiber); return fiber; };
     const slots = new SlotRegistry(ctx);
-    // These upstream views share the existing clickable file mention renderer.
-    // Keep this hook for delayed slot injections as declarations change.
-    const register = slots.register;
-    slots.register = function(options, Component) {
-      const view = projectId !== null && options.name === 'conversation.chat.node' && (options.key === 'user' || options.key === 'steering')
-        ? adaptFileMessageRenderer(Component) : Component;
-      return register.call(this, options, view);
-    };
-    ctx.effect(() => () => { slots.register = register; });
     slots.install(createSlotRenderer());
+    ctx.effect(() => slots.provideRoot({ props: {
+      useDocumentPortal: () => HostDocumentPortal,
+      useDocumentViewport: bindDocumentViewport(document),
+    } }));
     ctx.effect(() => slots.onEntryError((key, _entry, error) => {
       notify('error', `${key}：${error instanceof Error ? error.message : String(error)}`);
     }));
@@ -167,27 +164,29 @@ export async function createDshClient(projectId) {
     slots.register({ name: 'root', children: {
       main: { kind: 'keyed', scope: 'session-maybe' },
       'shell.overlay': { kind: 'list', scope: 'root' },
-      'settings.section': { kind: 'list', scope: 'root' },
     } }, HostFrame);
-    installConnection(ctx, { transport: { rpc, ownsHost: true } });
+    installConnection(ctx, { interactions: 'answer', transport: { rpc, ownsHost: true } });
     // Await each provider before dependents: a pending Cordis fiber's await()
     // only waits current work, not a future activation by another plugin.
     await install(typert).await();
     await install(gateway).await();
     await install(remotes).await();
+    await install(remoteAccess).await();
     await install(settings).await();
     await install(locale).await();
     await install(resources).await();
-    await install(shortcuts).await();
+    const defaultSetting = { get: () => undefined, ...createSnapshotStore(undefined) };
+    await install(shortcuts, { stopSequenceMs: defaultSetting }).await();
+    await install(responsive).await();
+    await install(fileDrag).await();
+    await install(contextMenu, { resolutionTimeoutMs: defaultSetting }).await();
     await install({ inject: ['remote'], apply: scope => { new FileUploadRuntime(scope, { fetch }); } }).await();
     await install(sessions).await();
     await install(workspaces).await();
     await install(uiSession).await();
+    await install(sessionStatus).await();
     await install({ inject: ['sessions', 'workspaces', 'locale'], apply(scope) {
       scope.slots.provideRoot({ hooks: { workspaces: scope.workspaces.list } });
-      scope.effect(() => scope.locale.register('settings', { zh, en }));
-      scope.slots.register({ name: 'settings.section', id: 'general', order: 0, locale: 'settings',
-        children: { 'settings.general.item': { kind: 'list', scope: 'root' } } }, GeneralSection);
       scope.provide('uiWorkspace', {
         openSession(target) { notify('session', target); },
         async openWorkspace(workspaceId, beforeOpen) {
@@ -200,10 +199,10 @@ export async function createDshClient(projectId) {
         },
       });
     } }).await();
-    await install(conversation, { alwaysShowTrajectory: true }).await();
+    await install(conversation, { alwaysShowTrajectory: true, maxConcurrentFileUploads: defaultSetting }).await();
     slots.register({ name: 'conversation.input.model', inject: sessionId => ({
       async loadCatalog() {
-        const result = await ctx.remote.session.modelCatalog();
+        const result = await ctx.remote.models.catalog();
         if (!result.ok) throw new Error(result.error.message);
         return result.value;
       },
@@ -212,6 +211,7 @@ export async function createDshClient(projectId) {
       openModelSettings: () => notify('modelSettings', sessionId),
     }) }, ModelPicker);
     for (const plugin of [chat, trajectory, tools, approval, attachments, inputTrigger, commands]) await install(plugin).await();
+    if (projectId !== null) installFileMessages(ctx, data => notify('file', data));
     // Adapt the existing @ source at its registration boundary: candidates,
     // explicit chips and the original composer keep one serializer contract.
     const registerSource = ctx.inputTriggers.registerSource;
@@ -221,11 +221,17 @@ export async function createDshClient(projectId) {
     };
     try { await install(references).await(); }
     finally { ctx.inputTriggers.registerSource = registerSource; }
-    for (const plugin of [permissions, questions, plugins, settingsPlugins]) await install(plugin).await();
-    const inventory = installPluginInventory(ctx, settingsInventory);
-    fibers.push(inventory);
-    await inventory.await();
-    for (const plugin of [settingsAgent, settingsSubagent, settingsShell]) await install(plugin).await();
+    for (const plugin of [permissions, questions]) await install(plugin).await();
+    // Static settings observe the compiled module set only. Do not expose a
+    // browser module loader to untrusted Host plugins.
+    const settingsScope = ctx.isolate('modules');
+    settingsScope.provide('modules', { entries: {
+      state: createSnapshotStore({ syncing: false, failures: [] }),
+      releaseChange: createSnapshotStore(undefined),
+    } });
+    fibers.push(...await installSettings(settingsScope, {
+      general, manager: plugins, agent: settingsAgent, subagent: settingsSubagent, shell: settingsShell,
+    }));
     await Promise.all(fibers.map(fiber => fiber.await()));
     // Missing inject services otherwise leave a silent, permanently blank component tree.
     for (const fiber of fibers) if (fiber.state === 0) {
@@ -394,7 +400,7 @@ export async function createDshClient(projectId) {
             if (opening.aborted) abort(); else check();
           });
           opening.throwIfAborted();
-          const selected = ctx.sessions.retain(id, { source: 'mainView', signal: opening });
+          const selected = ctx.sessions.retain(id, { source: 'mainView', facets: { conversation: true }, signal: opening });
           try {
             await selected.ready;
             opening.throwIfAborted();
@@ -436,11 +442,12 @@ export async function createDshClient(projectId) {
           if (input === undefined) throw new Error('助手输入框尚未就绪');
           const mention = formatFileMention({ path, kind: 'file' }, false);
           if (mention === undefined) throw new Error('此文件路径不能作为助手引用');
-          const state = input.state.getSnapshot();
-          const end = state.draft.length;
           if (!selection) sourceRef ??= await resolveFileReference(fetch, sessionId, path, lifetime.signal);
           lifetime.signal.throwIfAborted();
-          if (ctx.sessions.binding(sessionId) === undefined) throw new Error('目标会话已关闭');
+          if (ctx.sessions.binding(sessionId)?.ctx !== scope) throw new Error('目标会话已关闭');
+          // A chip occupies one detection unit, regardless of its display length.
+          const state = input.state.getSnapshot();
+          const end = input.editor.getEditorState().read(() => $composerLayout().detectText.length);
           if (!input.insertReference({ source: 'reference', ref: fileReferenceToken(sessionId, path, sourceRef, selection), label: selection ? `${path} · 选区` : path, appearance: 'file', clipboardText: mention },
             { start: end, end, draftRev: state.draftRev })) throw new Error('输入框正在提交，请稍后引用文件');
           input.focus();

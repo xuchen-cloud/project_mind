@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { ReferenceChip } from '@deepseek-ai/dsh-client-ui-primitives/client';
 
 const PREFIX = 'mind-file:';
 const SOURCE_PROJECTION = /@(mind-source\/[A-Za-z0-9_-]+\/[^\s]+)\n<mind-file-source>[^\n]*<\/mind-file-source>/g;
@@ -28,58 +29,64 @@ export function fixedFileFromPath(path) {
   return { path: sourceRef.title, sourceRef };
 }
 
-/** Fold the native source envelope only in the sent user/steering view. */
-export function adaptFileMessageRenderer(Component) {
-  return function FixedFileMessageView(props) {
-    const displayContent = props.node.data.content.map(block => {
-      if (block.type !== 'text') return block;
-      const text = block.text.replace(/<mind-office-selection>([^\n]*?)<\/mind-office-selection>/g, (projection, json) => {
-        let selection;
-        try { selection = JSON.parse(json); } catch { return projection; }
-        if (!selection || typeof selection.selectionId !== 'string' || typeof selection.label !== 'string' || typeof selection.text !== 'string'
-          || !['docx','xlsx','pptx'].includes(selection.format)) return projection;
-        return `【${selection.label.replace(/[\r\n]/g,' ')} · 选区】`;
-      });
-      return text === block.text ? block : {...block,text};
-    });
-    const targets = new Map();
-    const displaySources = new Map();
-    // Generated labels contain spaces, so the upstream grammar uses quoted
-    // mentions. Reserve ordinary quoted paths before assigning fixed labels.
-    const ordinaryPaths = new Set(displayContent.flatMap(block => block.type === 'text'
-      ? Array.from(block.text.replace(SOURCE_PROJECTION, (projection, path) => {
-        // User text can imitate the envelope. Decode only at this display
-        // boundary; malformed literals retain their original text.
-        let sourceRef;
-        try { sourceRef = fixedFileFromPath(path).sourceRef; }
-        catch { return projection; }
-        if (typeof sourceRef?.title !== 'string' || !Number.isInteger(sourceRef.fileVersion) || sourceRef.fileVersion <= 0) return projection;
-        displaySources.set(path, sourceRef);
-        return '';
-      }).matchAll(/@"([^"\n]+)"/g), match => match[1]) : []));
-    const content = displayContent.map(block => {
-      if (block.type !== 'text') return block;
-      const text = block.text.replace(SOURCE_PROJECTION, (_projection, path, offset, original) => {
-        const sourceRef = displaySources.get(path);
-        if (!sourceRef) return _projection;
-        const name = sourceRef.title.split(/[\\/]/).at(-1).replaceAll('"', '”');
-        const base = `${name} · v${sourceRef.fileVersion}`;
+// rc.4 exposes pure user-text rules and keyed renderers. Keep the canonical
+// source path in the node so a display label never becomes a lookup key.
+export const sourceRule = {
+  id: 'mindSource', order: 1,
+  match(text, from) {
+    if (!text.includes('<mind-file-source>', from)) return;
+    const labels = new Map();
+    const occupied = new Set(Array.from(text.replace(SOURCE_PROJECTION, '').matchAll(/@"([^"\n]+)"/g), m => m[1]));
+    for (const match of text.matchAll(SOURCE_PROJECTION)) {
+      const path = match[1];
+      let sourceRef;
+      try { sourceRef = fixedFileFromPath(path).sourceRef; }
+      catch { continue; }
+      if (typeof sourceRef?.title !== 'string' || !Number.isInteger(sourceRef.fileVersion) || sourceRef.fileVersion <= 0) continue;
+      if (!labels.has(path)) {
+        const base = sourceRef.title.split(/[\\/]/).at(-1).replaceAll('"', '”') + ' · v' + sourceRef.fileVersion;
         let label = base;
-        let index = 2;
-        while (ordinaryPaths.has(label) || (targets.has(label) && targets.get(label) !== path)) label = `${base} (${index++})`;
-        targets.set(label, path);
-        // A composer chip can serialize directly after ordinary prompt text.
-        const separator = offset > 0 && !/\s/.test(original[offset - 1]) ? ' ' : '';
-        return `${separator}@"${label}"`;
-      });
-      return text === block.text ? block : { ...block, text };
-    });
-    if (targets.size === 0 && content.every((block,index)=>block===props.node.data.content[index])) return createElement(Component, props);
-    return createElement(Component, { ...props,
-      node: { ...props.node, data: { ...props.node.data, content } },
-      openFile: (path, options) => props.openFile(targets.get(path) ?? path, options),
-    });
-  };
+        for (let i = 2; occupied.has(label); i++) label = base + ' (' + i + ')';
+        labels.set(path, label);
+        occupied.add(label);
+      }
+      if (match.index >= from) return { id: 'mindSource', start: match.index, end: match.index + match[0].length,
+        data: { path, label: labels.get(path) } };
+    }
+  },
+};
+
+export const selectionRule = {
+  id: 'mindSelection', order: 1,
+  match(text, from) {
+    const tokens = /<mind-office-selection>([^\n]*?)<\/mind-office-selection>/g;
+    tokens.lastIndex = from;
+    for (let match; (match = tokens.exec(text));) {
+      let selection;
+      try { selection = JSON.parse(match[1]); } catch { continue; }
+      if (!selection || typeof selection.selectionId !== 'string' || typeof selection.label !== 'string'
+        || typeof selection.text !== 'string' || !['docx', 'xlsx', 'pptx'].includes(selection.format)) continue;
+      return { id: 'text', start: match.index, end: match.index + match[0].length,
+        data: { text: match[0], display: '【' + selection.label.replace(/[\r\n]/g, ' ') + ' · 选区】' } };
+    }
+  },
+};
+
+export function MindFileReference({ node, interactive, openFile }) {
+  const { path, label } = node.data;
+  return createElement(ReferenceChip, { appearance: 'file', label, title: label,
+    onActivate: interactive ? () => openFile(path) : undefined });
+}
+
+export function installFileMessages(ctx, open) {
+  ctx.uiConversation.userText.register(sourceRule);
+  ctx.uiConversation.userText.register(selectionRule);
+  // Mind owns file navigation and version lookup, including ordinary mentions.
+  for (const key of ['mindSource', 'file']) {
+    ctx.slots.register({ name: 'conversation.user.text.node', key,
+      inject: sessionId => ({ openFile: path => open({ ...(fixedFileFromPath(path) ?? { path }), sessionId }) }),
+    }, MindFileReference);
+  }
 }
 
 export function adaptFileReferences(source, fetch, open) {
