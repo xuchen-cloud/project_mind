@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import type { AgentWorkspaceBinding } from "../../lib/agent-types";
+import { FileDropResults } from "./FileDropResults";
+import { useFileDropReports } from "./useFileDropReports";
 import { useFileDropTarget } from "../../hooks/useFileDropTarget";
 import { useWindowFileDrop } from "../../hooks/useWindowFileDrop";
 import { extractDroppedFilePaths } from "../../lib/document-drop";
 import { planFileDrop } from "../../lib/file-drop-plan";
 import { getErrorMessage } from "../../lib/errors";
-import { queryKeys } from "../../lib/queryKeys";
-import { notifyProjectFilesChanged } from "../../lib/project-file-navigation";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
-import { createFileDropBatch, type FileDropInput } from "../../services/fileDropApi";
+import type { FileDropInput } from "../../services/fileDropApi";
 import { useFeedbackStore } from "../../state/feedback-store";
 
 import "./file-drop.css";
@@ -20,6 +20,7 @@ export interface FileDropRow {
 }
 export interface FileDropSurfaceProps {
   workspaceRoot?: string; fileRootPath?: string; projectId: number | null;
+  binding?: AgentWorkspaceBinding;
   elementRef: RefObject<HTMLElement | null>;
 }
 const editors = '.rich-editor, .office-file-content, .markdown-file-content, .cm-editor, [contenteditable="true"], [data-content-object^="record:"]';
@@ -33,10 +34,10 @@ function visible(element: HTMLElement) {
 }
 
 /** DOM and native drags share one policy and one CSS-pixel hit test. */
-export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elementRef }: FileDropSurfaceProps) {
-  const queryClient = useQueryClient();
+export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elementRef, binding: navigationBinding }: FileDropSurfaceProps) {
+  const results = useFileDropReports(workspaceRoot, fileRootPath, projectId, navigationBinding);
   const { pushToast } = useFeedbackStore();
-  const scopeKey = JSON.stringify([workspaceRoot, fileRootPath, projectId]);
+  const scopeKey = JSON.stringify([workspaceRoot, fileRootPath, projectId, navigationBinding?.workspaceId, navigationBinding?.generation]);
   const target = useFileDropTarget<FileDropRow>({ enabled: true, scopeKey });
   const [active, setActive] = useState(false);
   const hoveredRow = useRef<HTMLElement | null>(null);
@@ -107,31 +108,7 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
         ? [{ sourcePath: plan.sourcePath, target: { kind: "update", documentId: plan.target.documentId,
             projectId: plan.target.projectId, managedPath: plan.target.managedPath, expectedVersionNumber: plan.target.expectedVersionNumber } }]
         : plan.paths.map(sourcePath => ({ sourcePath, target: { kind: "new", owner: projectId, name: sourcePath.split(/[\\/]/).pop()! } }));
-      const batch = createFileDropBatch(binding, inputs);
-      const confirm = async () => {
-        const outcomes = await batch.run();
-        // Every outcome survives a partial failure. A retry uses this same batch.
-        for (const outcome of outcomes) {
-          if (outcome.releaseError) pushToast({ tone: "error", title: "文件保存屏障释放失败", detail: getErrorMessage(outcome.releaseError),
-            action: { label: outcome.status === "error" && outcome.uncertain ? "确认结果并释放" : "重试释放", onClick: () => { void confirm(); } } });
-          if (outcome.status === "success") {
-            pushToast({ tone: outcome.result.cleanupWarning ? "error" : "success", title: outcome.result.noChange ? `内容未变化，保留 v${outcome.result.versionNumber}` : `文件已复制 · v${outcome.result.versionNumber}`,
-              detail: `${outcome.sourcePath}${outcome.result.cleanupWarning ? `：${outcome.result.cleanupWarning}` : ""}` });
-          } else pushToast({ tone: "error", title: outcome.uncertain ? "拖入结果待确认" : "拖入文件失败",
-            detail: `${outcome.sourcePath}：${getErrorMessage(outcome.error)}`,
-            ...(outcome.uncertain ? { action: { label: "重试确认", onClick: () => { void confirm(); } } } : {}) });
-        }
-        if (outcomes.some(outcome => outcome.status === "success")) {
-          if (current !== generation.current) return;
-          notifyProjectFilesChanged(projectId, workspaceRoot);
-          try { await Promise.all([
-            queryClient.invalidateQueries({ queryKey: projectId === null ? queryKeys.workspacePage : queryKeys.projectPage(projectId) }, { throwOnError: true }),
-            queryClient.invalidateQueries({ queryKey: ["project-directory"],
-              predicate: query => query.queryKey[2] === projectId && (!fileRootPath || query.queryKey[1] === fileRootPath) }, { throwOnError: true }),
-          ]); } catch (error) { pushToast({ tone: "error", title: "文件已复制，列表刷新失败", detail: getErrorMessage(error) }); }
-        }
-      };
-      await confirm();
+      await results.run(binding, inputs, () => current === generation.current);
     } catch (error) { pushToast({ tone: "error", title: "无法开始拖入", detail: getErrorMessage(error) }); }
   };
   const native = useWindowFileDrop({
@@ -196,9 +173,13 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
       document.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", reset);
     };
   }, [scopeKey, elementRef]);
-  return active ? createPortal(<div role="status" data-file-drop-hint className="pointer-events-none fixed bottom-6 left-1/2 z-[100] max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-lg border border-border bg-bg px-4 py-2 text-ui text-text shadow-lg">
+  return <>
+    {results.lookupFailure ? <button type="button" data-file-drop-block title={results.lookupFailure} onClick={results.retryLookup}>重试读取拖入结果</button> : null}
+    {results.batches.length ? <FileDropResults key={scopeKey} batches={results.batches} onRetry={results.retry} onClear={results.clear} /> : null}
+    {active ? createPortal(<div role="status" data-file-drop-hint className="pointer-events-none fixed bottom-6 left-1/2 z-[100] max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-lg border border-border bg-bg px-4 py-2 text-ui text-text shadow-lg">
     {target.readyTarget
       ? `更新此文件版本 · ${target.readyTarget.managedPath} · v${target.readyTarget.expectedVersionNumber}，源文件保留`
       : `复制到 ${fileRootPath ?? (projectId === null ? "工作区" : "项目")}，源文件保留`}
-  </div>, document.body) : null;
+  </div>, document.body) : null}
+  </>;
 }
