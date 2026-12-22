@@ -928,6 +928,13 @@ impl Database {
             params![receipt.document_id, receipt.version_number], |row| row.get(0)).optional()?;
         Ok(stored.map(|path| self.decode_path_ref_to_string(&path)))
     }
+    pub(crate) fn file_version_gui_committed_path(&self, receipt: &CommittedVersion) -> Result<Option<String>> {
+        let document = self.document_record(receipt.document_id)?;
+        if document.storage_mode == "project_directory" {
+            return Ok(Some(document.managed_path));
+        }
+        self.file_version_committed_path(receipt)
+    }
     pub(crate) fn file_version_gui_metadata(
         &self,
         input: &GuiFileVersionPrepare,
@@ -1191,7 +1198,7 @@ impl Database {
         bytes: &[u8],
         fence: &crate::workspace_commit_fence::WorkspaceCommitFence,
     ) -> AgentResult<FileVersionCommitOutcome> {
-        self.file_version_registered_target(request, binding, &update.object)?;
+        let document = self.file_version_registered_target(request, binding, &update.object)?;
         if update.expected_version_number == 0
             || !valid_hash(&update.expected_content_hash)
             || !valid_hash(&update.new_content_hash)
@@ -1213,6 +1220,9 @@ impl Database {
                 ErrorCode::InvalidPatch,
                 "File patch result hash mismatch",
             ));
+        }
+        if document.storage_mode == "project_directory" {
+            return self.project_file_patch_directory_bound(request,binding,update,patch_hash,bytes,fence);
         }
         self.file_version_commit(
             DocumentAddVersionInput {
@@ -3773,3 +3783,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "file_directory_patch_tests.rs"]
+mod directory_patch_tests;

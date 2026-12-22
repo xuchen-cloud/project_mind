@@ -340,7 +340,7 @@ mod tests {
         let original = external.path().join("original.html");
         fs::write(&original, b"<p>Original</p>").unwrap();
         let document = db
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: None,
                 source_path: original.to_string_lossy().into(),
                 is_starred: false,

@@ -40,3 +40,14 @@ it("binds missing recovery and manual rescans to the workspace", async () => {
   await projectFileApi.rescan(binding, 2);
   expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_rescan", { binding, projectId: 2 });
 });
+
+it("binds candidate pages and selection stamps to the original File CAS", async () => {
+  await projectFileApi.locationCandidates(binding, object, 3, "hash", "cursor");
+  expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_location_candidates", { binding, object, expectedVersionNumber: 3, expectedContentHash: "hash", cursor: "cursor" });
+  await projectFileApi.reconcile(binding, object, "found.txt", 3, "hash", "location", "stamp");
+  expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_reconcile", { binding, object, relativePath: "found.txt", expectedVersionNumber: 3, expectedContentHash: "hash", confirmation: "location", candidateStamp: "stamp" });
+});
+it("explicitly discards a candidate cursor using the same bound File baseline", async () => {
+  await projectFileApi.locationCandidates(binding, object, 3, "hash", "cursor", true);
+  expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_location_candidates", { binding, object, expectedVersionNumber: 3, expectedContentHash: "hash", cursor: "cursor", discard: true });
+});

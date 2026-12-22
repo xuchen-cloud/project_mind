@@ -376,6 +376,7 @@ mod tests {
             .read(&f.request, &f.input)
             .await
             .unwrap();
+        f.store.db.lock().unwrap().simulate_live_import_head(f.input.object.id.parse().unwrap()).unwrap();
         let directory = f
             ._root
             .path()
@@ -496,12 +497,15 @@ mod tests {
             service.read(&f.request, &foreign).await.unwrap_err().code,
             ErrorCode::ScopeDenied
         );
-        std::fs::write(&f.path, b"changed!").unwrap();
+        std::fs::write(&f.path, b"external edit").unwrap();
+        assert_eq!(service.read(&f.request, &f.input).await.unwrap().text, "original");
+        let archive = f.store.db.lock().unwrap().fetch_document_versions(f.input.object.id.parse().unwrap()).unwrap().remove(0).managed_path;
+        std::fs::write(&archive, b"changed!").unwrap();
         assert_eq!(
             service.read(&f.request, &f.input).await.unwrap_err().code,
             ErrorCode::SourceChanged
         );
-        std::fs::write(&f.path, b"original").unwrap();
+        std::fs::write(&archive, b"original").unwrap();
         let mut policy_request = f.request.clone();
         policy_request.request_id = "exclude-source".into();
         f.store

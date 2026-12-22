@@ -544,7 +544,7 @@ impl<'a, S: BoundFileCommitStore, R: FileBytesReader> FileVersionService<'a, S, 
         let result = result.map(|outcome| {
             let receipt = outcome.receipt;
             let version_path = db
-                .file_version_committed_path(&receipt)
+                .file_version_gui_committed_path(&receipt)
                 .unwrap_or_else(|error| {
                     eprintln!("Committed File path lookup failed: {error}");
                     None
@@ -671,12 +671,15 @@ mod tests {
         WorkspaceBinding,
         GuiFileVersionPrepare,
     ) {
+        fixture_import(name, bytes, true)
+    }
+    fn fixture_import(name: &str, bytes: &[u8], legacy: bool) -> (tempfile::TempDir, Arc<Store>, WorkspaceBinding, GuiFileVersionPrepare) {
         let root = tempfile::tempdir().unwrap();
         let (metadata, paths) =
             crate::workspace::create_workspace(root.path(), "password").unwrap();
         let mut db = crate::workspace_initialization::open_workspace_database(
             &paths.db_path,
-            root.path(),
+            &paths.root_path,
             None,
             &metadata.workspace_id,
         )
@@ -691,14 +694,10 @@ mod tests {
             .unwrap();
         let source = root.path().join(name);
         fs::write(&source, bytes).unwrap();
-        let document = db
-            .document_import(DocumentImportInput {
-                project_id: Some(project.id),
-                source_path: source.to_string_lossy().into(),
-                is_starred: false,
-                tag_ids: None,
-            })
-            .unwrap();
+        let import = DocumentImportInput {
+            project_id: Some(project.id), source_path: source.to_string_lossy().into(), is_starred: false, tag_ids: None,
+        };
+        let document = if legacy {db.document_import_live_head_fixture(import)} else {db.document_import(import)}.unwrap();
         let input = GuiFileVersionPrepare {
             document_id: document.id,
             project_id: Some(project.id),
@@ -724,6 +723,28 @@ mod tests {
             binding,
             input,
         )
+    }
+    #[test]
+    fn file_service_fresh_import_registers_live_and_returns_live_on_replay() {
+        let (_root, store, binding, input) = fixture_import("fresh.txt", b"original", false);
+        let service = FileVersionService::new(store.as_ref(), &FilesystemFileReader);
+        fs::write(&input.managed_path, b"edited live").unwrap();
+        let intent = service.prepare_gui(&binding, &input).unwrap();
+        let result = service.commit_gui(&binding,"fresh-save",&intent,true).unwrap();
+        assert_eq!(result.receipt.version_number,2);
+        assert_eq!(result.version_path.as_deref(),Some(input.managed_path.as_str()));
+        let replay = service.commit_gui(&binding,"fresh-save",&intent,true).unwrap();
+        assert_eq!(replay.version_path,result.version_path);
+        let next = GuiFileVersionPrepare {expected_version_number:2,..input.clone()};
+        let same = service.prepare_gui(&binding,&next).unwrap();
+        let unchanged = service.commit_gui(&binding,"fresh-unchanged",&same,false).unwrap();
+        assert!(unchanged.receipt.no_change);
+        assert_eq!(unchanged.version_path,result.version_path);
+        let versions = store.0.lock().unwrap().db.document_list_versions(crate::models::DocumentListVersionsInput {document_id:input.document_id}).unwrap();
+        let v1 = versions.iter().find(|v|v.version_number==1).unwrap();
+        assert_eq!(fs::read(&v1.managed_path).unwrap(),b"original");
+        assert_ne!(v1.managed_path,input.managed_path);
+        assert_eq!(fs::read(&input.managed_path).unwrap(),b"edited live");
     }
     struct PausingReader {
         pause_path: PathBuf,
@@ -1875,7 +1896,7 @@ mod tests {
         let (metadata, paths) = crate::workspace::load_metadata(root).unwrap();
         let db = crate::workspace_initialization::open_workspace_database(
             &paths.db_path,
-            root,
+            &paths.root_path,
             None,
             &metadata.workspace_id,
         )
@@ -1954,7 +1975,7 @@ mod tests {
             let (metadata, paths) = crate::workspace::load_metadata(root.path()).unwrap();
             let db = crate::workspace_initialization::open_workspace_database(
                 &paths.db_path,
-                root.path(),
+                &paths.root_path,
                 None,
                 &metadata.workspace_id,
             )
@@ -2669,7 +2690,7 @@ mod tests {
         let (metadata, paths) = crate::workspace::load_metadata(root).unwrap();
         let db = crate::workspace_initialization::open_workspace_database(
             &paths.db_path,
-            root,
+            &paths.root_path,
             None,
             &metadata.workspace_id,
         )
@@ -2776,7 +2797,7 @@ mod tests {
                 let (metadata, paths) = crate::workspace::load_metadata(root.path()).unwrap();
                 let db = crate::workspace_initialization::open_workspace_database(
                     &paths.db_path,
-                    root.path(),
+                    &paths.root_path,
                     None,
                     &metadata.workspace_id,
                 )
@@ -2964,7 +2985,7 @@ mod tests {
         let paths = store.0.lock().unwrap().paths.clone();
         let mut opened = crate::workspace_initialization::open_workspace_database(
             &paths.db_path,
-            root.path(),
+            &paths.root_path,
             None,
             &binding.workspace_id,
         )
@@ -3695,7 +3716,7 @@ mod tests {
         let (metadata, paths) = crate::workspace::load_metadata(root).unwrap();
         let db = crate::workspace_initialization::open_workspace_database(
             &paths.db_path,
-            root,
+            &paths.root_path,
             None,
             &metadata.workspace_id,
         )
@@ -3789,7 +3810,7 @@ mod tests {
             let (metadata, paths) = crate::workspace::load_metadata(root.path()).unwrap();
             let db = crate::workspace_initialization::open_workspace_database(
                 &paths.db_path,
-                root.path(),
+                &paths.root_path,
                 None,
                 &metadata.workspace_id,
             )

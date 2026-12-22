@@ -139,6 +139,7 @@ pub fn create_workspace(
     fs::create_dir_all(&paths.cache_dir)?;
     fs::create_dir_all(&paths.log_dir)?;
     fs::create_dir_all(&paths.temp_dir)?;
+    let paths = workspace_paths(&canonical_workspace_root(root_path)?);
 
     #[cfg(target_os = "windows")]
     {
@@ -174,6 +175,7 @@ pub fn create_passwordless_workspace(
     fs::create_dir_all(&paths.cache_dir)?;
     fs::create_dir_all(&paths.log_dir)?;
     fs::create_dir_all(&paths.temp_dir)?;
+    let paths = workspace_paths(&canonical_workspace_root(root_path)?);
     #[cfg(target_os = "windows")]
     set_hidden_attribute(&paths.hidden_dir)?;
 
@@ -223,10 +225,24 @@ thread_local! {
     static METADATA_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(windows)]
+#[path = "workspace_windows.rs"]
+mod windows_root;
+
+// Resolve only the Workspace root: children retain their existing symlink checks.
+fn canonical_workspace_root(root: &Path) -> Result<PathBuf> {
+    let canonical = root
+        .canonicalize()
+        .with_context(|| format!("failed to resolve workspace root at {}", root.display()))?;
+    #[cfg(windows)]
+    let canonical = windows_root::workspace_root(canonical);
+    Ok(canonical)
+}
+
 pub fn load_metadata(root_path: &Path) -> Result<(WorkspaceMetadata, WorkspacePaths)> {
     #[cfg(test)]
     METADATA_READS.with(|reads| reads.set(reads.get() + 1));
-    let paths = workspace_paths(root_path);
+    let paths = workspace_paths(&canonical_workspace_root(root_path)?);
     let raw = fs::read_to_string(&paths.metadata_path).with_context(|| {
         format!(
             "failed to read workspace metadata at {}",
@@ -539,5 +555,89 @@ mod passwordless_tests {
                 0o600
             );
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod alias_tests {
+    #[test]
+    fn workspace_parent_alias_has_one_identity_and_runtime_database() {
+        let temp = tempfile::Builder::new()
+            .prefix("workspace-alias-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let real = temp.path().canonicalize().unwrap();
+        let alias = temp.path().join("alias");
+        let actual = real.join("actual");
+        std::fs::create_dir(&actual).unwrap();
+        std::os::unix::fs::symlink(&actual, &alias).unwrap();
+        let root = alias.join("workspace");
+        let (created, _) = super::create_passwordless_workspace(&root).unwrap();
+        let (opened, paths) = super::load_metadata(&root).unwrap();
+        let (canonical, canonical_paths) =
+            super::load_metadata(&root.canonicalize().unwrap()).unwrap();
+        assert_eq!(opened.workspace_id, created.workspace_id);
+        assert_eq!(opened.workspace_id, canonical.workspace_id);
+        assert_eq!(paths.root_path, canonical_paths.root_path);
+        assert_eq!(paths.root_path, root.canonicalize().unwrap());
+        let mut db = crate::db::Database::open(&paths.db_path, &paths.root_path, None).unwrap();
+        db.bind_native_workspace(&opened.workspace_id).unwrap();
+        let project = db
+            .project_create(crate::models::ProjectCreateInput {
+                name: "Alias".into(),
+                summary: None,
+                status: None,
+            })
+            .unwrap();
+        let file_path = std::path::PathBuf::from(project.root_path).join("source.md");
+        std::fs::write(&file_path, b"original").unwrap();
+        let file = db
+            .project_file_register(&opened.workspace_id, project.id, "source.md")
+            .unwrap();
+        let binding = crate::agent::models::WorkspaceBinding {
+            workspace_id: opened.workspace_id.clone(),
+            generation: "open".into(),
+        };
+        let request = crate::agent::access::RequestContext {
+            binding: binding.clone(),
+            request_id: "alias-save".into(),
+            caller: crate::agent::access::Caller::Gui,
+            scope_grant: crate::agent::access::ScopeGrant {
+                workspace_id: opened.workspace_id,
+                workspace_content: false,
+                project_ids: vec![project.id],
+                operations: vec!["source.read".into(), "file.update".into()],
+                object_keys: None,
+            },
+        };
+        let open = db
+            .file_working_begin_session(&request, &binding, &file.object)
+            .unwrap();
+        let session = crate::file_working::WorkingSession {
+            object: file.object.clone(),
+            session_id: open.session_id,
+        };
+        let input = crate::file_working::WorkingSaveText {
+            object: file.object,
+            session_id: session.session_id.clone(),
+            expected_revision: open.status.revision,
+            expected_content_hash: open.status.content_hash.clone(),
+            text: "saved".into(),
+        };
+        db.file_working_save(
+            &request,
+            &binding,
+            &session,
+            open.status.revision,
+            &open.status.content_hash,
+            &input,
+            b"saved",
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&file_path).unwrap(), b"saved");
+        let _runtime =
+            crate::db::Database::open_runtime_connection(&paths.db_path, &paths.root_path, None)
+                .unwrap();
     }
 }

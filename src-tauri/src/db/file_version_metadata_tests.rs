@@ -7,7 +7,7 @@ fn g15_version_metadata_defaults_and_important_retention() {
     let source = root.path().join("original.md");
     fs::write(&source, b"retained original").unwrap();
     let file = db
-        .document_import(DocumentImportInput {
+        .document_import_live_head_fixture(DocumentImportInput {
             project_id: None,
             source_path: source.to_string_lossy().into(),
             is_starred: false,
@@ -316,6 +316,7 @@ fn g15_important_survives_native_versions_working_archive_and_capacity() {
     let root = tempfile::tempdir().unwrap();
     let mut db = Database::open(&root.path().join("test.sqlite"), root.path(), None).unwrap();
     let file = import(&mut db, root.path(), "first.md");
+    db.simulate_live_import_head(file.id).unwrap();
     let (mut request, object) = context(&mut db, file.id);
     let original = db.fetch_document_versions(file.id).unwrap().remove(0);
     let input = VersionMetadataUpdate {

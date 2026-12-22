@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { FileRecoveryWorking } from "./FileRecoveryWorking";
-const mocks = vi.hoisted(() => ({ read: vi.fn(), archive: vi.fn(), resolve: vi.fn() }));
-vi.mock("../../services/fileWorkingApi", () => ({ fileWorkingApi: { recoveryRead: mocks.read, recoveryArchive: mocks.archive } }));
+const mocks = vi.hoisted(() => ({ compare: vi.fn(), read: vi.fn(), archive: vi.fn(), resolve: vi.fn() }));
+vi.mock("../../services/fileWorkingApi", () => ({ fileWorkingApi: { recoveryCompare: mocks.compare, recoveryRead: mocks.read, recoveryArchive: mocks.archive } }));
 vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { resolve: mocks.resolve } }));
 const binding = { workspaceId: "w", generation: "g" };
 const object = { workspaceId: "w", kind: "file" as const, id: "1", scope: { kind: "workspace" as const } };
@@ -46,4 +46,36 @@ it("clears archive confirmation after preservation even if external resolve fail
   fireEvent.click(await screen.findByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "保留副本并重新核对" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("external unavailable"); expect(screen.getByText(/副本已保留在历史/)).toBeVisible();
   expect(screen.queryByRole("checkbox")).toBeNull(); expect(recovered).toHaveBeenCalledTimes(1);
+});
+
+it("shows both texts, timestamp and explicit preservation consequence", async () => {
+  mocks.compare.mockResolvedValue({ ...copy, savedPreview: { state: "text", text: "saved text", modifiedAtMs: 1000 }, externalPreview: { state: "text", text: "external text", modifiedAtMs: 2000 } });
+  render(<FileRecoveryWorking binding={binding} object={object} onRecovered={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "并排核对两份内容" }));
+  expect(await screen.findByText("saved text")).toBeVisible(); expect(screen.getByText("external text")).toBeVisible();
+  expect(screen.getByText(/不会合并或覆盖/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭内容核对" }));
+  expect(screen.queryByText("external text")).toBeNull(); expect(mocks.archive).not.toHaveBeenCalled();
+});
+it("isolates comparison completion after unmount", async () => {
+  let complete!: (value: typeof copy) => void;
+  mocks.compare.mockReturnValue(new Promise(resolve => { complete = resolve; }));
+  const view = render(<FileRecoveryWorking binding={binding} object={object} onRecovered={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "并排核对两份内容" }));
+  view.unmount();
+  render(<FileRecoveryWorking binding={binding} object={object} onRecovered={() => {}} />);
+  await act(async () => complete({ ...copy, name: "stale comparison" }));
+  expect(screen.queryByRole("button", { name: "关闭内容核对" })).toBeNull();
+});
+it("stops waiting, retries, and ignores the earlier comparison", async () => {
+  let complete!: (value: typeof copy) => void;
+  mocks.compare.mockReturnValue(new Promise(resolve => { complete = resolve; }));
+  render(<FileRecoveryWorking binding={binding} object={object} onRecovered={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "并排核对两份内容" }));
+  fireEvent.click(screen.getByRole("button", { name: "停止等待副本" }));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取副本" }));
+  expect(await screen.findByRole("checkbox")).not.toBeChecked();
+  await act(async () => complete({ ...copy, name: "late.txt" }));
+  expect(screen.queryByText(/late.txt/)).toBeNull();
 });

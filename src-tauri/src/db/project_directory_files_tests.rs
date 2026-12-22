@@ -211,6 +211,25 @@ fn import_for_location(db: &mut Database, project: i64, source: &Path) -> Object
     }
 }
 
+fn legacy_import_for_location(db: &mut Database, project: i64, source: &Path) -> ObjectRef {
+    let imported = db
+        .document_import_live_head_fixture(crate::models::DocumentImportInput {
+            project_id: Some(project),
+            source_path: source.to_string_lossy().into_owned(),
+            is_starred: false,
+            tag_ids: None,
+        })
+        .unwrap();
+    ObjectRef {
+        workspace_id: "wp1-workspace".into(),
+        scope: Scope::Project {
+            project_id: project,
+        },
+        kind: ObjectKind::File,
+        id: imported.id.to_string(),
+    }
+}
+
 fn legacy_unregistered_fixture() -> (tempfile::TempDir, Database, i64, PathBuf, ObjectRef) {
     let (root, mut db, project, path) = fixture();
     let source = path.join("旧版资料 空格.txt");
@@ -257,7 +276,7 @@ fn legacy_auto_registration_resolves_current_path_and_preserves_history() {
             let source = path.join("legacy.txt");
             fs::write(&source, b"legacy bytes").unwrap();
             let imported = db
-                .document_import(crate::models::DocumentImportInput {
+                .document_import_live_head_fixture(crate::models::DocumentImportInput {
                     project_id: Some(project),
                     source_path: source.to_string_lossy().into_owned(),
                     is_starred: true,
@@ -393,7 +412,7 @@ fn legacy_auto_registration_keeps_content_conflicts_and_foreign_ownership_blocke
     let (_root, mut db, project, path) = fixture();
     let source = path.join("known.txt");
     fs::write(&source, b"registered original").unwrap();
-    let object = import_for_location(&mut db, project, &source);
+    let object = legacy_import_for_location(&mut db, project, &source);
     db.directory_schema().unwrap();
     db.conn
         .execute(
@@ -670,7 +689,7 @@ fn imported_file_legacy_registration_rejects_known_identity_or_registered_histor
         "invalid_argument"
     );
     fs::write(path.join("known.txt"), b"registered import").unwrap();
-    let known = import_for_location(&mut db, project, &path.join("known.txt"));
+    let known = legacy_import_for_location(&mut db, project, &path.join("known.txt"));
     db.conn
         .execute(
             "DELETE FROM project_directory_files WHERE document_id=?1",
@@ -954,7 +973,7 @@ fn imported_file_location_legacy_identity_is_registered_automatically() {
     let (root, mut db, project, path) = fixture();
     let source = root.path().join("Presentation12.pptx");
     fs::write(&source, b"original bytes").unwrap();
-    let object = import_for_location(&mut db, project, &source);
+    let object = legacy_import_for_location(&mut db, project, &source);
     db.directory_schema().unwrap();
     db.conn
         .execute(
@@ -986,7 +1005,7 @@ fn imported_file_location_does_not_adopt_replacement_even_with_same_hash() {
         let (root, mut db, project, path) = fixture();
         let source = root.path().join("Presentation12.pptx");
         fs::write(&source, b"original bytes").unwrap();
-        let object = import_for_location(&mut db, project, &source);
+        let object = legacy_import_for_location(&mut db, project, &source);
         fs::write(path.join("replacement"), contents).unwrap();
         fs::rename(path.join("replacement"), path.join("Presentation12.pptx")).unwrap();
         let resolved = db.project_file_resolve(&object).unwrap();
@@ -1010,7 +1029,7 @@ fn imported_file_location_changed_before_first_snapshot_keeps_registered_head() 
     let (root, mut db, project, path) = fixture();
     let source = root.path().join("Presentation12.pptx");
     fs::write(&source, b"original bytes").unwrap();
-    let object = import_for_location(&mut db, project, &source);
+    let object = legacy_import_for_location(&mut db, project, &source);
     fs::write(path.join("Presentation12.pptx"), b"edited before opening").unwrap();
     let resolved = db.project_file_resolve(&object).unwrap();
     assert_eq!(resolved.state, "ambiguous");
@@ -3802,4 +3821,93 @@ fn native_tracking_changed_move_and_hardlinks_require_confirmation() {
     db.project_file_scan_new_at("wp1-workspace", Some(project), "new.txt", None).unwrap();
     assert_eq!(db.directory_projection(&first.object).unwrap().relative_path, "old.txt");
     assert_eq!(bytes(&db, &first), b"one");
+}
+
+#[test]
+fn fresh_import_freezes_v1_before_first_resolve_for_edits_and_atomic_replacements() {
+    for adopted in [false, true] {
+        for (atomic, replacement) in [(false, "edited"), (true, "edited"), (true, "original")] {
+            let (root, mut db, project, path) = fixture();
+            let source = if adopted { path.join("first.txt") } else { root.path().join("first.txt") };
+            fs::write(&source, "original").unwrap();
+            let object = import_for_location(&mut db, project, &source);
+            let live = path.join("first.txt");
+            let stored: String = db.conn.query_row("SELECT managed_path FROM document_versions WHERE document_id=?1 AND version_number=1", [&object.id], |r| r.get(0)).unwrap();
+            let archive = db.decode_path_ref(&stored);
+            assert_ne!(archive, live);
+            assert_ne!(file_versions::path_identity(&archive).unwrap(), file_versions::path_identity(&live).unwrap());
+            if atomic {
+                fs::write(path.join("new"), replacement).unwrap();
+                fs::rename(path.join("new"), &live).unwrap();
+            } else {
+                fs::write(&live, replacement).unwrap();
+            }
+            let current = db.project_file_resolve(&object).unwrap();
+            assert_eq!(current.state, "ready");
+            assert_eq!(current.object, object);
+            assert_eq!(current.version_number, if replacement == "original" { 1 } else { 2 });
+            assert_eq!(bytes(&db, &current), replacement.as_bytes());
+            assert_eq!(fs::read(archive).unwrap(), b"original");
+            assert_eq!(db.project_file_resolve(&object).unwrap().version_number, current.version_number);
+        }
+    }
+}
+
+#[test]
+fn location_candidates_require_fresh_selection_and_explicit_content_confirmation() {
+    let (_tmp, db, project, root) = fixture();
+    let original = root.join("original.txt");
+    fs::write(&original, b"first").unwrap();
+    let first = db.project_file_register("wp1-workspace", project, "original.txt").unwrap();
+    let hash = first.content_hash.as_deref().unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    fs::rename(&original, root.join("renamed.txt")).unwrap();
+    fs::write(root.join("other/original.txt"), b"other").unwrap();
+    fs::write(root.join(".hidden.txt"), b"first").unwrap();
+    fs::write(root.join("owned.txt"), b"owned").unwrap();
+    db.project_file_register("wp1-workspace", project, "owned.txt").unwrap();
+    assert_eq!(db.project_file_resolve(&first.object).unwrap().state, "missing");
+    let find = || db.project_file_location_candidates(&first.object, 1, hash, None, false).unwrap();
+    let page = find();
+    assert_eq!(page.claimed, 1);
+    assert_eq!(page.candidates.len(), 2);
+    assert!(page.candidates.iter().any(|c| c.same_identity && c.relative_path == "renamed.txt"));
+    let selected = page.candidates.iter().find(|c| c.same_name).unwrap();
+    let apply = |mode: &str, stamp: &str| db.project_file_reconcile_checked(
+        &first.object, &selected.relative_path, 1, Some(hash), mode, Some(stamp));
+    assert!(apply("location", &selected.stamp).is_err());
+    fs::write(root.join(&selected.relative_path), b"edited after selection").unwrap();
+    assert!(apply("replacement", &selected.stamp).is_err());
+    let fresh = find().candidates.into_iter().find(|c| c.same_name).unwrap();
+    fs::write(&original, b"returned").unwrap();
+    assert!(apply("replacement", &fresh.stamp).is_err());
+    fs::remove_file(original).unwrap();
+    let new = apply("replacement", &fresh.stamp).unwrap();
+    assert_eq!(new.object, first.object);
+    assert_eq!(new.version_number, 2);
+    assert_eq!(bytes(&db,&first),b"first");
+    assert_eq!(bytes(&db,&new),b"edited after selection");
+    assert!(db.project_file_location_candidates(&first.object, 1, hash, None, false).is_err());
+}
+
+#[test]
+fn location_candidates_release_cursor_and_preserve_same_content_history() {
+    let (_tmp, db, project, root) = fixture();
+    fs::write(root.join("a.txt"), b"first").unwrap();
+    let first = db.project_file_register("wp1-workspace", project, "a.txt").unwrap();
+    let hash = first.content_hash.as_deref().unwrap();
+    fs::remove_file(root.join("a.txt")).unwrap();
+    db.project_file_resolve(&first.object).unwrap();
+    for i in 0..70 { fs::write(root.join(format!("copy{i}.txt")), b"first").unwrap(); }
+    let page = |cursor: Option<&str>, discard| db.project_file_location_candidates(&first.object, 1, hash, cursor, discard);
+    let first_page = page(None, false).unwrap();
+    let cursor = Some(first_page.next_cursor.as_deref().unwrap());
+    assert!(page(cursor, true).unwrap().candidates.is_empty());
+    assert!(page(cursor, false).is_err());
+    let candidate = &first_page.candidates[0];
+    let new = db.project_file_reconcile_checked(&first.object, &candidate.relative_path, 1,
+        Some(hash), "location", Some(&candidate.stamp)).unwrap();
+    assert_eq!(first.object,new.object);
+    assert_eq!(new.version_number,1);
+    assert_eq!(fs::read_dir(db.document_record(1).unwrap().history_dir_path).unwrap().count(),1);
 }

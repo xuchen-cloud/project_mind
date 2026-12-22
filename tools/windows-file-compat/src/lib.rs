@@ -16,3 +16,7 @@ mod file_versions {
         windows::move_exclusive(from, to)
     }
 }
+
+#[cfg(windows)]
+#[path = "../../../src-tauri/src/workspace_windows.rs"]
+mod windows_root;

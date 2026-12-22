@@ -15,7 +15,24 @@ async function command<T>(name: string, payload: Record<string, unknown>): Promi
   }
 }
 
+export interface FileLocationCandidate {
+  relativePath: string;
+  bytes: number;
+  modifiedAtMs: number | null;
+  sameIdentity: boolean;
+  sameName: boolean;
+  stamp: string;
+}
+export interface FileLocationCandidates {
+  candidates: FileLocationCandidate[];
+  nextCursor: string | null;
+  skipped: number;
+  claimed: number;
+}
+
 export const projectFileApi = {
+  locationCandidates: (binding: AgentWorkspaceBinding, object: AgentObjectRef, expectedVersionNumber: number, expectedContentHash: string, cursor: string | null, discard?: boolean) =>
+    command<FileLocationCandidates>("project_file_location_candidates", { binding, object, expectedVersionNumber, expectedContentHash, cursor, ...(discard ? { discard: true } : {}) }),
   recoverMissing: (binding: AgentWorkspaceBinding, object: AgentObjectRef, expectedVersionNumber: number, expectedContentHash: string) =>
     command<ProjectDirectoryFile>("project_file_recover_missing", { binding, object, expectedVersionNumber, expectedContentHash }),
   rescan: (binding: AgentWorkspaceBinding, projectId: number | null) => command<void>("project_file_rescan", { binding, projectId }),
@@ -37,8 +54,8 @@ export const projectFileApi = {
     command<ProjectDirectoryFile>("project_file_move", { binding, object, relativePath, expectedVersionNumber, expectedContentHash }),
   rename: (binding: AgentWorkspaceBinding, object: AgentObjectRef, name: string, expectedVersionNumber: number, expectedContentHash: string) =>
     command<ProjectDirectoryFile>("project_file_rename", { binding, object, name, expectedVersionNumber, expectedContentHash }),
-  reconcile: (binding: AgentWorkspaceBinding, object: AgentObjectRef, relativePath: string, expectedVersionNumber: number, expectedContentHash: string | null, confirmation: "location" | "replacement" | "registration") =>
-    command<ProjectDirectoryFile>("project_file_reconcile", { binding, object, relativePath, expectedVersionNumber, expectedContentHash, confirmation }),
+  reconcile: (binding: AgentWorkspaceBinding, object: AgentObjectRef, relativePath: string, expectedVersionNumber: number, expectedContentHash: string | null, confirmation: "location" | "replacement" | "registration", candidateStamp?: string) =>
+    command<ProjectDirectoryFile>("project_file_reconcile", { binding, object, relativePath, expectedVersionNumber, expectedContentHash, confirmation, ...(candidateStamp === undefined ? {} : { candidateStamp }) }),
   // A bounded scan page is committed independently. Stop requesting pages to
   // cancel; cancelled=true acknowledges cancellation without losing prior work.
   scan: (binding: AgentWorkspaceBinding, projectId: number | null, cursor: string | null = null, limit = 50, cancelled = false) =>

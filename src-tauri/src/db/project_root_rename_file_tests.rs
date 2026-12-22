@@ -53,7 +53,7 @@ fn fixture(from_project: bool, version_count: i64) -> Fixture {
     let source = external.path().join("source.md");
     fs::write(&source, b"original immutable content").unwrap();
     let file = db
-        .document_import(DocumentImportInput {
+        .document_import_live_head_fixture(DocumentImportInput {
             project_id: source_owner,
             source_path: source.to_string_lossy().into(),
             is_starred: false,

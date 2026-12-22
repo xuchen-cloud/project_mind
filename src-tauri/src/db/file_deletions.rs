@@ -84,10 +84,10 @@ fn crash_point(phase: DeletePhase) {
             unsafe extern "C" {
                 fn kill(pid: i32, signal: i32) -> i32;
             }
-            unsafe {
-                kill(std::process::id() as i32, 9);
-            }
+            assert_eq!(unsafe { kill(std::process::id() as i32, 9) }, 0);
+            loop { std::thread::park(); }
         }
+        #[cfg(not(unix))]
         std::process::exit(91);
     }
     #[cfg(not(test))]
@@ -608,7 +608,7 @@ mod tests {
         let source = root.join("original.txt");
         fs::write(&source, b"v1\r\n").unwrap();
         let file = db
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source.to_string_lossy().into(),
                 is_starred: false,

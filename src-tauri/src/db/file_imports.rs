@@ -5,8 +5,9 @@ use super::{
     agent_operations::{io_error, OperationChange},
     file_versions::{
         checksum, create_owned_directories, identity, move_exclusive, owned, path_identity,
-        regular, relative, snapshot, sync_directory, token, valid_hash, FileIdentity,
+        regular, relative, snapshot_bounded, sync_directory, token, valid_hash, FileIdentity,
     },
+    project_directory_changes::directory_identity,
     Database,
 };
 use crate::{
@@ -199,12 +200,20 @@ struct ImportJournal {
     mime_type: String,
     content_hash: String,
     identity: FileIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_snapshot: Option<FirstSnapshot>,
     adopt_existing: bool,
     storage_mode: String,
     is_starred: bool,
     tag_ids: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_intent: Option<AgentImportIntent>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirstSnapshot {
+    directory: FileIdentity,
+    file: FileIdentity,
 }
 #[derive(Serialize, Deserialize)]
 struct ImportReceipt {
@@ -223,6 +232,7 @@ enum ImportPhase {
     Placed,
     BeforeSqlCommit,
     Committed,
+    HistoryPublished,
 }
 fn import_crash_point(phase: ImportPhase) {
     #[cfg(test)]
@@ -530,16 +540,40 @@ impl Database {
         &mut self,
         input: DocumentImportInput,
     ) -> Result<DocumentRecord> {
-        let record = self.document_import(input)?;
+        let record = self.document_import_live_head_fixture(input)?;
         self.conn.execute("DELETE FROM source_file_version_hashes WHERE document_version_id IN (SELECT id FROM document_versions WHERE document_id=?1)", [record.id])?;
         Ok(record)
     }
+    #[cfg(test)]
+    pub(crate) fn document_import_live_head_fixture(
+        &mut self, input: DocumentImportInput,
+    ) -> Result<DocumentRecord> {
+        let record = self.document_import(input)?;
+        self.simulate_live_import_head(record.id)?;
+        self.document_record(record.id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn simulate_live_import_head(&self, id: i64) -> Result<()> {
+        // Reproduce pre-#185 storage, including the absence of a separate file.
+        let stored: String = self.conn.query_row("SELECT managed_path FROM document_versions WHERE document_id=?1 AND version_number=1", [id], |r| r.get(0))?;
+        let archive = self.decode_path_ref(&stored);
+        let record = self.document_record(id)?;
+        assert_eq!(archive.parent(), Some(Path::new(&record.history_dir_path)));
+        fs::remove_file(&archive)?;
+        fs::remove_dir(&record.history_dir_path)?;
+        self.conn.execute("UPDATE document_versions SET managed_path=(SELECT managed_path FROM documents WHERE id=?1) WHERE document_id=?1", [id])?;
+        self.conn.execute("UPDATE documents SET storage_mode=CASE WHEN original_path=managed_path THEN 'managed_existing' ELSE 'managed_copy' END WHERE id=?1", [id])?;
+        self.conn.execute("UPDATE project_directory_files SET state='unavailable', reason='Initial snapshot pending' WHERE document_id=?1", [id])?;
+        Ok(())
+    }
+
     fn file_import_clear(&self, directory: &Path) -> Result<()> {
         fs::remove_dir_all(directory)?;
         sync_directory(directory.parent().unwrap())
     }
     fn file_import_recover(&self, directory: &Path, journal: &ImportJournal) -> Result<()> {
-        if journal.schema_version != 1
+        if !matches!((journal.schema_version, &journal.first_snapshot), (1, None) | (2, Some(_)))
             || journal.workspace_id != self.native_workspace_id
             || journal.project_id.is_some_and(|id| id <= 0)
             || journal.document_id <= 0
@@ -628,7 +662,7 @@ impl Database {
         // NOREPLACE leaves our original staging file in place on a race.
         // Its presence proves we never published this copy. Do not inspect
         // or remove the winner, even if it is now an inaccessible link.
-        if journal.parent.is_some() && !journal.adopt_existing {
+        if (journal.parent.is_some() || journal.first_snapshot.is_some()) && !journal.adopt_existing {
             let staged = directory.join("new.bin");
             if staged.try_exists()? && path_identity(&staged)? == journal.identity
                 && checksum(&staged)? == journal.content_hash
@@ -655,7 +689,34 @@ impl Database {
         }
         let target = owned(&self.workspace_root, &journal.target)
             .map_err(|error| error.context(DropLocationConflict))?;
-        if !journal.adopt_existing && target.exists() {
+        // The archive is published with an exclusive directory rename. If the
+        // staging directory still exists, any destination belongs to someone else.
+        if let Some(first) = &journal.first_snapshot {
+            let history = self.history_dir_path_for(&target, journal.document_id);
+            if !directory.join("history").try_exists()? && history.try_exists()? {
+                let archive = history.join(&journal.request_id);
+                relative(&self.workspace_root, &archive).map_err(|e|e.context(DropLocationConflict))?;
+                let referenced: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM documents WHERE history_dir_path=?1)",
+                    [self.encode_path_ref(&history)], |row| row.get(0),
+                )?;
+                if referenced || directory_identity(&history).map_err(|e| e.context(DropLocationConflict))? != first.directory {
+                    return Err(anyhow!("导入历史目录已被占用，保留现场。").context(DropLocationConflict));
+                }
+                if archive.try_exists()? {
+                    if path_identity(&archive).map_err(|e| e.context(DropLocationConflict))? != first.file
+                        || checksum(&archive).map_err(|e| e.context(DropLocationConflict))? != journal.content_hash {
+                        return Err(anyhow!("初始快照已被替换，保留现场。").context(DropLocationConflict));
+                    }
+                    fs::remove_file(&archive)?;
+                    sync_directory(&history)?;
+                }
+                // Never recursively delete a published directory.
+                fs::remove_dir(&history).map_err(|e| anyhow!(e).context(DropLocationConflict))?;
+                sync_directory(&root)?;
+            }
+        }
+        if !journal.adopt_existing && target.try_exists()? {
             let referenced: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM documents WHERE managed_path=?1)",
                 [self.encode_path_ref(&target)],
@@ -733,7 +794,7 @@ impl Database {
                 bail!("Import journal identity mismatch");
             }
             if let Err(error) = self.file_import_recover(&directory, &journal) {
-                if journal.parent.is_none() || !error.is::<DropLocationConflict>() {
+                if (journal.parent.is_none() && journal.first_snapshot.is_none()) || !error.is::<DropLocationConflict>() {
                     return Err(error);
                 }
                 // A user moved/replaced the destination after placement.
@@ -842,25 +903,23 @@ impl Database {
                          VALUES (?1,?2,?3,?3,?4,?5,?6,?7,?8,?9,1,1,'normal',?10,?10)",
                         params![document_id, journal.project_id, journal.name,
                             journal.source_ref, self.encode_path_ref(&target),
-                            self.encode_path_ref(&history), journal.storage_mode,
+                            self.encode_path_ref(&history), "project_directory",
                             journal.mime_type, super::bool_to_int(journal.is_starred), stamp],
                     ).map_err(io_error)?;
         tx.execute(
                         "INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin)
                          VALUES (?1,1,?2,?3,?4,?5,'import')",
                         params![document_id, journal.name, journal.source_ref,
-                            self.encode_path_ref(&target), stamp],
+                            self.encode_path_ref(&history.join(&journal.request_id)), stamp],
                     ).map_err(io_error)?;
         let version_id = tx.last_insert_rowid();
         tx.execute(
                         "INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)",
                         params![version_id, journal.content_hash],
                     ).map_err(io_error)?;
-        // Retain the identity checked at placement in the same transaction as
-        // the File/head. First directory resolve can then freeze this head
-        // without trusting an arbitrary replacement at the imported path.
+        // Both the live identity and immutable v1 are known before the receipt.
         tx.execute(
-            "INSERT INTO project_directory_files(document_id,physical_identity,state,reason) VALUES (?1,?2,'unavailable','Initial snapshot pending')",
+            "INSERT INTO project_directory_files(document_id,physical_identity,state,reason) VALUES (?1,?2,'ready',NULL)",
             params![document_id, serde_json::to_string(&journal.identity).map_err(|_| AgentError::new(ErrorCode::IoFailed, "Invalid imported File identity"))?],
         ).map_err(io_error)?;
         for tag in &journal.tag_ids {
@@ -897,6 +956,18 @@ impl Database {
         } else {
             None
         };
+        let first = journal.first_snapshot.as_ref().ok_or_else(||
+            AgentError::new(ErrorCode::IoFailed, "缺少导入首版本快照，请重新导入。"))?;
+        let archive = history.join(&journal.request_id);
+        relative(&self.workspace_root, &archive).map_err(agent_import_error)?;
+        if directory_identity(history).map_err(agent_import_error)? != first.directory
+            || path_identity(&archive).map_err(agent_import_error)? != first.file
+            || checksum(&archive).map_err(agent_import_error)? != journal.content_hash
+            || path_identity(target).map_err(agent_import_error)? != journal.identity
+            || checksum(target).map_err(agent_import_error)? != journal.content_hash
+        {
+            return Err(AgentError::new(ErrorCode::RevisionConflict, "导入文件或首版本已变化，请重新核对。"));
+        }
         import_crash_point(ImportPhase::BeforeSqlCommit);
         Ok((
             ImportReceipt {
@@ -1016,7 +1087,7 @@ impl Database {
         let history = self.history_dir_path_for(&target, document_id);
         relative(&self.workspace_root, &history)?;
         if history == target || history.exists() {
-            bail!("New File history path is already occupied");
+            bail!("首版本保存位置已被占用。请先备份并移走 {}，再重新导入。",history.display());
         }
         self.directory_schema()?;
         let base = self.workspace_root.join(IMPORT_JOURNALS);
@@ -1032,7 +1103,7 @@ impl Database {
             let (content_hash, file_identity, source_ref, mime_type, storage_mode) = match &source {
                 ImportSource::File(path) => {
                     let (hash, source_identity, new_identity) =
-                        snapshot(path, &directory.join("new.bin"))?;
+                        snapshot_bounded(path, &directory.join("new.bin"), Some(crate::file_content::MAX_CONTENT))?;
                     (
                         hash,
                         if adopt_existing {
@@ -1079,9 +1150,30 @@ impl Database {
                     )
                 }
             };
+            let staging = directory.join("history");
+            fs::create_dir(&staging)?;
+            let archive = staging.join(&request_id);
+            let staged = directory.join("new.bin");
+            // Adoption already copied the live source. Otherwise the staged
+            // file becomes the new original and needs a separate physical copy.
+            let file = if adopt_existing {
+                move_exclusive(&staged, &archive)?;
+                path_identity(&archive)?
+            } else {
+                let (hash, original, copy) = snapshot_bounded(
+                    &staged, &archive, Some(crate::file_content::MAX_CONTENT),
+                )?;
+                if hash != content_hash || original != file_identity {
+                    bail!("导入内容在准备首版本时已变化，请重新导入。");
+                }
+                copy
+            };
+            sync_directory(&staging)?;
+            let first = FirstSnapshot { directory: directory_identity(&staging)?, file };
             import_crash_point(ImportPhase::Staged);
             let journal = ImportJournal {
-                schema_version: 1,
+                schema_version: 2,
+                first_snapshot: Some(first),
                 workspace_id: self.native_workspace_id.clone(),
                 request_id,
                 project_id,
@@ -1171,9 +1263,8 @@ impl Database {
             {
                 bail!("Imported File changed before registration");
             }
-            if history.exists() {
-                bail!("New File history path became occupied before registration");
-            }
+            move_exclusive(&directory.join("history"), &history)?;
+            import_crash_point(ImportPhase::HistoryPublished);
             if let Some(agent) = agent {
                 let intent = journal
                     .agent_intent
@@ -1226,7 +1317,7 @@ impl Database {
         }
         if let Err(error) = result {
             if let Err(recovery) = self.file_import_recover(&directory, &journal) {
-                if journal.parent.is_some() && recovery.is::<DropLocationConflict>() {
+                if recovery.is::<DropLocationConflict>() {
                     return Err(AgentImportFailure(AgentError::new(
                         ErrorCode::RevisionConflict, recovery.to_string(),
                     )).into());
@@ -1253,6 +1344,17 @@ mod tests {
     use std::fs;
     const BYTES: &[u8] = b"\xef\xbb\xbf<script>original\r\nsource</script>\r\n";
 
+    fn assert_frozen(db: &Database, id: i64, bytes: &[u8]) {
+        let stored: String = db.conn.query_row(
+            "SELECT managed_path FROM document_versions WHERE document_id=?1 AND version_number=1",
+            [id], |r| r.get(0),
+        ).unwrap();
+        let file = db.document_record(id).unwrap();
+        let archive = db.decode_path_ref(&stored);
+        assert!(archive.starts_with(&file.history_dir_path));
+        assert_ne!(super::path_identity(&archive).unwrap(), super::path_identity(std::path::Path::new(&file.managed_path)).unwrap());
+        assert_eq!(fs::read(archive).unwrap(), bytes);
+    }
     fn agent_request(workspace_id: &str, project_id: i64) -> super::RequestContext {
         super::RequestContext {
             binding: super::WorkspaceBinding {
@@ -1305,6 +1407,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result.version_number, 1);
+        assert_frozen(&db, result.object.id.parse().unwrap(), bytes);
         assert_eq!(
             fs::read(std::path::Path::new(&project.root_path).join("result.docx")).unwrap(),
             bytes
@@ -1630,7 +1733,7 @@ mod tests {
     }
     #[test]
     fn agent_file_create_process_crashes_recover_original_request_without_duplicates() {
-        for stage in 0..=4 {
+        for stage in 0..=5 {
             let root = tempfile::tempdir().unwrap();
             let (metadata, paths) =
                 crate::workspace::create_workspace(root.path(), "password").unwrap();
@@ -1710,7 +1813,7 @@ mod tests {
     }
     #[test]
     fn binary_file_create_process_crashes_recover_original_request_without_duplicates() {
-        for stage in 0..=4 {
+        for stage in 0..=5 {
             let root = tempfile::tempdir().unwrap();
             let (metadata, paths) =
                 crate::workspace::create_workspace(root.path(), "password").unwrap();
@@ -1859,7 +1962,7 @@ mod tests {
     #[test]
     fn file_import_process_crashes_recover_without_stub_or_duplicate() {
         for kind in ["copy", "existing", "clipboard", "legacy"] {
-            for stage in 0..=4 {
+            for stage in 0..=5 {
                 if kind == "legacy" && stage != 4 {
                     continue;
                 }
@@ -1879,6 +1982,9 @@ mod tests {
                 } else {
                     root.path().join("source.html")
                 };
+                if stage != 4 {
+                    assert!(!std::path::Path::new(&project.root_path).join(".1.pm-versions").exists());
+                }
                 if kind != "clipboard" {
                     fs::write(&source, BYTES).unwrap();
                 }
@@ -1904,6 +2010,7 @@ mod tests {
                     // cleanup was interrupted. Recovery alone does not register
                     // identity; resolving the unchanged legacy path bootstraps it.
                     let old = Database::open(&paths.db_path, root.path(), None).unwrap();
+                    old.simulate_live_import_head(1).unwrap();
                     old.conn
                         .execute_batch("DROP TABLE project_directory_files")
                         .unwrap();
@@ -1954,6 +2061,7 @@ mod tests {
                         .query_row("SELECT id FROM documents", [], |row| row.get(0))
                         .unwrap();
                     let file = db.document_record(document_id).unwrap();
+                    if kind != "legacy" { assert_frozen(&db, file.id, BYTES); }
                     assert_eq!(file.current_version_number, 1);
                     assert_eq!(file.version_count, 1);
                     assert_eq!(fs::read(file.managed_path).unwrap(), BYTES);
@@ -2056,15 +2164,8 @@ mod tests {
         assert_crashed(output.status);
         let target = std::path::Path::new(&project.root_path).join("source.html");
         fs::write(&target, BYTES).unwrap();
-        assert!(crate::workspace_initialization::open_workspace_database(
-            &paths.db_path,
-            root.path(),
-            None,
-            &metadata.workspace_id
-        )
-        .is_err());
-        assert_eq!(fs::read(&target).unwrap(), BYTES);
-        fs::remove_file(&target).unwrap();
+        // The still-staged copy proves placement never happened. The
+        // unrelated occupant must survive without blocking Workspace startup.
         let db = crate::workspace_initialization::open_workspace_database(
             &paths.db_path,
             root.path(),
@@ -2073,12 +2174,45 @@ mod tests {
         )
         .unwrap()
         .db;
+        assert_eq!(fs::read(&target).unwrap(), BYTES);
         assert_eq!(db.committed_change_watermark().unwrap(), before);
         let count: i64 = db
             .conn
             .query_row("SELECT count(*) FROM documents", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn file_import_recovery_preserves_foreign_same_byte_first_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let (metadata, paths) = crate::workspace::create_workspace(root.path(), "password").unwrap();
+        let db = Database::open(&paths.db_path, root.path(), None).unwrap();
+        let project = db.project_create(ProjectCreateInput {
+            name: "Archive collision".into(), summary: None, status: None,
+        }).unwrap();
+        fs::write(root.path().join("source.html"), BYTES).unwrap();
+        drop(db);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","db::file_imports::tests::file_import_crash_process_fixture","--ignored"])
+            .env("MIND_FILE_IMPORT_CRASH_FIXTURE", root.path())
+            .env("MIND_FILE_IMPORT_SOURCE_KIND", "copy")
+            .env("MIND_FILE_IMPORT_CRASH_STAGE", "5")
+            .output().unwrap();
+        assert_crashed(output.status);
+        let folder = std::path::Path::new(&project.root_path);
+        let history = folder.join(".1.pm-versions");
+        let archive = fs::read_dir(&history).unwrap().next().unwrap().unwrap().path();
+        fs::rename(&archive, root.path().join("original-archive")).unwrap();
+        fs::write(&archive, BYTES).unwrap();
+        let db = crate::workspace_initialization::open_workspace_database(
+            &paths.db_path,root.path(),None,&metadata.workspace_id,
+        ).unwrap().db;
+        assert_eq!(fs::read(&archive).unwrap(),BYTES);
+        assert_eq!(fs::read(folder.join("source.html")).unwrap(),BYTES);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM documents", [], |r|r.get::<_,i64>(0)).unwrap(),0);
+        db.file_import_recover_pending().unwrap();
+        assert_eq!(fs::read(&archive).unwrap(),BYTES);
     }
 
     #[test]
@@ -2162,7 +2296,8 @@ mod tests {
             .execute_batch("DROP TRIGGER fail_import_outbox")
             .unwrap();
         let file = db.document_import_clipboard_image(input).unwrap();
-        assert_eq!(file.storage_mode, "managed_clipboard");
+        assert_eq!(file.storage_mode, "project_directory");
+        assert_frozen(&db, file.id, BYTES);
         assert_eq!(file.original_path, file.managed_path);
         assert!(file.is_starred);
         assert_eq!(fs::read(file.managed_path).unwrap(), BYTES);
@@ -2419,6 +2554,7 @@ mod tests {
         assert!(!std::path::Path::new(&project.root_path)
             .join("source.html")
             .exists());
+        assert!(!std::path::Path::new(&project.root_path).join(".1.pm-versions").exists());
         assert_eq!(fs::read(source).unwrap(), bytes);
         assert_eq!(db.committed_change_watermark().unwrap(), before);
         db.conn

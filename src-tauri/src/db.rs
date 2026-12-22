@@ -11490,7 +11490,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         let source_v1 = harness.root.join("proposal-v1-source.pdf");
         fs::write(&source_v1, b"version1").unwrap();
         let document = database
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source_v1.to_string_lossy().to_string(),
                 is_starred: true,
@@ -11535,7 +11535,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         let source_v1 = harness.root.join("proposal-v1-source.pdf");
         fs::write(&source_v1, b"version1").unwrap();
         let document = database
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source_v1.to_string_lossy().to_string(),
                 is_starred: false,
@@ -11580,7 +11580,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         let source_v1 = harness.root.join("brief-source.pdf");
         fs::write(&source_v1, b"version1").unwrap();
         let document = database
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source_v1.to_string_lossy().to_string(),
                 is_starred: false,
@@ -11639,7 +11639,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         let source_v1 = harness.root.join("delete-me-source-v1.pdf");
         fs::write(&source_v1, b"version1").unwrap();
         let document = database
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source_v1.to_string_lossy().to_string(),
                 is_starred: false,
@@ -11700,7 +11700,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         let source_v1 = harness.root.join("missing-delete-source-v1.pdf");
         fs::write(&source_v1, b"version1").unwrap();
         let document = database
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source_v1.to_string_lossy().to_string(),
                 is_starred: false,
@@ -12019,7 +12019,7 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         let source_path = harness.root.join("brief.pdf");
         fs::write(&source_path, b"brief").unwrap();
         let document = database
-            .document_import(DocumentImportInput {
+            .document_import_live_head_fixture(DocumentImportInput {
                 project_id: Some(project.id),
                 source_path: source_path.to_string_lossy().to_string(),
                 is_starred: false,

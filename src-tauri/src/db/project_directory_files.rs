@@ -43,11 +43,16 @@ fn failure(code: &'static str, message: &str) -> anyhow::Error {
     }
     .into()
 }
+#[path = "project_directory_candidates.rs"]
+mod candidates;
+pub(crate) use candidates::LocationPage;
+
 #[derive(Clone, Copy, PartialEq)]
-enum DirectoryPublish {
+enum DirectoryPublish<'a> {
     Observe,
     Replace,
     ConfirmLocation,
+    Selected { stamp: &'a str, location_only: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -353,6 +358,32 @@ fn candidate_physical_identity(path: &Path) -> Result<file_versions::FileIdentit
     #[cfg(test)]
     CLAIMANT_IDENTITY_READS.with(|reads| reads.set(reads.get() + 1));
     file_versions::path_identity(path)
+}
+// Identity alone is insufficient: two hard links can share it. Require that
+// directory enumeration exposes exactly one of the two requested spellings.
+#[derive(PartialEq, Eq)]
+enum CaseSpelling { Original, Target }
+fn directory_case_alias(original: &Path, target: &Path) -> Result<Option<CaseSpelling>> {
+    if original.parent() != target.parent() || original.file_name() == target.file_name() {
+        return Ok(None);
+    }
+    if original.file_name().and_then(|n| n.to_str()).map(str::to_lowercase)
+        != target.file_name().and_then(|n| n.to_str()).map(str::to_lowercase)
+        || file_versions::path_identity(original)? != file_versions::path_identity(target)? {
+        return Ok(None);
+    }
+    let mut original_entry = false;
+    let mut target_entry = false;
+    for entry in fs::read_dir(original.parent().unwrap())? {
+        let name = entry?.file_name();
+        original_entry |= Some(name.as_os_str()) == original.file_name();
+        target_entry |= Some(name.as_os_str()) == target.file_name();
+    }
+    Ok(match (original_entry, target_entry) {
+        (true, false) => Some(CaseSpelling::Original),
+        (false, true) => Some(CaseSpelling::Target),
+        _ => None,
+    })
 }
 fn directory_move_exclusive(original: &Path, target: &Path) -> Result<()> {
     #[cfg(test)]
@@ -694,7 +725,7 @@ impl Database {
         project: Option<i64>,
         path: &Path,
         existing: &ObjectRef,
-        mode: DirectoryPublish,
+        mode: DirectoryPublish<'_>,
         baseline: Option<(u32, &str)>,
         receipt: Option<(
             &crate::agent::access::RequestContext,
@@ -726,6 +757,7 @@ impl Database {
             })
             .transpose()?;
         let (document, _) = self.directory_target(existing)?;
+        candidates::check_selected(path, Path::new(&document.managed_path), mode)?;
         if fs::metadata(path)?.len() > crate::file_text_patch::MAX_FILE_BYTES as u64 {
             return self.directory_state(
                 existing,
@@ -745,7 +777,7 @@ impl Database {
         let snapshots = PathBuf::from(&document.history_dir_path);
         file_versions::create_owned_directories(&self.workspace_root, &snapshots)?;
         let snapshot = snapshots.join(file_versions::token());
-        let (hash, physical, _) = file_versions::snapshot_bounded(
+        let (hash, physical, snapshot_identity) = file_versions::snapshot_bounded(
             path,
             &snapshot,
             Some(crate::file_text_patch::MAX_FILE_BYTES as u64),
@@ -755,8 +787,15 @@ impl Database {
         let previous_hash = self.directory_hash(document.id, document.current_version_number)?;
         // Confirmation authorizes a change of location only. Check the actual
         // snapshot, since the candidate may change during the copy.
-        if mode == DirectoryPublish::ConfirmLocation && previous_hash.as_ref() != Some(&hash) {
+        let discard_snapshot = || -> Result<()> {
+            if file_versions::path_identity(&snapshot)? != snapshot_identity || file_versions::checksum(&snapshot)? != hash {
+                return Err(failure("source_changed", "临时快照发生变化，已保留文件。"));
+            }
             fs::remove_file(&snapshot)?;
+            Ok(())
+        };
+        if matches!(mode, DirectoryPublish::ConfirmLocation | DirectoryPublish::Selected { location_only: true, .. }) && previous_hash.as_ref() != Some(&hash) {
+            discard_snapshot()?;
             return Err(failure("hash_mismatch", "目标内容与原版本不同，请核对后再确认内容替换。"));
         }
         if let Some((_, intent, _)) = gui {
@@ -872,7 +911,7 @@ impl Database {
             let origin = match receipt.map(|(_, input)| input) {
                 Some(restore::DirectoryReplaceInput::Drop { .. }) => "drop",
                 Some(restore::DirectoryReplaceInput::Restore(_)) => "restore",
-                Some(restore::DirectoryReplaceInput::Staged(_)) => "update",
+                Some(restore::DirectoryReplaceInput::Staged(_) | restore::DirectoryReplaceInput::Patch { .. }) => "update",
                 None if gui.is_some() => "update",
                 None => "external",
             };
@@ -889,6 +928,13 @@ impl Database {
             ));
         }
         business_path(&root, &relative)?;
+        if let Err(error) = candidates::check_selected(path, Path::new(&document.managed_path), mode) {
+            discard_snapshot()?;
+            return Err(error);
+        }
+        if new_version == document.current_version_number && document.storage_mode == "project_directory" {
+            discard_snapshot()?;
+        }
         if replacement {
             tx.execute(
                 "DELETE FROM project_directory_moves WHERE document_id=?1",
@@ -1282,6 +1328,13 @@ impl Database {
         }
         Ok(claims.into_iter().map(|(id,(owner,path))| (id,owner,path)).collect())
     }
+    pub(super) fn directory_preview_unclaimed(&self, object:&ObjectRef, path:&Path) -> Result<bool> {
+        let (document,root) = self.directory_target(object)?;
+        let relative = file_versions::relative(&root,path)?.replace('\\', "/");
+        business_path(&root,&relative)?;
+        Ok(document.health != "missing" && self.directory_has_frozen_head(&document)?
+            && self.directory_claimants(path, Some(document.id))?.is_empty())
+    }
     fn directory_unclaimed(&self, path: &Path, object: &ObjectRef) -> Result<()> {
         let (_, id) = file_id(object)?;
         if !self.directory_claimants(path, Some(id))?.is_empty() {
@@ -1289,13 +1342,20 @@ impl Database {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn project_file_reconcile(
+        &self, object: &ObjectRef, relative: &str, version: u32, hash: Option<&str>, confirmation: &str,
+    ) -> Result<DirectoryFile> {
+        self.project_file_reconcile_checked(object, relative, version, hash, confirmation, None)
+    }
+    pub(crate) fn project_file_reconcile_checked(
         &self,
         object: &ObjectRef,
         relative: &str,
         version: u32,
         hash: Option<&str>,
         confirmation: &str,
+        candidate_stamp: Option<&str>,
     ) -> Result<DirectoryFile> {
         self.directory_schema()?;
         let (project, id) = file_id(object)?;
@@ -1363,7 +1423,16 @@ impl Database {
             project,
             &path,
             object,
-            if confirmation == "location" { DirectoryPublish::ConfirmLocation } else { DirectoryPublish::Replace },
+            match candidate_stamp {
+                Some(stamp) => {
+                    if !matches!(self.directory_projection(object)?.state.as_str(), "missing" | "ambiguous") {
+                        return Err(failure("revision_conflict", "文件位置已变化，请重新检查。"));
+                    }
+                    DirectoryPublish::Selected { stamp, location_only: confirmation == "location" }
+                }
+                None if confirmation == "location" => DirectoryPublish::ConfirmLocation,
+                None => DirectoryPublish::Replace,
+            },
             Some((version, hash.unwrap_or(""))),
             None,
             None,
@@ -1456,7 +1525,8 @@ impl Database {
         self.directory_baseline(object, version, &hash)?;
         let old_exists = fs::symlink_metadata(&old).is_ok();
         let next_exists = fs::symlink_metadata(&next).is_ok();
-        if old_exists && !next_exists {
+        let spelling = if old_exists && next_exists { directory_case_alias(&old, &next)? } else { None };
+        if old_exists && (!next_exists || spelling == Some(CaseSpelling::Original)) {
             if serde_json::to_string(&file_versions::path_identity(&old)?)? != physical
                 || file_versions::checksum(&old)? != hash
             {
@@ -1465,10 +1535,10 @@ impl Database {
                     "Interrupted move source changed; confirmation required",
                 ));
             }
-            file_versions::move_exclusive(&old, &next)?;
+            directory_move_exclusive(&old, &next)?;
             file_versions::sync_directory(old.parent().unwrap())?;
             file_versions::sync_directory(next.parent().unwrap())?;
-        } else if old_exists || !next_exists {
+        } else if (old_exists && spelling != Some(CaseSpelling::Target)) || !next_exists {
             return Err(failure(
                 "ambiguous_identity",
                 "Interrupted move locations cannot be identified safely",
@@ -1510,7 +1580,7 @@ impl Database {
         if original == target {
             return self.directory_projection(object);
         }
-        if fs::symlink_metadata(&target).is_ok() {
+        if fs::symlink_metadata(&target).is_ok() && directory_case_alias(&original, &target)? != Some(CaseSpelling::Original) {
             return Err(failure(
                 "target_exists",
                 "Move cannot overwrite another file",
@@ -1560,8 +1630,9 @@ impl Database {
             // reject the move after its intent was persisted. Cancel only
             // when both paths prove the move never took place. Otherwise the
             // move or its durability flush may have succeeded: keep recovery.
-            if fs::symlink_metadata(&target)
+            if (fs::symlink_metadata(&target)
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                || matches!(directory_case_alias(&original, &target), Ok(Some(CaseSpelling::Original))))
                 && file_versions::path_identity(&original)
                     .and_then(|identity| Ok(serde_json::to_string(&identity)?))
                     .ok()
@@ -2336,3 +2407,7 @@ mod tracking;
 #[path = "project_directory_files_reviewed_move.rs"]
 mod reviewed_move;
 pub(crate) use reviewed_move::{ReviewedFileMove, RecoveredInternalMove};
+
+#[cfg(test)]
+#[path = "project_directory_case_tests.rs"]
+mod case_tests;

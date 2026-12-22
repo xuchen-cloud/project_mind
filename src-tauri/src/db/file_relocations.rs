@@ -68,10 +68,10 @@ fn crash_point(phase: RelocatePhase) {
             unsafe extern "C" {
                 fn kill(pid: i32, signal: i32) -> i32;
             }
-            unsafe {
-                kill(std::process::id() as i32, 9);
-            }
+            assert_eq!(unsafe { kill(std::process::id() as i32, 9) }, 0);
+            loop { std::thread::park(); }
         }
+        #[cfg(not(unix))]
         std::process::exit(91);
     }
     #[cfg(not(test))]
@@ -435,7 +435,7 @@ mod tests {
         let file = if legacy {
             db.document_import_legacy_fixture(input)
         } else {
-            db.document_import(input)
+            db.document_import_live_head_fixture(input)
         }
         .unwrap();
         (db, file)

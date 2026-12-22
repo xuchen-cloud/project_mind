@@ -1390,3 +1390,38 @@ fn recovery_archive_outbox_failure_retains_pending_and_can_retry() {
     assert_eq!(result.archived_version_number, 2);
     assert!(!f.path.exists());
 }
+
+#[test]
+fn recovery_comparison_reads_external_text_without_replacing_saved_copy() {
+    let f = fixture();
+    let (session, initial) = session(&f);
+    save(&f, &session, &initial, "saved", "comparison-save", 1000).unwrap();
+    fs::write(&f.path, "external text").unwrap();
+    let result =
+        f.db.file_working_recovery_read_comparison(&f.request, &f.binding, &f.object, false, true)
+            .unwrap();
+    assert_eq!(result.saved_preview.unwrap().text.as_deref(), Some("saved"));
+    assert_eq!(
+        result.external_preview.unwrap().text.as_deref(),
+        Some("external text")
+    );
+    assert!(result.base64.is_empty());
+    assert_eq!(fs::read(&f.path).unwrap(), b"external text");
+    fs::rename(&f.path, f.path.with_extension("old")).unwrap();
+    fs::write(&f.path, b"saved by replacement").unwrap();
+    let compare = || f.db.file_working_recovery_read_comparison(
+        &f.request, &f.binding, &f.object, false, true).unwrap().external_preview.unwrap();
+    assert_eq!(compare().text.as_deref(), Some("saved by replacement"));
+    fs::write(&f.path, vec![b'x'; 256*1024+1]).unwrap();
+    assert_eq!(compare().state, "too_large");
+    fs::write(&f.path, [0u8, 1u8]).unwrap();
+    let result =
+        f.db.file_working_recovery_read_comparison(&f.request, &f.binding, &f.object, false, true)
+            .unwrap();
+    assert_eq!(result.external_preview.unwrap().state, "binary");
+    fs::remove_file(&f.path).unwrap();
+    let result =
+        f.db.file_working_recovery_read_comparison(&f.request, &f.binding, &f.object, false, true)
+            .unwrap();
+    assert_eq!(result.external_preview.unwrap().state, "unavailable");
+}

@@ -481,7 +481,16 @@ pub(crate) async fn recalculate<
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct RecoveryPreview {
+    pub text: Option<String>,
+    pub state: String,
+    pub modified_at_ms: Option<i64>,
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct WorkingRecovery {
+    pub saved_preview: Option<RecoveryPreview>,
+    pub external_preview: Option<RecoveryPreview>,
     pub pending_archive: bool,
     pub archived_version_number: i64,
     pub object: ObjectRef,
@@ -506,4 +515,6 @@ pub(crate) struct WorkingRecoveryRead {
     pub object: ObjectRef,
     #[serde(default)]
     pub metadata_only: bool,
+    #[serde(default)]
+    pub comparison: bool,
 }

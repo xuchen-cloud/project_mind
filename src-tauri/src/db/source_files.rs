@@ -53,7 +53,7 @@ impl Database {
         include_history: bool,
         title: &str,
     ) -> AgentResult<FileReadPlan> {
-        let plan = self.source_file_plan(request, binding, source)?;
+        let mut plan = self.source_file_plan(request, binding, source)?;
         let current: bool = self
             .conn
             .query_row(
@@ -69,6 +69,13 @@ impl Database {
                 ErrorCode::SourceChanged,
                 "File search candidate is no longer current",
             ));
+        }
+        // A search hit carries a fixed version. For current-only searches
+        // verify the actual original too, not stale bytes from an intact archive.
+        if !include_history {
+            let live: String = self.conn.query_row("SELECT managed_path FROM documents WHERE id=?1",
+                [&plan.object.id], |row| row.get(0)).map_err(storage_error)?;
+            plan.path = self.decode_path_ref(&live);
         }
         Ok(plan)
     }
@@ -158,7 +165,7 @@ impl Database {
         let row: Option<(u32, String, String, Option<String>, String)> = self
             .conn
             .query_row(
-                "SELECT v.version_number,v.managed_path,v.name,h.content_hash,v.created_at
+                "SELECT v.version_number,CASE WHEN ?2 IS NULL THEN d.managed_path ELSE v.managed_path END,v.name,h.content_hash,v.created_at
              FROM documents d JOIN document_versions v ON v.document_id=d.id
              LEFT JOIN source_file_version_hashes h ON h.document_version_id=v.id
              WHERE d.id=?1 AND v.version_number=COALESCE(?2,d.current_version_number)",
@@ -696,6 +703,7 @@ mod tests {
         let text = format!("old evidence {}", "中".repeat(4000));
         let (root, store, mut request, mut source, file) =
             registered_fixture(text.as_bytes(), "txt");
+        store.db.lock().unwrap().simulate_live_import_head(file.id).unwrap();
         request.scope_grant.operations.push("settings.write".into());
         source.revision = None;
         let worker = crate::source_extraction_worker::SourceExtractionWorker::bundled(
@@ -988,6 +996,7 @@ mod tests {
         .unwrap();
         for scenario in ["switch", "exclude", "edit", "version"] {
             let (_root, store, mut request, mut source, file) = registered_fixture(b"abc", "txt");
+            if scenario == "version" { store.db.lock().unwrap().simulate_live_import_head(file.id).unwrap(); }
             request.scope_grant.operations.push("settings.write".into());
             source.revision = None;
             let utility = Paused {
@@ -1054,6 +1063,7 @@ mod tests {
         };
         let text = "原版本证据".repeat(500);
         let (_root, store, request, source, file) = registered_fixture(text.as_bytes(), "txt");
+        store.db.lock().unwrap().simulate_live_import_head(file.id).unwrap();
         let worker = crate::source_extraction_worker::SourceExtractionWorker::bundled(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources"),
         )
@@ -1325,6 +1335,14 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.bytes, b"abc");
         std::fs::write(&file.managed_path, b"abd").unwrap();
+        // A fixed version remains readable even after the live file changes.
+        assert_eq!(crate::source_file_snapshot::capture_file(&plan).await.unwrap().bytes, b"abc");
+        target.file_version = None;
+        let live = store
+            .with_current(|binding, db| db.source_file_plan(&request, binding, &target))
+            .unwrap();
+        assert_eq!(crate::source_file_snapshot::capture_file(&live).await.unwrap_err().code, ErrorCode::SourceChanged);
+        std::fs::write(&plan.path, b"tampered").unwrap();
         assert_eq!(
             crate::source_file_snapshot::capture_file(&plan)
                 .await
