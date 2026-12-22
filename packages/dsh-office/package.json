@@ -1,0 +1,16 @@
+{
+  "name": "@project-mind/dsh-office",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "test:integration": "node --test session.integration.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/libreoffice-kit": "0.2.5"
+  }
+}

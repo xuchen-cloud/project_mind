@@ -30,6 +30,7 @@
 - [内容 Tab 规格](requirements/project-content-tabs.md)与[实施记录](requirements/project-content-tabs-execution.md)：Record / File / Session、双栏、文件身份与固定版本来源、多项目后台运行；平台验收限制保留在记录中。
 - [内容栏优化](requirements/tab-strip-refinement-20261013.md)：阅读工具栏、Tab 辨识与会话模型入口；临时放大阅读栏仍见未完成事项。
 - [DSH 方案 C 与升级计划](requirements/dsh-host-c.md)涵盖升级、Mind 外壳协同和 UI 插件准入。
+- [Office 执行迁移计划](requirements/dsh-office-delivery.md)覆盖 DSH、Python、LibreOffice 与只读选区交接。
 - [DSH 组件接入](requirements/dsh-ui-component-integration.md)与[迁移记录](requirements/dsh-assistant-migration.md)：主应用 Project 聊天的现行入口。
 - [原生助手框架](../src-tauri/src/agent/README.md)：Pi、后台维护与 CLI/MCP；这些能力不能直接视为已接入 DSH 聊天。
 
