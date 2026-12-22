@@ -5,11 +5,10 @@
   "type": "module",
   "description": "Workspace-shared Node DSH Harness with scoped Sessions for the main app's embedded chat components.",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
     "setup": "npm ci --no-audit --no-fund",
-    "postinstall": "node scripts/patch-dsh-deps.mjs",
     "build": "node scripts/desktop.mjs build",
     "dev": "node scripts/desktop.mjs dev",
     "start": "node scripts/desktop.mjs start",
@@ -18,20 +17,21 @@
     "test:integration": "node --test test/*.integration.mjs"
   },
   "dependencies": {
-    "@deepseek-ai/cordis": "4.0.4",
-    "@deepseek-ai/dsh-app-boot": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-base": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-client-connection": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-cmdline": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-http-proxy": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-launch-environment": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm-pi-ai": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-web-app": "file:vendor/dsh-web-app",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-base": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-cmdline": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-http-proxy": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-launch-environment": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-web-app": "0.3.0-rc.4",
     "@js-temporal/polyfill": "0.5.1",
     "dsh-desktop-client-ui": "file:vendor/dsh-desktop-client-ui",
-    "fflate": "0.8.3"
+    "fflate": "0.8.3",
+    "@deepseek-ai/dsh-office-kit": "file:vendor/dsh-office-kit"
   },
   "devDependencies": {
     "ws": "8.22.0"

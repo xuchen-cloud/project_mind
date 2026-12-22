@@ -64,7 +64,7 @@ test('shared attachment access follows persisted message references in the reque
   const { writeFile } = await import('node:fs/promises');
   await writeFile(foreign, 'image'); await writeFile(own, 'image');
   f.ctx.attachments = { imageHostPath: ref => ref.attachmentId === 'workspace-image' ? own : foreign };
-  f.ctx.sessionController.inspect = async sessionId => ({ events: [{ type: 'user/message', surfaceOp: 'append', seq: 1, data: { id: 'message', role: 'user', content: [{ type: 'image', attachment: { attachmentId: sessionId === 'workspace-session' ? 'workspace-image' : 'project-image' } }], timestamp: 1, source: { kind: 'user' } } }] });
+  f.ctx.sessionQuery = { observeSession: async sessionId => ({ [Symbol.dispose]() {}, events: [{ type: 'user/message', surfaceOp: 'append', seq: 1, data: { id: 'message', role: 'user', content: [{ type: 'image', attachment: { attachmentId: sessionId === 'workspace-session' ? 'workspace-image' : 'project-image' } }], timestamp: 1, source: { kind: 'user' } } }] }) };
   assert.deepEqual((await f.rpc('mind/session/fileAccess', { context: f.workspace, path: own })).value, { allowed: true });
   assert.deepEqual((await f.rpc('mind/session/fileAccess', { context: f.workspace, path: foreign })).value, { allowed: false });
 });

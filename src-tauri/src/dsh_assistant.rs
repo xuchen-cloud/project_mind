@@ -2039,7 +2039,7 @@ fn spawn_socket(
 fn validate_endpoint(endpoint: &str) -> Result<(), String> {
     if matches!(
         endpoint,
-        "$events" | "$events/result" | "mind/session/delete" | "mind/source/prepare" | "mind/source/resolve" | "mind/office-selection/prepare"
+        "models/catalog" | "$events" | "$events/result" | "mind/session/delete" | "mind/source/prepare" | "mind/source/resolve" | "mind/office-selection/prepare"
     ) {
         return Ok(());
     }
@@ -3156,14 +3156,15 @@ mod tests {
             async move {
                 crate::lock_mutex(&captured).push(body.clone());
                 let messages = body["messages"].as_array().unwrap();
-                let wants_read = messages.iter().rev().find(|m| m["role"] == "user").is_some_and(|m| m["content"] == "Use read");
+                let text = |m: &serde_json::Value| m["content"].as_str().map(str::to_owned).unwrap_or_else(|| m["content"].as_array().map(|blocks| blocks.iter().filter_map(|b| b["text"].as_str()).collect::<String>()).unwrap_or_default());
+                let wants_read = messages.iter().any(|m| m["role"] == "user" && text(m) == "Use read");
                 let has_tool = messages.last().is_some_and(|m| m["role"] == "tool");
-                let wants_ptc = messages.iter().rev().find(|m| m["role"] == "user").is_some_and(|m| m["content"] == "Use PTC" || m["content"] == "Use PTC replaced");
-                let replaced = messages.iter().rev().find(|m| m["role"] == "user").is_some_and(|m| m["content"] == "Use PTC replaced");
+                let wants_ptc = messages.iter().any(|m| m["role"] == "user" && (text(m) == "Use PTC" || text(m) == "Use PTC replaced"));
+                let replaced = messages.iter().any(|m| m["role"] == "user" && text(m) == "Use PTC replaced");
                 let delta = if wants_read && !has_tool {
                     serde_json::json!({"tool_calls":[{"index":0,"id":"native-read-call","type":"function","function":{"name":"read","arguments":serde_json::json!({"file_path":live_path,"offset":1,"limit":1}).to_string()}}]})
                 } else if wants_ptc && !has_tool {
-                    let args = serde_json::json!({"description":if replaced { "replace parent" } else { "fixed nested source" },"code":format!("await tools.read({{ file_path: {}, offset: 1, limit: 1 }}); return 'summary only';", serde_json::to_string(&ptc_token).unwrap())});
+                    let args = serde_json::json!({"description":if replaced { "replace parent" } else { "fixed nested source" },"code":format!("await tools.read({{ file_path: {}, offset: 1, limit: 1 }}); console.log('summary only');", serde_json::to_string(&ptc_token).unwrap())});
                     serde_json::json!({"tool_calls":[{"index":0,"id":if replaced {"native-ptc-replaced"} else {"native-ptc-call"},"type":"function","function":{"name":"run_code","arguments":args.to_string()}}]})
                 } else { serde_json::json!({"content":"Source accepted"}) };
                 let finish = if (wants_read || wants_ptc) && !has_tool { "tool_calls" } else { "stop" };
@@ -3178,7 +3179,7 @@ mod tests {
         let patch = root.path().join("ptc.patch.yml");
         let policy = root.path().join("ptc-policy.mjs");
         std::fs::write(&policy, "export const name='native-source-test-policy'; export function apply(ctx) { ctx.on('tools/post-execute', (exec, result, next) => exec.name==='run_code' && exec.arguments.description==='replace parent' ? {kind:'accept',content:[{type:'text',text:'policy replaced parent'}]} : next()); }").unwrap();
-        std::fs::write(&patch, format!("- id: tools\n  config:\n    mode: both\n- insert:\n    - id: native-source-test-policy\n      name: {}\n", serde_json::to_string(&policy.to_str().unwrap()).unwrap())).unwrap();
+        std::fs::write(&patch, format!("- insert:\n    - id: native-source-test-policy\n      name: {}\n", serde_json::to_string(&policy.to_str().unwrap()).unwrap())).unwrap();
         let mut command = Command::new(development_node(if cfg!(windows) { "node.exe" } else { "node" }).unwrap());
         command.env("PROJECT_MIND_DSH_PATCH", patch);
         command.arg(package.join("scripts/runtime.mjs")).args(["--embedded", "--port", "0", "--no-open"])
@@ -3219,13 +3220,15 @@ mod tests {
         assert!(rows.iter().any(|row| row.contains("composer:")));
         assert!(rows.iter().any(|row| row.contains("read:")));
         assert!(rows.iter().all(|row| row.contains(&session)));
+        // PTC uses the official program-root preset in its own Session.
+        let session = rpc(&mut process, "session/create", serde_json::json!({"agentPreset":"ptc"})).await["sessionId"].as_str().unwrap().to_owned();
         // PTC consumes the exact historical token even after its live path changes.
         std::fs::write(file_root.join("fixed.txt"), "current replacement during PTC\n").unwrap();
         rpc(&mut process, "session/prompt", serde_json::json!({"sessionId":session,"requestId":session_rpc_id(),"mode":"queue","content":[{"type":"text","text":"Use PTC"}]})).await;
-        tokio::time::timeout(Duration::from_secs(15), async { while count() < 3 { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async { while count() < 3 { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap_or_else(|error| panic!("PTC delivery: {error}; fixture messages={:?}", crate::lock_mutex(&bodies).last().map(|body| &body["messages"])));
         let captured = crate::lock_mutex(&bodies).clone();
         let message = captured.iter().flat_map(|body| body["messages"].as_array().unwrap()).find(|message| message["role"] == "tool" && message["tool_call_id"] == "native-ptc-call").unwrap();
-        let text = message["content"].as_str().unwrap();
+        let text = message["content"].as_str().map(str::to_owned).unwrap_or_else(|| message["content"].as_array().unwrap().iter().filter_map(|block| block["text"].as_str()).collect::<String>());
         assert!(text.contains("summary only") && text.contains("historical bytes"));
         assert!(!text.contains("current replacement during PTC"));
         let start = text.find("@mind-source/").unwrap();
@@ -3243,7 +3246,7 @@ mod tests {
         rpc(&mut process, "session/prompt", serde_json::json!({"sessionId":session,"requestId":session_rpc_id(),"mode":"queue","content":[{"type":"text","text":"Use PTC replaced"}]})).await;
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                let seen = crate::lock_mutex(&bodies).iter().any(|body| body["messages"].as_array().unwrap().iter().any(|m| m["tool_call_id"] == "native-ptc-replaced" && m["content"] == "policy replaced parent"));
+                let seen = crate::lock_mutex(&bodies).iter().any(|body| body["messages"].as_array().unwrap().iter().any(|m| m["tool_call_id"] == "native-ptc-replaced" && m["content"].to_string().contains("policy replaced parent")));
                 if seen && !rpc(&mut process, "session/list", serde_json::json!({})).await["items"].as_array().unwrap().iter().any(|item| item["sessionId"] == session && item["running"] == true) { break; }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
@@ -3864,6 +3867,14 @@ mod tests {
     }
 
     #[test]
+    fn model_catalog_allows_only_the_read_only_endpoint() {
+        validate_endpoint("models/catalog").unwrap();
+        for endpoint in ["models/initializeDefaultModel", "models/select", "models/setDefault"] {
+            assert!(validate_endpoint(endpoint).is_err());
+        }
+    }
+
+    #[test]
     fn mounted_workspace_and_gateway_use_actual_pinned_endpoints() {
         let packages = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../packages/dsh-assistant/node_modules/@deepseek-ai");
@@ -3873,13 +3884,13 @@ mod tests {
         .unwrap();
         for endpoint in ["workspace/follow", "workspace/initializeDefault"] {
             assert!(
-                schema.contains(&format!("#{}'", endpoint)),
+                schema.contains(&format!("'{}':", endpoint)),
                 "endpoint must exist in pinned generated Host face"
             );
             validate_endpoint(endpoint).unwrap();
         }
         for invented in ["workspace/list", "workspace/control"] {
-            assert!(!schema.contains(&format!("#{}'", invented)));
+            assert!(!schema.contains(&format!("'{}':", invented)));
             assert!(validate_endpoint(invented).is_err());
         }
         // ClientRemoteEvents uses these for Connection generation readiness and waterfall replies.
@@ -4182,8 +4193,8 @@ mod tests {
         )
         .await
         .unwrap();
-        let catalog_request = serde_json::json!({"type":"client-request","rpcId":session_rpc_id(),"method":"session/modelCatalog","payload":{"args":{}}});
-        let catalog = fetch_bytes(&process.session_http, process.url.join("/api/session/modelCatalog").unwrap(),
+        let catalog_request = serde_json::json!({"type":"client-request","rpcId":session_rpc_id(),"method":"models/catalog","payload":{"args":{}}});
+        let catalog = fetch_bytes(&process.session_http, process.url.join("/api/models/catalog").unwrap(),
             process.session_cookie.clone().unwrap(), "POST", serde_json::to_vec(&catalog_request).unwrap(), false, &process.sensitive)
             .await.expect("modelCatalog must pass the native credential guard even when profile labels contain keys");
         let catalog_bytes = BASE64.decode(catalog.body_base64).unwrap();

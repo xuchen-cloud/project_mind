@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { boot, initProfile, loadProfileDirectory, createRuntimeResolution, PluginPackages, readProfilePatches, loadOverlayPatches, loadLayeredEnv, installFailLoud } from '@deepseek-ai/dsh-app-boot';
+import { boot, composeEntries, initProfile, loadProfileDirectory, createRuntimeResolution, PluginPackages, readProfilePatches, loadOverlayPatches, loadLayeredEnv, installFailLoud } from '@deepseek-ai/dsh-app-boot';
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline';
 import { DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment';
 import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy';
@@ -88,7 +88,19 @@ if (historyOnly) overlays.push(
   { id: 'web-runtime', config: { printUrl: false, openBrowser: false, surfaceContext: true, trustedHosts: [] } },
   ...['llm-deepseek', 'llm-deepseek-account', 'session-title-llm'].map(id => ({ id, disabled: true })),
 );
-const profileContext = { name: 'assistant', dir, patchPath: profile.patchPath, installAnchor, cwd, home, startedBundles: profile.layers.map(layer => layer.packageName), overlays, telemetryDisabledEnv: '1' };
+// Cordis replaces config objects as a whole. Preserve official preset rows
+// while removing the document tool whose engine is owned by Mind.
+const initialContext = { home, patchPath: profile.patchPath, startedBundles: profile.layers.map(layer => layer.packageName), overlayPaths: [], telemetryDisabledEnv: '1' };
+for (const row of composeEntries([readProfilePatches('mind-dsh', initialContext, profile)])) {
+  if (!['preset-standard', 'preset-ptc'].includes(row.id)) continue;
+  overlays.push({ id: row.id, config: { ...row.config, plugins: row.config.plugins.map(plugin => ['tool-document', ...(embedded ? ['tool-schedule'] : [])].includes(plugin.id) ? { ...plugin, disabled: true } : plugin) } });
+}
+// rc.4 recomposition rereads overlay paths. Keep this process's model routes
+// private and preserve Loader __jsExpr objects through JSON serialization.
+const overlayDirectory = await mkdtemp(path.join(tmpdir(), 'mind-dsh-overlay-'));
+const overlayFile = path.join(overlayDirectory, 'runtime.patch.json');
+await writeFile(overlayFile, JSON.stringify(overlays), { mode: 0o600 });
+const profileContext = { name: 'assistant', dir, patchPath: profile.patchPath, installAnchor, cwd, home, startedBundles: profile.layers.map(layer => layer.packageName), overlayPaths: [overlayFile], telemetryDisabledEnv: '1' };
 const config = path.join(dir, 'cordis.yml');
 await writeFile(config, '[]\n');
 let ctx;
@@ -96,7 +108,7 @@ let mindCli;
 let closing;
 let stopping = false;
 const dispose = () => closing ??= (async () => {
-  try { await ctx?.fiber.dispose(); } finally { sourceBridge?.close(); await releaseProxy(); if (emptySkills) await rm(emptySkills, {recursive:true,force:true}); }
+  try { await ctx?.fiber.dispose(); } finally { sourceBridge?.close(); await releaseProxy(); await rm(overlayDirectory, { recursive: true, force: true }); if (emptySkills) await rm(emptySkills, {recursive:true,force:true}); }
 })();
 const stop = code => {
   if (stopping) return;
@@ -151,7 +163,10 @@ try {
   for (const listener of readyListeners) listener();
   if (process.send) process.send({ type: 'ready', port: ctx.webServer.port });
   if (embedded) {
-    const url = ctx.connection.authenticatedUrl(`http://127.0.0.1:${ctx.webServer.port}/`);
+    const entries = [];
+    ctx.emit('webserver/entry-url', `http://127.0.0.1:${ctx.webServer.port}/`, entries);
+    const url = entries.find(entry => entry.open)?.url;
+    if (!url) throw new Error('Embedded runtime requires an authenticated browser entry URL');
     process.stdout.write(`MIND_DSH_READY ${JSON.stringify({ url })}\n`);
     input.on('line', line => { if (line === 'shutdown') stop(0); });
     input.once('close', () => stop(0));

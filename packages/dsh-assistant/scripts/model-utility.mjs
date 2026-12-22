@@ -104,6 +104,9 @@ async function capacities(llm, route, signal) {
     const model = models.find(value => value.id === route.model);
     if (model && positive(model.contextWindow) && positive(model.maxTokens))
       return budget({ contextWindow: model.contextWindow, maxTokens: model.maxTokens, source: 'dsh-catalog' });
+    // pi-ai 1.x dropped this route. Preserve its smaller limit for saved profiles.
+    if (catalog === 'openai' && route.model === 'gpt-4')
+      return budget({ contextWindow: 8192, maxTokens: 8192, source: 'conservative' });
   }
   return budget(FALLBACK);
 }

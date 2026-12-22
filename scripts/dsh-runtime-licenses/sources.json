@@ -33,5 +33,15 @@
     "file": "../vendor-licenses/aws-sdk-js-v3.LICENSE",
     "source": "repository:scripts/vendor-licenses/aws-sdk-js-v3.LICENSE (Apache-2.0)",
     "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+  },
+  {
+    "file": "pi-1.11.0.LICENSE",
+    "source": "https://raw.githubusercontent.com/earendil-works/pi/968e93846beaa5c881d32ed95dd8b7be072e323f/LICENSE",
+    "sha256": "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7"
+  },
+  {
+    "file": "dsh-0.3.0-rc.4.LICENSE",
+    "source": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/22a53e17f6b4c38096bfa655da76c46f2f9887b3/LICENSE",
+    "sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
   }
 ]

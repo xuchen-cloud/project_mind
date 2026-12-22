@@ -4,6 +4,8 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data';
+import { buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { bindContext, readContext } from '../scripts/project-workspace.mjs';
 
@@ -319,7 +321,7 @@ test('attachment misses reuse projected paths and content/archive events revoke 
   const requested = path.join(f.directory, 'shared.png'); await writeFile(requested, 'image');
   let inspected = 0, referenced = false;
   f.ctx.attachments = { imageHostPath: () => requested };
-  f.ctx.sessionController.inspect = async () => { inspected++; return { events: referenced ? [{ type: 'user/message', surfaceOp: 'append', data: { role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'shared' } }] } }] : [] }; };
+  f.ctx.sessionQuery = { observeSession: async () => { inspected++; return { [Symbol.dispose]() {}, events: referenced ? [{ type: 'user/message', surfaceOp: 'append', data: { role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'shared' } }] } }] : [] }; } };
   const request = () => rpcFixture(f, 'mind/session/fileAccess', { context: { kind: 'project', id: 1 }, path: requested });
   assert.deepEqual((await request()).value, { allowed: false });
   assert.deepEqual((await request()).value, { allowed: false });
@@ -466,8 +468,8 @@ test('bounded reconciliation validates persistence revisions even when summary h
 
 async function persistedStreamFixture(t) {
   const { Context } = await import('@deepseek-ai/cordis');
-  const { default: SessionStore } = await import('@deepseek-ai/dsh-session');
-  const { default: Persistence } = await import('@deepseek-ai/dsh-session-persistence-jsonl');
+  const { default: SessionStore } = await import('@deepseek-ai/dsh-session-store');
+  const Persistence = await import('@deepseek-ai/dsh-session-persistence-jsonl');
   const { default: SessionQuery } = await import('@deepseek-ai/dsh-session-query');
   const { default: Projections } = await import('@deepseek-ai/dsh-session-projection');
   const { default: SessionController } = await import('@deepseek-ai/dsh-api-session-controller');
@@ -479,11 +481,13 @@ async function persistedStreamFixture(t) {
   t.after(async () => { detach?.(); await writer?.close(); await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }); });
   await ctx.plugin(SessionStore);
   await ctx.plugin(Persistence, { root: path.join(home, 'sessions'), compression: 'none' });
+  const { default: PersistedData } = await import('@deepseek-ai/dsh-session-data-persisted');
+  await ctx.plugin(PersistedData);
   await ctx.plugin(SessionQuery); await ctx.plugin(Projections);
   const { default: SessionTitle } = await import('@deepseek-ai/dsh-session-title');
   await ctx.plugin(SessionTitle, { fallbackMaxWords: 12, fallbackMaxBytes: 128, maxTitleBytes: 256 });
   ctx.provide('agents', { get() {} });
-  ctx.provide('typert', { lookups: { configure() {} }, contexts: { configureHost() {} } });
+  ctx.provide('typert', { resources: { register() {} }, lookups: { configure() {} }, contexts: { configureHost() {} } });
   ctx.provide('fileUploads', { registerAgentResolver() { return () => {}; } });
   const routes = new Map();
   ctx.provide('connection', { fetch: { register(route) { routes.set(route.path, route.fetch); } } });
@@ -494,7 +498,12 @@ async function persistedStreamFixture(t) {
     records.set(id, { id, path: directory, title: 'Project', sessionIds: [], async attachSession(id) { this.sessionIds.push(id); } });
     return { workspace: { workspaceId: id } };
   } });
-  new SessionController(ctx, { nativeOpen: false });
+  ctx.provide('remoteAccess', {
+    allows: () => true,
+  });
+  class FixtureSessionController extends SessionController { static inject = ['remoteAccess', 'agents', 'attachments', 'fileUploads', 'sessions', 'sessionProjections', 'sessionQuery', 'typert', 'workspaceRegistry']; }
+  ctx.provide('attachments', { imageLimits: { maxImageBytes: 1, maxImagesPerMessage: 1, maxMessageImageBytes: 1, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: [] } });
+  await ctx.plugin(FixtureSessionController, { nativeOpen: null });
   let lists = 0, artifacts = 0;
   const list = ctx.sessionPersistence.list, listArtifacts = ctx.sessionPersistence.listArtifacts;
   ctx.sessionPersistence.list = function (...args) { lists++; return list.apply(this, args); };
@@ -504,10 +513,12 @@ async function persistedStreamFixture(t) {
     const directory = path.join(root, String(index)); await mkdir(directory);
     contexts.push({ kind: 'project', id: index + 1, name: 'Project', directory });
   }
-  const session = ctx.sessions.prepare('streaming', { meta: { cwd: contexts[0].directory } });
-  writer = await ctx.sessionPersistence.create(session.header);
+  writer = await ctx.sessionData.create('streaming', { cwd: contexts[0].directory });
+  const session = ctx.sessions.prepare(writer, { mode: 'create' });
+  await writer.flush();
   detach = ctx.sessions.enter(session); ctx.sessions.announce(session);
-  await ctx.sessions.flush(session);
+  session.append('session/title', { title: 'Streaming', messageSeqs: [], source: { kind: 'user' } });
+  await new Promise(resolve => setTimeout(resolve, 250));
   const registry = await bindContext(ctx, contexts[0], { home });
   for (const context of contexts.slice(1)) await registry.register(context);
   return { ctx, registry, session, writer, home, contexts, routes,
@@ -518,6 +529,8 @@ test('real JSONL home watcher and five stream consumers do not rescan on live du
   const { watch } = await import('node:fs');
   const { installContextStreams } = await import('../scripts/context-streams.mjs');
   const f = await persistedStreamFixture(t);
+  // Let macOS deliver coalesced directory-creation notifications before measuring live writes.
+  await new Promise(resolve => setTimeout(resolve, 1200));
   let writes = 0;
   const notifications = [];
   const watched = watch(f.home, { recursive: true }, (_event, filename) => {
@@ -549,8 +562,15 @@ test('real JSONL home watcher and five stream consumers do not rescan on live du
     return count;
   }));
   for (let batch = 0; batch < 4; batch++) {
+    const previousWrites = writes;
     f.session.append('session/title', { title: `Batch ${batch}`, messageSeqs: [], source: { kind: 'user' } });
-    await new Promise(resolve => setTimeout(resolve, 240)); // actual pinned 200ms drain
+    // Wait for each actual drain notification before appending again. Under
+    // load macOS can coalesce multiple writes across a fixed 240 ms sleep.
+    const deadline = performance.now() + 3000;
+    while (writes === previousWrites && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    assert.ok(writes > previousWrites, JSON.stringify({ batch, notifications }));
     releases[batch]();
     await new Promise(resolve => setTimeout(resolve, 15));
   }
@@ -558,14 +578,14 @@ test('real JSONL home watcher and five stream consumers do not rescan on live du
   assert.ok(writes >= 4, `real backend must have written each batch (${writes})`);
   assert.deepEqual(f.counts(), { lists: 0, artifacts: 0 }, JSON.stringify({ notifications, location: f.ctx.sessionPersistence.locate(f.session.header) }));
   f.reset();
-  await f.ctx.sessionController.list({ cwd: f.contexts[0].directory });
+  await f.ctx.sessionController.list({ cwd: f.contexts[0].directory }, new AbortController().signal);
   assert.deepEqual(f.counts(), { lists: 1, artifacts: 1 }, 'one refresh shares the controller persistence listing');
 });
 
 test('real cold persistence changes remain visible while known live files are excluded from watcher scans', async t => {
   const { unlink } = await import('node:fs/promises');
   const f = await persistedStreamFixture(t);
-  const cold = f.ctx.sessions.prepare('external-cold', { meta: { cwd: f.contexts[0].directory } });
+  const cold = await prepareArraySession(f.ctx, 'external-cold', f.contexts[0].directory);
   const waitWatch = async previous => {
     const deadline = performance.now() + 2000;
     while (f.registry.revision() === previous && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
@@ -662,7 +682,7 @@ async function waitForSummary(f, context, id, title) {
 }
 
 async function writeColdTitle(f, id, context, title, bodyBytes = 0) {
-  const session = f.ctx.sessions.prepare(id, { meta: { cwd: context.directory } });
+  const session = await prepareArraySession(f.ctx, id, context.directory);
   if (bodyBytes) session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'x'.repeat(bodyBytes) }] }), { surfaceOp: 'append' });
   session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } });
   const writer = await f.ctx.sessionPersistence.create(session.header);
@@ -751,7 +771,7 @@ test('summary RPC body-growth foreground bytes stay bounded, first A/B/revisit s
   const measure = async context => {
     const before = bytes, start = performance.now();
     const response = await rpcFixture(f, 'mind/session/summaries', { context });
-    assert.equal(response.ok, true);
+    assert.equal(response.ok, true, JSON.stringify(response));
     return { bytes: bytes - before, ms: +(performance.now() - start).toFixed(2) };
   };
   const firstA = await measure(a), firstB = await measure(b), revisitA = await measure(a);
@@ -836,4 +856,39 @@ test('summary repair rejects source drift and retries a failed title read on a l
   const repaired = await waitForSummary(f, context, 's0', 'Current');
   assert.equal(repaired.items[0].title, 'Current');
   assert.equal(reads, 3);
+});
+
+async function prepareArraySession(ctx, id, cwd) {
+  const { Context } = await import('@deepseek-ai/cordis');
+  const { default: Store } = await import('@deepseek-ai/dsh-session-store');
+  const owner = new Context(); await owner.plugin(Store);
+  ctx.effect(() => () => owner.fiber.dispose());
+  const header = buildSessionHeader(id, { cwd });
+  const data = new ArraySessionData(checkSessionLog(id, header, [], 0, 'snapshot'), ctx.sessionData);
+  const session = owner.sessions.prepare(data, { mode: 'create' });
+  owner.sessions.enter(session); owner.sessions.announce(session);
+  return session;
+}
+
+test('background title repair keeps attachment reads valid while actual message changes revoke them', async t => {
+  const f = await indexedFixture(t, 1, true);
+  const context = { kind: 'project', id: 1 };
+  const header = { id: 's0', cwd: f.directory, createdAt: 1 };
+  const source = { header, revision: 'one' };
+  f.ctx.sessionPersistence = { identity: Symbol('fixture'), async list() { return [source]; }, async stat() { return source; } };
+  f.ctx.sessionQuery = {
+    async readTitleSnapshot() { return { session: header, title: { title: 'Indexed', eventSeq: 1 } }; },
+    async observeSession() {
+      await waitForSummary(f, context, header.id, 'Indexed');
+      return { events: [], [Symbol.dispose]() {} };
+    },
+  };
+  const read = () => rpcFixture(f, 'mind/session/fileAccess', { context, path: f.directory });
+  assert.deepEqual((await read()).value, { allowed: false });
+  f.ctx.emit('session/event', header);
+  f.ctx.sessionQuery.observeSession = async () => {
+    f.ctx.emit('session/event', header);
+    return { events: [], [Symbol.dispose]() {} };
+  };
+  assert.match((await read()).error.message, /Attachment Session changed/);
 });

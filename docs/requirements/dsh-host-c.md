@@ -1,0 +1,90 @@
+# Mind 托管 DSH 的方案 C 与升级计划
+
+[工作包 #326](https://github.com/xuchen-cloud/project_mind/issues/326) 基于 develop 32f858f，复用 [共享运行时 #250](dsh-shared-runtime-delivery.md) 和 [组件融合](dsh-ui-component-integration.md)。目标版本为官方 [0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) 预发布版。先保留现有产品契约完成升级，动态插件另设准入和验收。下文描述目标与实施顺序，不代表验收结果。
+
+## 升级基线与剩余耦合
+
+|位置|#326 已实现|升级时重点核对|
+|---|---|---|
+|[Node 启动](../../packages/dsh-assistant/scripts/runtime.mjs)|0.3.0-rc.4 官方 base、web-app 和独立浏览器资源，旧 web-app 副本及安装后脚本补丁已删除|profile 层顺序、standard / ptc 内组件、认证入口、临时 overlay、模型和凭据隔离|
+|[会话](../../packages/dsh-assistant/scripts/project-workspace.mjs)|通过 SessionQuery 只读观察，标题修复与内容变更分别计数。保留 Mind 对作用域与文件归属的校验|控制器方法、持久化格式、目录键、归档和跨项目事件|
+|[模型](../../packages/dsh-assistant/scripts/shared-model.mjs)与[来源](../../packages/dsh-assistant/scripts/source-bridge.mjs)|迁移模型目录和选择接口，用公开工具执行后事件投递文件来源|正文块、子工具父标识、策略替换及不可用模型|
+|[客户端](../../packages/dsh-ui/adapters/client.jsx)与[原生通道](../../src-tauri/src/dsh_assistant.rs)|静态 React 源码和根依赖仍是 0.2.0-rc.2。仅适配模型目录读请求，未改已有上游 UI 文件|39 个静态源码入口不会因安装 npm 包自动增加。插件页能列出清单不表示已激活新控件|
+|[分发](../../scripts/stage-dsh-runtime.mjs)|Node 24.24.0，Desktop UI 原有定制和 Office Kit Remote 客户端单独记录来源|生产依赖、许可证、平台二进制、用户 profile 和内置模板分离|
+
+**Office 的演进单独实施。** 本次升级保持原有 Office 接口，保留手工编辑体验。目标是 Mind 只负责显示、选区引用和刷新，DSH 通过 Python 完成文件操作，LibreOffice 按需复算、转换及校样。切换顺序、实测数据和前置条件见 [Office 方案](../technical/office-libreoffice-dsh-20261222.md)。
+
+## 决策及职责
+
+Mind 持有整个应用窗口。每个打开的 Workspace 共享一个 Node Harness 和一个插件 profile。每个可见的 Project 或 Workspace 消费独立作用域的客户端连接，聊天与设置复用该作用域已有客户端。运行中的任务随 Session 归属，隐藏面板或切换焦点只解除视图订阅。原生层持有工作区打开代次、真实目录、Session 归属和授权。保留只读历史模式，不因模型未配置或第三方插件故障而要求用户删除旧会话。
+
+|负责人|唯一负责的行为|双方约定|
+|---|---|---|
+|并行 Mind UI 工作|导航、左右栏、标题、Tab、尺寸、焦点、滚动、设置入口、主题和动效|继续由 src/components 和设计 tokens 决定布局。DSH 不接管顶层路由、快捷键和 body 样式|
+|DSH 客户端适配|聊天、轨迹、工具、输入、插件及运行设置内容|保持 [宿主接口](../../packages/dsh-ui/adapters/index.d.ts)。组件只占父容器，Portal 归属 .dsh-ui-host，隐藏面板不抢焦点|
+|Mind 原生和 Node 适配|授权、模型、持久化、文件、CLI、Office、任务|界面只能申请操作。工作区代次、项目、Session 从连接与存储重新确认，权限沿用 [ADR 0009](../adr/0009-bind-agent-operations-to-workspace-and-atomic-receipts.md)|
+|官方 DSH|执行、插件组合与依赖、工具、模块解析、Slot 生命周期|按一个发布版本锁定，适配层不自行解释第三方 JS 格式|
+
+### 对接并行的 Mind 外壳设计
+
+当前原型把已打开项目放在左栏，项目内的内容 Tab 放在顶部。该布局属于外壳的设计选项，不写入 DSH 协议。切换左栏项目时按 Workspace、Project 和 Session 恢复各自的草稿、滚动位置和焦点。切换左侧文件目录或会话列表只改变浏览区域，明确打开一个对象才改变正文。文件阅读页插入引用时，由宿主确定目标栏和会话，沿用 `insertDshFileReference`。设置从原入口打开，返回时恢复先前焦点。调整字号或分栏宽度只重排内容，避免重建客户端和重连流。
+
+两边通过 [入口类型](../../packages/dsh-ui/adapters/index.d.ts) 和宿主容器交接。外壳侧用双栏、窄屏、字号切换和长内容样例验收布局。DSH 侧用两个真实项目、持续生成的会话和未发出的引用草稿验收状态。外壳改版合并前双方共同核对项目切换、关闭 Tab 后重新打开、设置返回、Esc 和输入法组合键，不以原型中的模拟数据作为运行时测试结果。
+
+## 交付顺序
+
+所有阶段关联 #326。A 至 C 为升级工作，D 至 F 是方案 C 后续插件落地工作，独立验收后才对用户开放。各阶段复用前阶段仍有效的验证。
+
+|阶段及依赖|交付和非目标|验收与验证范围|
+|---|---|---|
+|A，依赖 #250、#323|冻结宿主接口、采集基线、核对版本及 Node 要求，不调整外壳|对照类型、原生权限、已存在的组件和集成测试，记录版本差异|
+|B，依赖 A|迁移内置 Node、官方依赖、启动组合及业务适配，不引入第二套用户数据|锁文件可重建，Node 单测和真实进程集成覆盖模型、作用域、旧历史、CLI、任务和 Office，打包清单与许可证一致|
+|C，依赖 B 的协议|迁移客户端交互与原生通信，保留现有控件和入口，不放宽 RPC 权限|真实发送、停止、重开、文件引用、设置、模型切换和隔离，前端构建、Rust 定向测试。双栏和窄屏随外壳改版联合验收|
+|D，依赖 C|在隔离测试环境以官方模块系统加载可信样例，不向用户开放任意 JS|无重编译安装含工具、卡片、输入动作、配置的一个真实包，启停、重连、重启、卸载和样式清理|
+|E，依赖 D|绑定授权与扩展页面，交由 Mind 导航，不恢复独立 DSH 整体布局|两个项目切换、过期回调拒绝、未授权 RPC 和恶意资源拒绝，权限撤回，错误可恢复|
+|F，依赖 E|开放通过验证的插件范围，建立升级和回退演练，不自动更新内核|macOS、Windows 干净安装机上验证包管理器、离线重启、旧版本数据回退、升级中断及插件冲突|
+
+## 让上游升级可重复
+
+1. **运行时来源**。[版本锚点](../../packages/dsh-assistant/upstream.json) 指定官方 release，运行时直接依赖固定到同一版本，锁文件固定传递依赖和完整性。独立核对 [Node 清单](../../packages/agent-host/runtime-manifest.json)。npm 各子包的 latest 指针可能不同，升级以官方整套发布为准。本次恢复官方 web-app，仅保留 Office Kit 的 Remote 客户端，排除本地引擎，保留预览、选区和 Mind 的 Office 服务。详见 [Office 对比](../technical/office-libreoffice-dsh-20261222.md)。
+2. **按顺序选择接入方式**。先用官方 profile、overlay、Context 服务和 Slot，其次把能力做成 Mind 插件。必须适配内部接口时只在一个模块捕获和恢复原方法，记录对应测试及删除条件。禁止用替换编译后 JS 字符串的方法长期修复 Windows 路径。路径在真实目录和授权边界统一，分别测试盘符、UNC、扩展路径、跨目录及历史归属。
+3. **客户端独立消减**。现有静态客户端作为可回滚基线。先验证实际 wire DTO，再迁移启动图。给旧源码的每组修改指定去向，避免整目录盲目覆盖。连接和上传归 transport，文件展示、候选、模型选择归 Slot，焦点/滚动/Portal 归视图适配。文件预览和图标独立于聊天，保留 PDF 资源清单和 HTML 隔离。删除某项补丁前先用现有回归用例证明替代路径等价。
+4. **边界检查**。每次升级比对有效的 Host 行、浏览器依赖、注入服务、Remote、Slot 和资源名。新增 RPC 默认拒绝。锁文件、启动、安装包和真实请求均通过后更新兼容记录，独立记录当前静态 UI 和动态客户端的结果。移除旧实现前至少覆盖一次从旧数据恢复。
+
+## 客户端模块与 UI 插件
+
+参考官方 [Web 启动内核](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/client/web/README.zh.md)、[模块服务](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/client/modules/README.zh.md) 和 [插件管理](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/client/ui-plugin-manager/src/client/index.ts)。
+
+**启动和接入。** D 阶段在独立、无直接 Tauri 能力的客户端环境运行官方启动图。先让测试客户端加载 Host 输出的 manifest 和平台共享模块，再由 Cordis 激活一个 Mind 根布局与官方 conversation、settings 和 plugins 入口。目标是用 Mind 根插件替换官方完整布局，保留同一客户端图内的 React、renderer、locale、sessions 和 remoteAccess 单例。不要在已有静态 React 树再运行一次完整 Web App。若原型无法保留输入法、拖放、双栏或键盘焦点，继续保留现有入口，记录阻塞项。没有独立隔离能力前，第三方 JS 不进入有权限的主窗口。
+
+**传输。** 保留受控 unary 和流式 RPC。实现官方 loadBundle 和 resolveAsset 时，使用独立资源通道，仅接收已批准清单的包、版本、文件标识和内容摘要。按连接代次解析到当前 Host，拒绝路径穿越、任意 URL、重定向和过期版本。脚本、图片、字体与 CSS 分别限制 MIME、大小和缓存生存期。不要放开现有通用 fetch 访问整个本机服务。自定义 RPC 按插件、具体方法、参数和会话范围逐项审核，收到的包名不能充当调用者身份证明。
+
+**信任边界。** 能运行 Node 代码的插件可接触同进程数据。可信来源也要展示包、版本、权限、作用 Workspace、安装脚本及更新差异。未经信任的后端禁止装入共享 Harness。将来支持此类插件需要独立进程、操作系统权限约束和限定能力的代理。DSH 的同源 iframe 和 CSS 作用域只用于兼容性。官方安装入口及工具入口均须纳入策略，不能只隐藏按钮。
+
+|插件能力|挂载或转发|不满足时的行为|
+|---|---|---|
+|无 UI 工具|通过受信的 Host profile 启用，沿用工具结果|缺少凭据、工具或安装器时准确列出原因|
+|工具卡片、输入动作、交互表单|由同一 DSH 客户端图内的对应 Slot 渲染，回调绑定 Session|明确显示客户端加载失败，保留原始工具结果，阻断必须确认的操作|
+|插件配置|保留 Mind 设置入口，使用官方插件页提供的配置 Slot|分别显示后端启用和客户端激活，缺失服务时提供诊断|
+|独立页面、辅助面板|插件提出打开意图，Mind 判断是否映射到 Tab 或右栏|未支持的布局和原生能力明确标为不可用，不能静默跳转|
+|终端、任意文件、凭据、外部应用|须产品逐项定义和授权|默认拒绝，不能继承主窗口权限|
+
+**生命周期。** 安装前核对 profile 位置、可用包管理器、版本和权限。确认后下载，校验，再启用后端。客户端按 Host 的变更通知重算清单，读取 modules.entries 状态；界面只有在必须的 Slot 已注册、资源已加载、RPC 授权就绪后显示可用。安装成功、后端启用、UI 就绪、需要重启是不同状态。失败时记录插件和缺失服务，允许禁用或重试该项。停用前阻止新操作，待执行中操作结束或明确取消后销毁订阅、Slot、Portal、资源和视图。切换 Workspace 撤销旧代次，旧事件和延迟返回不可写入新范围。
+
+## 保留交互及验收样例
+
+- 聊天页、项目内容 Tab、双栏各自保留草稿和焦点。流式输出、停止后续发、轨迹折叠、历史分页、置顶、归档、分叉、删除和重启恢复均验证。切换页面不取消其他 Session 的任务。
+- 保留统一模型菜单、每会话选择和运行中切换。已有请求继续，新请求使用新选择。失效时保留可编辑草稿和管理模型入口，无可用模型仍能读历史。客户端不得接收模型密钥。
+- 选中文件、输入 @、从文件插入引用、打开消息引用、Office 固定选区、来源回跳、任务和 CLI 均绑定真实归属。两个 Project 同名文件与延迟响应必须测试。滚动边缘、遮罩、菜单可读性、中文输入法、键盘导航、缩放、窄屏和 reduced-motion 与 UI 会话联合验收。
+- 正向插件样例提供一个返回表格的工具、消息内可排序卡片、插入查询的输入按钮和默认行数设置。用打包后的应用安装到 A，换同工作区 Project 验证配置共享与数据隔离，重启恢复，切到 B 验证隔离，然后停用、卸载。全程不重建 Mind。负向样例逐项移除服务、损坏资源、请求未授权方法、升级不兼容版本，确认聊天仍可用且明确报告失败。
+- 发布前在临时副本上演练升级。先停止写入，备份 profile、注册表、会话、附件、插件锁和关联数据库并记录版本。新版本在副本验证，再切换整套 runtime 与 profile。出现不可读历史或权限回归则在恢复写入前退回原程序和成套备份。若升级后已有新写入，保留两份数据，先导出和核对增量，禁止旧程序覆盖新数据。
+
+
+## 本次验证记录
+
+在 develop 0029eac 上整合 #326 的升级。以下为 macOS arm64 本地结果，使用 Node 24.24.0。受影响用例修复后按仓库约定定向重跑，数量为合并覆盖。
+
+- npm ci 干净安装、check:dsh 和 build:dsh 通过。test:dsh 单测 287 项通过，2 个 PowerShell 用例在本机跳过。test:dsh:integration 共 75 项通过，包含修正 SessionStore、查询和引用接口后重跑的两个用例。针对真实文件监听，改为逐批等待物理写入通知，继续要求五个消费者零额外扫描。
+- 155 项前端定向测试、check:adapters、check:ui-standards 和 npm run build 通过。独立运行 [跨端测试](../../packages/dsh-ui/harness.integration.jsx)，使用真实 Node 服务和本地模型验证客户端、插件管理、模型清单、流式回复、设置与插件视图。该用例用网络直连代替 Tauri 载体。
+- 原生 dsh_assistant 测试 63 项通过，3 项按原条件忽略。另测桌面资源、进程管理和生产 staging。macOS arm64 生产清单含 557 个包、35185 个文件，不含 LibreOffice。另用旧版创建有标题和对话的临时项目，切换新生产资源，核对会话 ID、标题和消息，再发送、重启、核对两轮记录。未写入用户数据。
+- 由主 agent 核查实现边界与需求覆盖。未进行 Windows 真机验收、真实第三方动态 UI 安装、整机安装包签名或外壳改版目视验收。Office 的独立对照实验未将 Python 或 LibreOffice 纳入生产发行包。

@@ -91,7 +91,10 @@ export async function createDshClient(projectId) {
     ...transport.rpc,
     async call(channel, endpoint, payload, signal) {
       const finish = beginOperation(requestSession(payload));
-      try { return await transport.rpc.call(channel, endpoint, payload, signal); }
+      // The embedded picker and subagent settings share the original Session
+      // descriptor. DSH 0.3 routes this read through the Models controller.
+      const method = endpoint === 'session/modelCatalog' ? 'models/catalog' : endpoint;
+      try { return await transport.rpc.call(channel, method, payload, signal); }
       finally { finish(); }
     },
     async *open(channel, endpoint, payload, signal, uplink) {

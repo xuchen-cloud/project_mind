@@ -11,7 +11,12 @@ const provider=new LocalSubprocessRuntime(ctx);
 provider.internals.platform='linux';
 // Use the real pinned lightweight capability recheck against fixture systemctl.
 // The native Linux libc bootstrap itself is unavailable on this macOS host.
-provider.linuxDeepProbePassed=true;
+// rc.4 caches a selector verdict rather than a provider boolean. Seed only
+// the unavailable libc/bootstrap probe; keep real launcher/manager rechecks.
+provider.linuxScope.state = {
+  kind: 'available', literalArgv: [],
+  launcher: provider.linuxScope.observe.launcherIdentity(),
+};
 const select=provider.selectContainmentMode;
 const probes=[];
 provider.selectContainmentMode=function(kind){probes.push(kind);return select.call(this,kind);};
@@ -34,7 +39,7 @@ const calls=readFileSync(path.join(directory,'calls.jsonl'),'utf8').trim().split
 const launches=calls.filter(call=>call.command==='systemd-run');
 assert.equal(launches.length,1);
 assert.ok(launches[0].args.includes('--scope'));
-assert.ok(calls.some(call=>call.command==='systemctl'&&call.args.includes('kill')&&call.args.includes('--kill-whom=all')&&call.args.includes('--signal=SIGKILL')),'original scope owner must kill every scope member');
+assert.ok(calls.some(call=>call.command==='systemctl'&&call.args.includes('kill')&&call.args.includes('--kill-who=all')&&call.args.includes('--signal=SIGKILL')),'original scope owner must kill every scope member');
 assert.ok(calls.some(call=>call.command==='systemctl'&&call.args.includes('show')&&call.args.includes('--property=TasksCurrent')),'original scope owner must await managed-range exit');
 const file=readdirSync(directory).find(name=>name.endsWith('.scope.json'));
 const state=JSON.parse(readFileSync(path.join(directory,file),'utf8'));

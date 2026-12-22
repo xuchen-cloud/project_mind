@@ -1,5 +1,5 @@
 import { clientRequestSchema } from '@deepseek-ai/dsh-client-connection';
-import { buildForkSeed } from '@deepseek-ai/dsh-session/fork';
+import { buildForkSeed } from '@deepseek-ai/dsh-session';
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query';
 import { normalizeDirectory } from './context-directory.mjs';
 

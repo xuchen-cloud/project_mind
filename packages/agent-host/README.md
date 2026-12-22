@@ -1,6 +1,6 @@
 # Document utility workers
 
-本包仅保留独立 Record、Source 与 Office worker 和固定 Node 24.21.0。AI 模型调用、Overview 和连接诊断统一由 [DSH runtime](../dsh-assistant/README.md) 提供。旧 Pi SDK、Host、CLI 与会话读取执行路径已移除；历史用户数据保留。
+本包仅保留独立 Record、Source 与 Office worker 和固定 Node 24.24.0。AI 模型调用、Overview 和连接诊断统一由 [DSH runtime](../dsh-assistant/README.md) 提供。旧 Pi SDK、Host、CLI 与会话读取执行路径已移除；历史用户数据保留。
 
 `runtime-manifest.json` 固定各平台官方 Node 压缩包与 SHA-256。使用 `prepare:runtime -- darwin-arm64 <absolute-archive-path>` 校验并提取 Node 与许可证。运行 `npm --prefix packages/agent-host run check` 检查入口，`npm --prefix packages/agent-host test` 验证 worker。runtime 与构建产物不提交。
 
