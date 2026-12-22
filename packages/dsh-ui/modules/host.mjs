@@ -190,6 +190,7 @@ export function createPanelController(ctx, { projectId, rpc }) {
     };
   }
   return {
+    scopeLabel: projectId === null ? "当前工作区" : "当前项目",
     getSnapshot: () => snapshot,
     subscribe(callback) {
       listeners.add(callback);

@@ -149,7 +149,8 @@ function Permission({ controller, plugin, children }) {
       ) : (
         <>
           <span>
-            允许此版本在当前项目中显示界面、向当前会话插入草稿。发送仍需你确认。
+            允许此版本在{controller.scopeLabel}
+            显示界面，并向当前会话插入草稿。发送仍需你确认。
             {plugin.id === tableId &&
               "还可读取本会话最近的表格工具结果，并修改插件默认行数。"}
           </span>

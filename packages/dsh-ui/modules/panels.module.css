@@ -1,7 +1,7 @@
 .stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3, 0.75rem);
+  gap: var(--space-12, 0.75rem);
   overflow-wrap: anywhere;
   color: var(--dsw-alias-label-primary);
 }

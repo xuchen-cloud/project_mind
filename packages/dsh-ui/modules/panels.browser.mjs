@@ -7,7 +7,8 @@ import { mkdtemp, mkdir, rm, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { build, preview } from "vite";
+import react from "@vitejs/plugin-react";
 import { dshUiPlugin } from "../vite-aliases.mjs";
 import {
   launch,
@@ -157,9 +158,16 @@ import {createDshClient} from '/packages/dsh-ui/adapters/client.jsx';
 import {DshSurface} from '/packages/dsh-ui/adapters/surface.jsx';
 import '/packages/dsh-ui/styles/scoped.css';
 import '/packages/dsh-ui/adapters/host.css';
-const client=await createDshClient(7);const reference=await client.select(${JSON.stringify(sessionId)});
-window.panelFixture={client,reference};
-createRoot(document.getElementById('root')).render(React.createElement(DshSurface,{value:document.body},React.createElement('div',{className:'dsh-ui-host'},client.ctx.slots.renderSlot('root',{mode:'chat',reference}))));
+const client = await createDshClient(7);
+const root = createRoot(document.getElementById('root'));
+let reference;
+window.openSession = async id => {
+  const previous = reference;
+  reference = await client.select(id);
+  root.render(React.createElement(DshSurface,{value:document.body},React.createElement('div',{className:'dsh-ui-host'},client.ctx.slots.renderSlot('root',{mode:'chat',reference}))));
+  previous?.release();
+};
+await window.openSession(${JSON.stringify(sessionId)});
 `;
   const transport = `
 import {createWebConnectionRpc} from '/packages/dsh-ui/upstream/client/connection/src/client/rpc.ts';
@@ -181,28 +189,41 @@ export function createTauriTransport(){const mux=new RemoteStreamMuxClient(()=>n
       if (id === "\0panel-fixture.jsx") return fixture;
       if (id === "\0panel-test-transport.mjs") return transport;
     },
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (req.url !== "/") return next();
-        res.setHeader("content-type", "text/html");
-        res.end(
-          '<!doctype html><div id="root"></div><script type="module" src="/panel-fixture.jsx"></script>',
-        );
-      });
-    },
   };
-  server = await createServer({
+  // Serve a production bundle so dependency discovery cannot invalidate a
+  // running session, and exercise the lazy frame in the release build.
+  const outDir = path.join(dir, "dist");
+  await build({
     root,
     configFile: false,
-    plugins: [fixturePlugin, dshUiPlugin()],
+    logLevel: "error",
+    plugins: [fixturePlugin, dshUiPlugin(), react()],
     resolve: { dedupe: ["react", "react-dom"] },
-    esbuild: { jsx: "automatic" },
-    optimizeDeps: { entries: [], include: ["react", "react-dom/client"] },
-    server: {
+    build: {
+      outDir,
+      target: "es2022",
+      cssCodeSplit: false,
+      rolldownOptions: {
+        input: "/panel-fixture.jsx",
+        output: {
+          entryFileNames: "panel.js",
+          assetFileNames: "assets/[name][extname]",
+        },
+      },
+    },
+  });
+  await writeFile(
+    path.join(outDir, "index.html"),
+    '<!doctype html><link rel="stylesheet" href="/assets/style.css"><div id="root"></div><script type="module" src="/panel.js"></script>',
+  );
+  server = await preview({
+    root,
+    configFile: false,
+    build: { outDir },
+    preview: {
       host: "127.0.0.1",
       port: 0,
       open: false,
-      hmr: false,
       proxy: {
         "/api": {
           target: host.origin,
@@ -213,7 +234,6 @@ export function createTauriTransport(){const mux=new RemoteStreamMuxClient(()=>n
       },
     },
   });
-  await server.listen();
   const engines = await playwright();
   const engine = process.env.PLAYWRIGHT_BROWSER ?? "chromium";
   assert.ok(
@@ -342,10 +362,18 @@ export function createTauriTransport(){const mux=new RemoteStreamMuxClient(()=>n
     0,
     "reopen retains consent",
   );
-  await page.getByRole("button", { name: "关闭插件面板", exact: true }).click();
+  const next = await host.rpc("session/create", {});
+  await page.evaluate((id) => window.openSession(id), next.sessionId);
+  await page.locator("iframe").waitFor({ state: "detached" });
+  await page.locator("[data-composer-input]").waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.doesNotMatch(
+    await page.locator("[data-composer-input]").innerText(),
+    /Show the synthetic table/,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "PASS real session → consent → table tool result/draft/config → revoke/disable → native config page → narrow viewport → Escape/reopen",
+    "PASS real session → consent → table tool result/draft/config → revoke/disable → native config page → narrow viewport → Escape/reopen → switch session",
   );
 } finally {
   await browser?.close();
