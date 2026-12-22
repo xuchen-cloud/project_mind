@@ -4,6 +4,8 @@ Load this branch for structured Record/File reads, writes or budget recovery. Fo
 
 Command examples use the existing [runtime defaults](binding.md#runtime-defaults). Code marked `bash` is Bash, including redirection; PowerShell paths, files and capture use [Shell input](shell-input.md#powershell). Use [external binding](binding.md#external-binding) only when runtime defaults are absent.
 
+For multiple edits to one record, use [block operations](blocks.md) with `--then`. Pass `--markdown-file -` once for formatted content or `--copy-block RECORD:BLOCK` for an existing structure. One request covers all operations.
+
 ## Choose create or continue
 
 Apply the shared [binding/authorization check](binding.md#check-binding-and-authorization) and [write decision](writes.md#apply-the-requested-change). Reuse already-read native references/content; when insufficient, follow relevant authorized source queries, references and necessary pages to establish the target. A bounded result cannot establish that the entire scope contains no related object.

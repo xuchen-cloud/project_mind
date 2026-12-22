@@ -840,6 +840,11 @@ test('schedule shorthands preflight invalid inputs and stop after a failed task'
   const f = await fixture(t);
   const create = ['schedule','create','周报','--body','汇总','--start-date','2027-01-01','--time','09:00',
     '--repeat','weeks','--interval','2','--weekdays','1,3','--session-id','chat-4','--request-id','weekly'];
+  const saved = await f.run(create, req => ({id:'task', ...req.params.input}));
+  expectExit(saved,0);
+  assert.equal(JSON.parse(saved.stdout).data.prompt,undefined);
+  const full = await f.run([...create,'--json'], req => ({id:'task', ...req.params.input}));
+  assert.equal(JSON.parse(full.stdout).data.prompt,'汇总');
   const result = await f.run(create, req => req.params);
   expectExit(result, 0);
   assert.deepEqual(JSON.parse(result.stdout).data, { requestId: 'weekly', input: {
@@ -1068,4 +1073,70 @@ test('staged files, repeated block deletes and legacy patch input keep distinct 
   const mixed=await f.run(['todo','update','--patch-file','-','--clear-due'],undefined,{stdin:JSON.stringify(legacy)});
   expectExit(mixed,2);
   assert.equal(mixed.calls.length,0);
+});
+
+test('mixed patches combine Markdown, literal edits and copied blocks in one native request', async t => {
+  const f = await fixture(t);
+  const a = 'a'.repeat(32), b = 'b'.repeat(32);
+  const args = ['record','patch','44','--base-revision','7','--replace-block',a,'--body','first','--block-hash',revision,
+    '--then','--append-block','--markdown-file','-','--then','--insert-after',b,'--copy-block','45:'+a,'--request-id','mix-1'];
+  const r = await f.run(args, ({method,params}) => {
+    if (method === 'record.markdown.blocks') {
+      assert.deepEqual(params,{scope:object.scope,markdown:'# Heading'});
+      return {blocks:[{type:'heading',attrs:{level:1},content:[{type:'text',text:'Heading'}]}]};
+    }
+    if (method === 'record.blocks.get') {
+      assert.equal(params.object.id,'45');
+      return {record:params.object,headRevision:2,items:[{node:{type:'blockquote',attrs:{blockId:a},content:[{type:'paragraph',attrs:{blockId:b}}]}}]};
+    }
+    return {ok:true};
+  }, {stdin:'# Heading'});
+  expectExit(r,0);
+  assertOneConnection(r);
+  assert.deepEqual(business(r).map(x=>x.method),['record.markdown.blocks','record.blocks.get','record.patch']);
+  const patch = business(r).at(-1).params;
+  assert.equal(patch.baseRevision,7);
+  assert.equal(patch.requestId,'mix-1');
+  assert.deepEqual(patch.operations.map(x=>x.op),['replace','append','insert_after']);
+  assert.equal(patch.operations[1].blocks[0].attrs.level,1);
+  assert.ok(!JSON.stringify(patch.operations[2].blocks).includes('blockId'));
+  const attached = await f.run(['record','patch','44','--base-revision=7','--append-block','--body=--then','--then','--insert-after='+b,'--block-type=heading','--heading-level=3','--body=Title','--dry-run'], req=>req.params);
+  expectExit(attached,0);
+  assert.equal(business(attached)[0].params.operations[1].blocks[0].attrs.level,3);
+  const first=['record','patch','44' ,'--base-revision','7','--dry-run','--replace-block',a,'--block-hash',revision,'--body','one','--then'];
+  for(const bad of [
+    [...first,'--delete-block',a,'--block-hash',revision],
+    [...first,'--append-block','--parent-block='+a,'--body','two'],
+    [...first,'--append-block','--body','two','--body-file','-'],
+    [...first,'--append-block','--body','two','--base-revision=9'],
+    [...first,'--append-block','--base-revision','9','--body','two'],
+    [...first,'--append-block','--markdown','two','--markdown-file','-'],
+    ['record','patch','44','--base-revision','7','--dry-run','--append-block','--body-file','-','--then','--append-block','--markdown-file','-'],
+  ]) {
+    const failed=await f.run(bad);
+    expectExit(failed,2);
+    assert.equal(business(failed).length,0);
+  }
+});
+
+test('schedule preview, receipt and doctor use read-only requests with trusted session context', async t=>{
+  const f=await fixture(t);
+  const list=await f.run(['schedule','list'],()=>[{title:'Morning',prompt:'private task text'}]);
+  expectExit(list,0);
+  assert.ok(list.stdout.includes('Morning') && !list.stdout.includes('private task text'));
+  const rule={startDate:'2027-01-01',time:'09:00',kind:'weekdays'};
+  const preview=await f.run(['schedule','preview','--start-date',rule.startDate,'--time',rule.time,'--repeat',rule.kind,'--json'], req=>req.params);
+  expectExit(preview,0);
+  assert.deepEqual(business(preview).map(c=>[c.method,c.params]),[['schedule.preview',{rule}]]);
+  const receipt=await f.run(['schedule','receipt','create-1','--json'],req=>req.params);
+  expectExit(receipt,0);
+  assert.deepEqual(business(receipt).map(c=>[c.method,c.params]),[['schedule.receipt',{requestId:'create-1'}]]);
+  const invalid=await f.run(['schedule','preview','--time','09:00','--repeat','days','--request-id','bad']);
+  expectExit(invalid,2);
+  assert.equal(invalid.calls.length,0);
+  for(const currentSession of [null,{sessionId:'checked',scope:{kind:'project',projectId:7}}]){
+    const status=await f.run(['doctor','--json'],()=>({binding,authorization:{workspaceContent:true},currentSession}));
+    expectExit(status,0);
+    assert.deepEqual(JSON.parse(status.stdout).data.currentSession,currentSession);
+  }
 });

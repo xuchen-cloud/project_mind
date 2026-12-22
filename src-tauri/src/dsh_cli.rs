@@ -173,8 +173,10 @@ fn with_registry(app: tauri::AppHandle, host: Identity, lifetime: RegistryLifeti
         let cli = scopes.get(&identity.project_id()).ok_or("Mind CLI 范围未注册")?;
         if revoked.load(Ordering::SeqCst) || !alive.load(Ordering::SeqCst) { return Err("Mind CLI 助手已停止".into()); }
         match request {
-            LeaseRequest::Open {mode,..} => {
-                let mut result = cli.control().open(&mode).map_err(|e|e.message)?;
+            LeaseRequest::Open {mode,session_id,..} => {
+                use crate::agent::models::Scope;
+                let scope = identity.project_id().map_or(Scope::Workspace, |project_id| Scope::Project { project_id });
+                let mut result = cli.control().open_session(&mode, &session_id, scope).map_err(|e|e.message)?;
                 let mut config = cli.config();
                 config["executable"] = serde_json::json!(registry.executable);
                 config["projectId"] = serde_json::json!(identity.project_id());

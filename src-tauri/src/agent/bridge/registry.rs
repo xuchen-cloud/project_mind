@@ -31,7 +31,7 @@ use schemars::{schema_for, JsonSchema};
 use crate::agent::record_text::{RecordTextPatch, RecordTextPreview};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use super::schedules::{ScheduleListInput, ScheduleCreateInput, ScheduleUpdateInput, ScheduleDeleteInput, ScheduleRunInput};
+use super::schedules::{SchedulePreviewInput, ScheduleReceiptInput, ScheduleListInput, ScheduleCreateInput, ScheduleUpdateInput, ScheduleDeleteInput, ScheduleRunInput};
 use super::contacts::{ContactListInput, ContactGetInput, ContactCreateInput, ContactUpdateInput};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -85,7 +85,7 @@ pub fn registered_methods() -> Vec<RegisteredMethod> {
         },
         RegisteredMethod {
             method: "connection.status",
-            description: "Read this connection's current binding and native scope/operation grants. Embedded executions also report their actual executionMode; external connections report null. This snapshot does not reserve access: each operation rechecks authorization and source visibility.",
+            description: "Read this connection's current binding and native scope/operation grants. Embedded executions also report their actual executionMode and currentSession (sessionId and scope). External connections report null for both. This snapshot does not reserve access: each operation rechecks authorization and source visibility.",
             read_only: true,
             parameters: serde_json::to_value(schema_for!(ConnectionStatusInput)).expect("static schema"),
         },
@@ -142,6 +142,12 @@ pub fn registered_methods() -> Vec<RegisteredMethod> {
             description: "Read an authorized Record as text or Markdown, with numeric headRevision for editing. Optional one-based offset/limit select lines on the server. Use nextCursor and budgetChars for bounded continuation; revision pins the source. Markdown preserves table rows and columns.",
             read_only: true,
             parameters: serde_json::to_value(schema_for!(RecordGetInput)).expect("static schema"),
+        },
+        RegisteredMethod {
+            method: "record.markdown.blocks",
+            description: "Convert Markdown into native blocks for a Record patch without saving. Requires record.patch.",
+            read_only: true,
+            parameters: serde_json::to_value(schema_for!(super::record_writes::MarkdownBlocksInput)).expect("static schema"),
         },
         RegisteredMethod {
             method: "record.blocks.get",
@@ -354,6 +360,18 @@ pub fn registered_methods() -> Vec<RegisteredMethod> {
             parameters: serde_json::to_value(schema_for!(ScheduleListInput)).expect("static schema"),
         },
         RegisteredMethod {
+            method: "schedule.preview",
+            description: "Preview the next five local trigger times without persisting or sending messages. Requires schedule.read.",
+            read_only: true,
+            parameters: serde_json::to_value(schema_for!(SchedulePreviewInput)).expect("static schema"),
+        },
+        RegisteredMethod {
+            method: "schedule.receipt",
+            description: "Read a persisted mutation receipt by requestId. Requires schedule.read.",
+            read_only: true,
+            parameters: serde_json::to_value(schema_for!(ScheduleReceiptInput)).expect("static schema"),
+        },
+        RegisteredMethod {
             method: "schedule.create",
             description: "Create a Workspace Scheduled Task bound to an existing Workspace Session. Requires schedule.manage and a stable requestId. Use the actual current Session ID, not a Project Session. The system local time zone is supplied by the Host. Hours use fixed intervals; days/weeks/weekdays/monthly use local calendar time. Restore catches up only the latest missed occurrence.",
             read_only: false,
@@ -397,7 +415,7 @@ pub fn is_read_only(method: &str) -> Option<bool> {
         | "reference.list" | "record.get" | "record.blocks.get" | "todo.get" | "todo.list" | "record.list" | "file.list" | "session.list"
         | "file.versions.list" | "file.versions.get" | "file.source.read" | "file.bytes.read"
         | "record.versions.list" | "record.versions.get" | "record.versions.compare"
-        | "operation.get" | "operation.list" | "file.content.status" | "record.patch.preview" | "record.text.patch.preview" | "record.create.preview" | "schedule.list" => Some(true),
+        | "operation.get" | "operation.list" | "file.content.status" | "record.patch.preview" | "record.text.patch.preview" | "record.create.preview" | "record.markdown.blocks" | "schedule.list" | "schedule.preview" | "schedule.receipt" => Some(true),
         "record.create" | "record.patch" | "record.text.patch" | "record.restore" | "operation.undo"
         | "operation.restore_created" | "todo.create" | "todo.update"
         | "file.create" | "file.patch" | "file.version.restore" | "file.update"
@@ -426,6 +444,9 @@ pub fn validate(method: &str, parameters: &Value) -> AgentResult<()> {
         "contact.create" => decode::<ContactCreateInput>(parameters),
         "contact.update" => decode::<ContactUpdateInput>(parameters),
         "connection.status" => decode::<ConnectionStatusInput>(parameters),
+        "record.markdown.blocks" => decode::<super::record_writes::MarkdownBlocksInput>(parameters),
+        "schedule.preview" => decode::<SchedulePreviewInput>(parameters),
+        "schedule.receipt" => decode::<ScheduleReceiptInput>(parameters),
         "schedule.list" => decode::<ScheduleListInput>(parameters),
         "schedule.create" => decode::<ScheduleCreateInput>(parameters),
         "schedule.update" => decode::<ScheduleUpdateInput>(parameters),
@@ -513,7 +534,7 @@ mod tests {
             "contact.list", "contact.search", "contact.get", "contact.create", "contact.update",
             "connection.status", "project.list", "context.get", "context.overview.get", "knowledge.search",
             "knowledge.get", "source.search", "source.read",
-            "reference.list", "record.get", "record.blocks.get", "todo.get", "file.list", "session.list", "record.list", "todo.list",
+            "reference.list", "record.get", "record.markdown.blocks", "record.blocks.get", "todo.get", "file.list", "session.list", "record.list", "todo.list",
             "file.versions.list", "file.versions.get", "file.bytes.read", "file.source.read",
             "record.versions.list", "record.versions.get", "record.versions.compare",
             "record.create", "record.create.preview", "record.patch", "record.patch.preview", "record.restore", "record.text.patch", "record.text.patch.preview", "operation.get",
@@ -521,7 +542,7 @@ mod tests {
             "todo.create", "todo.update",
             "file.create", "file.patch", "file.version.restore", "file.update",
             "file.content.begin", "file.content.chunk", "file.content.complete",
-            "file.content.status", "schedule.list", "schedule.create", "schedule.update", "schedule.run", "schedule.delete",
+            "file.content.status", "schedule.list", "schedule.preview", "schedule.receipt", "schedule.create", "schedule.update", "schedule.run", "schedule.delete",
         ]);
         assert!(registered_methods().iter().all(|entry| is_read_only(entry.method) == Some(entry.read_only)));
         for method in ["session.search", "session.messages.read", "session.read", "session.create", "run.start", "run.cancel"] {

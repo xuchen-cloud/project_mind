@@ -222,13 +222,18 @@ fn execute(
             active = request.row;
             active_id = request.id.clone();
             mutation = registry::is_read_only(&request.input.method) == Some(false);
-            let result = bridge.call(
+            let mut result = bridge.call(
                 workspace,
                 connection,
                 &request.input.method,
                 request.input.params,
                 &request.id,
             );
+            if !options.json && options.input_file.is_none()
+                && matches!(request.input.method.as_str(), "schedule.create" | "schedule.run")
+            {
+                if let Ok(Value::Object(task)) = &mut result { task.remove("prompt"); }
+            }
             let failure = result.as_ref().err().cloned();
             let line = match result {
                 Ok(data) if compact && request.input.method == "schedule.update" => {

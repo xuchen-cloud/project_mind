@@ -13,6 +13,25 @@ use crate::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MarkdownBlocksInput {
+    scope: crate::agent::models::Scope,
+    markdown: String,
+}
+
+// Copied and converted nodes receive fresh identity only when the patch is applied.
+pub(super) fn strip_identity(node: &mut Value) {
+    if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+        attrs.remove("blockId");
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            strip_identity(child);
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum ConnectionRecordCreate {
@@ -61,6 +80,22 @@ pub(crate) async fn execute<S: BoundRecordStore + crate::file_version_service::B
     super::registry::validate(method, &params)?;
     let service = RecordDocumentService::new(store, worker);
     let result = match method {
+        "record.markdown.blocks" => {
+            let input: MarkdownBlocksInput = decode(params)?;
+            if input.markdown.trim().is_empty() || input.markdown.len() > 1024 * 1024 {
+                return Err(AgentError::new(ErrorCode::InvalidArgument, "Provide nonempty Markdown up to 1 MiB"));
+            }
+            let authorize = || store.with_current(|binding, _| request.authorize(binding, &input.scope, "record.patch"));
+            authorize()?;
+            let mut projection = service.create_projection(request, "record.initialize", json!({"markdown":input.markdown})).await?;
+            authorize()?;
+            strip_identity(&mut projection.document);
+            let result = json!({"blocks":projection.document["content"].take()});
+            if serde_json::to_vec(&result).expect("blocks JSON").len() > 2 * 1024 * 1024 {
+                return Err(AgentError::new(ErrorCode::BudgetExceeded, "Converted blocks exceed 2 MiB"));
+            }
+            return Ok(result);
+        }
         "record.create" => {
             match decode::<MutationInput<ConnectionRecordCreate>>(params)?.bind(request)? {
                 ConnectionRecordCreate::Document(input) => json!(service.create(request, &input).await?),

@@ -50,6 +50,18 @@ pub struct ScheduledTaskInput {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SchedulePreviewInput {
+    pub rule: ScheduleRule,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduleReceiptInput {
+    pub request_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ScheduleListInput {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -97,7 +109,7 @@ fn invalid() -> AgentError {
     AgentError::new(ErrorCode::InvalidArgument, "Invalid scheduled task input")
 }
 
-fn authorize(
+pub(super) fn authorize(
     request: &RequestContext,
     binding: &WorkspaceBinding,
     method: &str,
@@ -105,7 +117,10 @@ fn authorize(
     request.authorize(
         binding,
         &Scope::Workspace,
-        if method == "schedule.list" {
+        if matches!(
+            method,
+            "schedule.list" | "schedule.preview" | "schedule.receipt"
+        ) {
             "schedule.read"
         } else {
             "schedule.manage"
@@ -120,10 +135,20 @@ fn authorize(
     Ok(())
 }
 
-fn runtime_request(method: &str, params: &Value) -> AgentResult<Value> {
+pub(super) fn runtime_request(method: &str, params: &Value) -> AgentResult<Value> {
     registry::validate(method, params)?;
     match method {
         "schedule.list" => Ok(json!({"operation":"list"})),
+        "schedule.preview" => {
+            let value: SchedulePreviewInput =
+                serde_json::from_value(params.clone()).map_err(|_| invalid())?;
+            Ok(json!({"operation":"preview","rule":value.rule}))
+        }
+        "schedule.receipt" => {
+            let value: ScheduleReceiptInput =
+                serde_json::from_value(params.clone()).map_err(|_| invalid())?;
+            Ok(json!({"operation":"receipt","requestId":value.request_id}))
+        }
         "schedule.create" => {
             let value: ScheduleCreateInput =
                 serde_json::from_value(params.clone()).map_err(|_| invalid())?;
@@ -156,12 +181,7 @@ pub(crate) async fn execute(
     token: &str,
     input: CallInput,
 ) -> AgentResult<Value> {
-    let request = runtime_request(&input.method, &input.params)?;
-    if input.method != "schedule.list"
-        && input.params["requestId"].as_str() != Some(input.request_id.as_str())
-    {
-        return Err(invalid());
-    }
+    let request = prepare_request(&input)?;
     let state = app.state::<AppState>();
     let connection = ConnectionStore {
         inner: &*state,
@@ -179,11 +199,23 @@ pub(crate) async fn execute(
         app,
         &input.binding,
         request,
-        || check().map_err(|error| error.message),
+        || check(),
     )
     .await;
     check()?;
-    result.map_err(|error| AgentError::new(ErrorCode::RuntimeUnavailable, error))
+    result
+}
+
+pub(super) fn prepare_request(input: &CallInput) -> AgentResult<Value> {
+    let request = runtime_request(&input.method, &input.params)?;
+    if !matches!(
+        input.method.as_str(),
+        "schedule.list" | "schedule.preview" | "schedule.receipt"
+    ) && input.params["requestId"].as_str() != Some(input.request_id.as_str())
+    {
+        return Err(invalid());
+    }
+    Ok(request)
 }
 
 #[cfg(test)]
@@ -212,6 +244,8 @@ mod tests {
         assert!(authorize(&request, &binding, "schedule.create").is_err());
         request.scope_grant.operations = vec!["schedule.read".into()];
         assert!(authorize(&request, &binding, "schedule.list").is_ok());
+        assert!(authorize(&request, &binding, "schedule.preview").is_ok());
+        assert!(authorize(&request, &binding, "schedule.receipt").is_ok());
         assert!(authorize(&request, &binding, "schedule.create").is_err());
         assert!(authorize(&request, &binding, "schedule.run").is_err());
         request
@@ -236,6 +270,15 @@ mod tests {
 
     #[test]
     fn cli_schedule_mutations_keep_request_identity_and_reject_forged_fields() {
+        assert_eq!(
+            runtime_request("schedule.receipt", &json!({"requestId":"old"})).unwrap(),
+            json!({"operation":"receipt","requestId":"old"})
+        );
+        let rule = json!({"kind":"days","startDate":"2026-10-26","time":"09:00"});
+        assert_eq!(
+            runtime_request("schedule.preview", &json!({"rule":rule})).unwrap(),
+            json!({"operation":"preview","rule":rule})
+        );
         let task = json!({"title":"日报","prompt":"总结所有项目","sessionId":"session","enabled":true,
             "rule":{"kind":"weekdays","startDate":"2026-10-26","time":"09:00"}});
         let input = json!({"requestId":"stable","input":task});

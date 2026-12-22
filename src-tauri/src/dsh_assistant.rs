@@ -1006,11 +1006,7 @@ struct SessionEnvelope {
 struct SessionResult {
     ok: bool,
     value: Option<serde_json::Value>,
-    error: Option<SessionHostError>,
-}
-#[derive(Deserialize)]
-struct SessionHostError {
-    message: String,
+    error: Option<serde_json::Value>,
 }
 #[derive(Deserialize)]
 struct SessionListValue {
@@ -1148,7 +1144,25 @@ async fn session_request(
     cookie: &mut Option<reqwest::header::HeaderValue>,
     request: SessionRequest,
 ) -> Result<serde_json::Value, String> {
-    authenticate(url, client, cookie).await?;
+    session_transport(url, client, cookie, request).await.map_err(|error| match error {
+        SessionFailure::Rejected(value) => value["message"].as_str().filter(|s| !s.is_empty()).unwrap_or(SESSION_ERROR).to_owned(),
+        SessionFailure::Transport | SessionFailure::Http(_) => SESSION_ERROR.to_owned(),
+    })
+}
+
+enum SessionFailure {
+    Transport,
+    Http(reqwest::StatusCode),
+    Rejected(serde_json::Value),
+}
+
+async fn session_transport(
+    url: &Url,
+    client: &reqwest::Client,
+    cookie: &mut Option<reqwest::header::HeaderValue>,
+    request: SessionRequest,
+) -> Result<serde_json::Value, SessionFailure> {
+    authenticate(url, client, cookie).await.map_err(|_| SessionFailure::Transport)?;
     let empty_result = matches!(&request, SessionRequest::Private {method,..} if method == "mind/session/delete") || matches!(&request, SessionRequest::Delete(_))
         || matches!(&request, SessionRequest::ScheduledTasks(value) if value.get("operation").and_then(|v|v.as_str()) == Some("delete"));
     let private_method;
@@ -1178,21 +1192,20 @@ async fn session_request(
     let rpc_id = session_rpc_id();
     let endpoint = url
         .join(&format!("/api/{method}"))
-        .map_err(|_| SESSION_ERROR)?;
+        .map_err(|_| SessionFailure::Transport)?;
     let response = client.post(endpoint).header(reqwest::header::ORIGIN, url.origin().ascii_serialization())
         .header(reqwest::header::COOKIE, cookie.as_ref().expect("authenticated cookie").clone())
         .json(&serde_json::json!({"type": "client-request", "rpcId": rpc_id, "method": method, "payload": {"args": args}}))
-        .send().await.map_err(|_| SESSION_ERROR)?;
+        .send().await.map_err(|_| SessionFailure::Transport)?;
     if response.status() != reqwest::StatusCode::OK {
-        return Err(SESSION_ERROR.into());
+        return Err(SessionFailure::Http(response.status()));
     }
-    let envelope: SessionEnvelope = response.json().await.map_err(|_| SESSION_ERROR)?;
+    let envelope: SessionEnvelope = response.json().await.map_err(|_| SessionFailure::Transport)?;
     if envelope.kind != "server-response" || envelope.rpc_id != rpc_id {
-        return Err(SESSION_ERROR.into());
+        return Err(SessionFailure::Transport);
     }
     if !envelope.result.ok {
-        return Err(envelope.result.error.map(|error| error.message)
-            .filter(|message| !message.is_empty()).unwrap_or_else(|| SESSION_ERROR.into()));
+        return Err(SessionFailure::Rejected(envelope.result.error.unwrap_or_default()));
     }
     if empty_result {
         Ok(envelope.result.value.unwrap_or(serde_json::Value::Null))
@@ -1200,7 +1213,7 @@ async fn session_request(
         envelope
             .result
             .value
-            .ok_or_else(|| SESSION_ERROR.to_string())
+            .ok_or(SessionFailure::Transport)
     }
 }
 
@@ -5002,8 +5015,8 @@ pub(crate) async fn scheduled_request_with_admission(
     app: &tauri::AppHandle,
     binding: &crate::agent::models::WorkspaceBinding,
     request: serde_json::Value,
-    admit: impl FnOnce() -> Result<(), String> + Send,
-) -> Result<serde_json::Value, String> {
+    admit: impl FnOnce() -> crate::agent::errors::AgentResult<()> + Send,
+) -> crate::agent::errors::AgentResult<serde_json::Value> {
     schedules::request_with_admission(app, binding, request, admit).await
 }
 
@@ -5012,7 +5025,7 @@ pub(crate) async fn scheduled_request(
     binding: &crate::agent::models::WorkspaceBinding,
     request: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    scheduled_request_with_admission(app, binding, request, || Ok(())).await
+    scheduled_request_with_admission(app, binding, request, || Ok(())).await.map_err(|error| error.message)
 }
 
 pub(crate) fn start_scheduled_tasks(app: &tauri::AppHandle) {
@@ -5032,4 +5045,20 @@ pub(crate) async fn dsh_scheduled_tasks(
         current.as_ref().ok_or("请先打开工作区")?.agent_binding.clone()
     };
     scheduled_request(caller.app_handle(), &binding, request).await
+}
+
+#[cfg(test)]
+pub(crate) async fn schedule_fixture_transport(url: &str, request: serde_json::Value) -> crate::agent::errors::AgentResult<serde_json::Value> {
+    let url = Url::parse(url).unwrap();
+    let client = session_http_client().unwrap();
+    schedules::transport(&url, &client, &mut None, request).await
+}
+
+#[cfg(test)]
+pub(crate) async fn session_inventory_fixture_transport(url: &str, request: serde_json::Value) -> crate::agent::errors::AgentResult<serde_json::Value> {
+    let url = Url::parse(url).unwrap();
+    let client = session_http_client().unwrap();
+    let value = session_request(&url, &client, &mut None, SessionRequest::Inventory(request)).await.unwrap();
+    if let Some(error) = value.get("error") { return Err(serde_json::from_value(error.clone()).unwrap()); }
+    Ok(value["page"].clone())
 }
