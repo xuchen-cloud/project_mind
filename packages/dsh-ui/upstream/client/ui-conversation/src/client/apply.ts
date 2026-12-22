@@ -154,7 +154,7 @@ function concreteConversation(ctx: Context): ConversationController {
  * @param ctx - Client root context.
  * @param config - Host-synced live configuration.
  */
-export function apply(ctx: Context, config: SyncedConfig<ConversationConfig> & { alwaysShowTrajectory?: boolean }): void {
+export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): void {
   const sessions = ctx.sessions
   const slots = ctx.slots
   const fileUploadLimit = config.maxConcurrentFileUploads
@@ -211,7 +211,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig> & {
     for (const entry of slots.entries('conversation.view')) {
       /* v8 ignore next -- list registration validates id at load. */
       if (entry.options.id === undefined) continue
-      if (!config.alwaysShowTrajectory && !ctx.configForms.developerTools.enabled.getSnapshot() && entry.options.id === TRAJECTORY_VIEW_ID) continue
+      if (!ctx.configForms.developerTools.enabled.getSnapshot() && entry.options.id === TRAJECTORY_VIEW_ID) continue
       tabs.push({
         id: entry.options.id,
         label: resolveSlotLabel(entry.options.label) ?? entry.options.id,

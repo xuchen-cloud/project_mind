@@ -53,6 +53,7 @@ async function fixture(t) {
   await json(path.join(source, 'package-lock.json'), lock);
   await json(path.join(source, 'upstream.json'), { commit: 'pinned-upstream' });
   await put(path.join(source, 'config/desktop.patch.yml'), '[]\n');
+  await put(path.join(source, 'scripts/ui-modules.mjs'), 'export function installUiModules() {}');
   await put(path.join(source, 'scripts/isolation.mjs'), 'export const isolated = true;');
   await put(path.join(source, 'scripts/skills-entry.mjs'), 'import \'./skills.mjs\';');
   await put(path.join(source, 'scripts/skills.mjs'), 'export const bundledSkillEnvironment = {};');
@@ -125,7 +126,7 @@ test('fresh DSH preparation copies vendor before target npm ci and excludes sour
       assert.deepEqual(await readFile(path.join(cwd, 'skills', name)), Buffer.from(contents));
     }
     await assert.rejects(lstat(path.join(cwd, 'node_modules')), { code: 'ENOENT' });
-    assert.deepEqual(await readdir(path.join(cwd, 'scripts')), ['builtin-skills.mjs', 'context-directory.mjs', 'isolation.mjs', 'model-utility-entry.mjs', 'model-utility.mjs', 'runtime.mjs', 'shared-model.mjs', 'skill-management.mjs', 'skills-entry.mjs', 'skills.mjs']);
+    assert.deepEqual(await readdir(path.join(cwd, 'scripts')), ['builtin-skills.mjs', 'context-directory.mjs', 'isolation.mjs', 'model-utility-entry.mjs', 'model-utility.mjs', 'runtime.mjs', 'shared-model.mjs', 'skill-management.mjs', 'skills-entry.mjs', 'skills.mjs', 'ui-modules.mjs']);
     await put(path.join(cwd, 'node_modules/node-pty/prebuilds/darwin-x64/spawn-helper'), 'fresh-helper');
     await put(path.join(cwd, 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper'), 'other-target');
   });

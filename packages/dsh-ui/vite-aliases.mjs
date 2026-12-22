@@ -32,7 +32,13 @@ export function dshUiPlugin() {
     name: 'mind-dsh-ui',
     enforce: 'pre',
     config: () => ({ resolve: { alias: dshUiAliases } }),
+    async load(id) {
+      if (id !== '\0virtual:mind-dsh-frame') return;
+      const { buildFrame } = await import(/* @vite-ignore */ new URL('./modules/frame-build.mjs', import.meta.url).href);
+      return 'export default ' + JSON.stringify(await buildFrame());
+    },
     resolveId(source, importer) {
+      if (source === 'virtual:mind-dsh-frame') return '\0' + source;
       if (source === 'react-dom' && importer?.replaceAll('\\', '/').startsWith(prefix)) {
         return local('./adapters/host-portal.tsx');
       }

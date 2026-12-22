@@ -2,6 +2,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { installProcessOwnership } from '../../scripts/process-ownership.mjs';
 const mode = process.argv[2];
 const emit = value => process.stdout.write(`G1 ${JSON.stringify(value)}\n`);
@@ -35,8 +36,17 @@ if (mode === 'pipes') {
   emit({ type:'pipes', replies, result });
 } else if (['pty','shell','shell-tree','pty-pin-failure'].includes(mode)) {
   const shell = mode.startsWith('shell');
-  if(mode==='pty-pin-failure') { const pin=owner.pin; owner.pin=async pid=>{await pin(pid);await new Promise(resolve=>setTimeout(resolve,100));throw new Error('injected terminal pin failure');}; }
-  const spec = { argv: shell ? ['/bin/zsh','-i'] : [process.execPath,'-e',`const value={type:'ready',pid:process.pid,hostPid:process.env.G1_HOST};if(process.env.G1_PID_FILE)require('node:fs').writeFileSync(process.env.G1_PID_FILE,JSON.stringify(value));console.log('G1 '+JSON.stringify(value));setInterval(()=>{},1000)`], cwd:process.cwd(), env:{...process.env,G1_HOST:String(process.pid),G1_PID_FILE:process.argv[3]}, terminalType:'xterm-256color', rows:24,cols:80,graceMs:100,shellActivity:shell };
+  if (mode === 'pty-pin-failure') {
+    const pin = owner.pin;
+    owner.pin = async pid => {
+      await pin(pid);
+      // Inject the failure only after the target has published its PID.
+      for (let i = 0; i < 250 && !existsSync(process.argv[3]); i++)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      throw new Error('injected terminal pin failure');
+    };
+  }
+  const spec = { argv: shell ? ['/bin/zsh','-i'] : [process.execPath,'-e',`const value={type:'ready',pid:process.pid,hostPid:process.env.G1_HOST};const file=process.env.G1_PID_FILE;if(file){const fs=require('node:fs');fs.writeFileSync(file+'.tmp',JSON.stringify(value));fs.renameSync(file+'.tmp',file);}console.log('G1 '+JSON.stringify(value));setInterval(()=>{},1000)`], cwd:process.cwd(), env:{...process.env,G1_HOST:String(process.pid),G1_PID_FILE:process.argv[3]}, terminalType:'xterm-256color', rows:24,cols:80,graceMs:100,shellActivity:shell };
   const handle = await provider.spawnTerminal(spec);
   handle.output.on('data',chunk=>process.stdout.write(chunk));
   if(shell) {

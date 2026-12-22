@@ -4,7 +4,7 @@
 
 ## 与运行时的兼容边界
 
-[方案 C](../../docs/requirements/dsh-host-c.md) 将嵌入 Mind 的静态 UI、浏览器 Remote、Node Harness 和独立 Web 客户端对齐至 `0.3.0-rc.4`。模型目录直接使用 `models/catalog`。静态客户端通过官方 Slot 展示已编入的插件页面，动态模块在隔离客户端中单独验证。主窗口不执行随 Host 安装的第三方 JavaScript。
+[方案 C](../../docs/requirements/dsh-host-c.md) 将嵌入 Mind 的静态 UI、浏览器 Remote、Node Harness 和独立 Web 客户端对齐至 `0.3.0-rc.4`。模型目录直接使用 `models/catalog`。静态客户端通过官方 Slot 展示已编入的插件页面。会话输入栏的[插件面板](modules/README.md)按版本授权，动态加载已安装的兼容插件。插件脚本只在隔离子页面执行。
 
 安装根目录及 `packages/dsh-assistant` 的锁定依赖后，从仓库根运行 `npm run test:unit -- --config packages/dsh-ui/vitest.harness.config.mjs`。此测试以本地 HTTP 和 WebSocket 代替 Tauri 载体，覆盖真实 Node 进程、静态客户端、模型和插件清单、输入框挂载及流式回复。原生授权和视觉交互单独验证。
 

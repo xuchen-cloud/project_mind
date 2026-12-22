@@ -41,6 +41,7 @@ import { $composerLayout } from '../upstream/client/ui-conversation/src/client/i
 import { SlotRegistry } from '../upstream/client/ui-renderer/src/client/registry.ts';
 import { createSlotRenderer } from '../upstream/client/ui-renderer/src/client/scoped-slots.tsx';
 import { FileUploadRuntime } from '../upstream/client/file-upload/src/client/runtime.ts';
+import { installUiPanels } from '../modules/panels.jsx';
 import { installSettings } from './plugin-inventory.mjs';
 import { ModelPicker } from './model-picker.jsx';
 import { createTauriTransport } from './transport.mjs';
@@ -199,7 +200,16 @@ export async function createDshClient(projectId) {
         },
       });
     } }).await();
-    await install(conversation, { alwaysShowTrajectory: true, maxConcurrentFileUploads: defaultSetting }).await();
+    // Only the conversation's view selector treats trajectory as always visible.
+    // Other settings consumers retain the user's real developer-tools preference.
+    const conversationScope = ctx.isolate('configForms');
+    conversationScope.provide('configForms', {
+      get: namespace => ctx.configForms.get(namespace),
+      developerTools: { enabled: createSnapshotStore(true) },
+    });
+    const conversationFiber = conversationScope.plugin(conversation.default ?? conversation, { maxConcurrentFileUploads: defaultSetting });
+    fibers.push(conversationFiber);
+    await conversationFiber.await();
     slots.register({ name: 'conversation.input.model', inject: sessionId => ({
       async loadCatalog() {
         const result = await ctx.remote.models.catalog();
@@ -232,6 +242,10 @@ export async function createDshClient(projectId) {
     fibers.push(...await installSettings(settingsScope, {
       general, manager: plugins, agent: settingsAgent, subagent: settingsSubagent, shell: settingsShell,
     }));
+    await install({
+      inject: ['slots', 'remoteAccess', 'remote', 'sessions', 'conversation'],
+      apply(scope) { installUiPanels(scope, { projectId, rpc: transport.rpc }); },
+    }).await();
     await Promise.all(fibers.map(fiber => fiber.await()));
     // Missing inject services otherwise leave a silent, permanently blank component tree.
     for (const fiber of fibers) if (fiber.state === 0) {

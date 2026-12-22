@@ -26,9 +26,22 @@
 |样式与浮层|内嵌面板复用官方图标资源，最后一个面板卸载时释放。两个面板的弹窗、菜单和文档浮层保持各自归属。主应用的 React DOM 不变。|
 |原生通道|只增加 `remoteAccess/follow`、`sessionStatus/follow`、`sessionStatus/mark` 和 `toolResults/watch`。原生端附加真实上下文并核验会话。Node 按当前归属筛选已读快照和变更，归属改变后重新判断。|
 
-**升级维护范围。** [来源清单](../../packages/dsh-ui/provenance.json) 记录 43 个浏览器入口和归档校验值。与官方归档逐字比较，upstream 内有差异的文件从 18 个降至 14 个。上传 1 个、聊天与输入 7 个、菜单 1 个、预览 5 个。目录外另有一个只改相对路径的 PDF 测试。通信层使用官方可注入接口。文件上传仍需按项目注入载体，防止窗口全局变量串用。输入框焦点、过程收起、菜单和本地资源访问仍要逐版复核。
+**升级维护范围。** [来源清单](../../packages/dsh-ui/provenance.json) 记录 43 个静态浏览器入口及逐文件原始哈希。rc.4 对齐时上游差异从 18 个文件降到 14 个。[工作包 #362](https://github.com/xuchen-cloud/project_mind/issues/362) 又恢复了两个文件，目前剩 12 个。目录外另有一个仅调整相对路径的 PDF 测试。动态面板没有引入新的上游修改。
 
-**带 UI 的插件。** 预编入的官方插件可在 Mind 对应槽位显示。可信样例的安装、排序、真实工具调用和卸载在[独立客户端测试](../../packages/dsh-ui/modules/lifecycle.integration.mjs)中验证。样例需要的 `mind.table` 和授权动作桥还未进入桌面产品。后续在独立环境提供显示位置与受限动作，通过打包应用验证项目隔离、重启恢复和卸载。不要将加载器注入主 React 树，也不能以插件列表出现作为安装成功的唯一证据。
+|本次恢复|Mind 侧保留的行为|
+|---|---|
+|ui-conversation 的 apply.ts|在会话插件的 Cordis 作用域内提供视图偏好，保持轨迹标签可见。设置页和其他消费者继续使用原始开发者偏好。|
+|PDF 的 locales.ts|用官方语言文件，越界页码提示留在预览适配器。|
+
+|仍有差异的文件|保留理由|
+|---|---|
+|上传 1 个，runtime.ts|按项目注入上传通道。直接切回上游会使用窗口级上传钩子。|
+|聊天与输入 4 个，ChatGroupSeat.tsx、ComposerContentEditable.tsx、view-binding.ts、InputBar.tsx|保留过程折叠与实时进展、隐藏面板不抢焦点、模型缺失时仍可编辑及模型选择入口。|
+|输入菜单 2 个，MenuView.tsx 和同名样式|保留候选分组、滚动与键盘选择。|
+|浮层 1 个，MenuSurface.tsx|按当前面板内锚点顺序放置浮层，避免双栏时跨出宿主。|
+|预览 4 个，ImageBody.tsx、MarkdownBody.tsx、PDF 的 assets.ts 和 pdf.tsx|使用本地资源与 PDF worker，沿用文件打开、链接处理和选区交互。|
+
+**带 UI 的插件。** 静态页面沿用官方 Slot。运行时安装的兼容包现在可从会话输入栏的「插件面板」打开。面板由 [Mind 适配器](../../packages/dsh-ui/modules/panels.jsx) 注册，复用 DSH 对话框并隔离加载。详见[接入、授权和验证说明](../../packages/dsh-ui/modules/README.md)。此范围包括独立的包配置页面和面板，依赖完整 DSH 主布局、未开放服务或自定义 Remote 的插件仍需适配。
 
 **下次升级顺序。** 核对官方标签、提交、归档哈希和每个入口，再更新工作区依赖与锁文件。将本地差异逐项对照新接口，优先删除可由官方服务取代的修改。源码别名只接管浏览器入口，生成的 Remote 仍从 npm 解析。remote-access 仅取源码，避免包自引用把 Remote 指向没有分发的 lib。按[组件命令](../../packages/dsh-ui/README.md)验证完整清单、构建和真实会话，再检查原生授权、双栏交互及[旧数据演练](../implementation/dsh-upgrade-rehearsal-348.md)。
 

@@ -1,0 +1,21 @@
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-12, 0.75rem);
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+}
+.stack code,
+.stack small {
+  color: var(--dsw-alias-label-secondary);
+}
+.stack button {
+  height: auto;
+  white-space: normal;
+}
+.frame iframe {
+  display: block;
+  width: 100%;
+  max-height: 45vh;
+  border: 0;
+}
