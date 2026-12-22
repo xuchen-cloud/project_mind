@@ -21,7 +21,7 @@ import { hasPendingContentOwnerMove, registerProjectContentCloseGuard, releaseCo
 import { fileEditorApi } from "../../services/fileEditorApi";
 import { publishFileReplacedReceipt } from "../../lib/content-owner-move-events";
 vi.mock("../../services/fileEditorApi", () => ({fileEditorApi:{register:vi.fn(),unregister:vi.fn(),reply:vi.fn()}}));
-vi.mock("../../services/fileWorkingApi",()=>({fileWorkingApi:{open:vi.fn(),archive:vi.fn(),saveOffice:vi.fn(),activity:vi.fn(),tick:vi.fn(),close:vi.fn()}}));
+vi.mock("../../services/fileWorkingApi",()=>({fileWorkingApi:{recoveryRead:vi.fn(),open:vi.fn(),archive:vi.fn(),saveOffice:vi.fn(),activity:vi.fn(),tick:vi.fn(),close:vi.fn()}}));
 vi.mock("../../services/officeFileApi", () => ({ officeFileApi: { inspectView: vi.fn(), save: vi.fn() } }));
 // The editor components are mocked; their runtime preloads must not compile unused vendor bundles.
 vi.mock("../../../packages/office-docx/dist/editor.mjs", () => ({}));
@@ -40,7 +40,7 @@ vi.mock("../office/XlsxEditor", () => ({ XlsxEditor: (props: { registerBeforeSav
 } }));
 vi.mock("../../services/fileDocumentApi", () => ({ fileDocumentApi: { versionsList: vi.fn(), sourceRead: vi.fn(), versionMetadataUpdate: vi.fn() } }));
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: vi.fn() } }));
-vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { readBytes: vi.fn(), resolve: vi.fn(), resolveRelated: vi.fn(), reconcile: vi.fn(), openLocal: vi.fn(), applications: vi.fn(), openWith: vi.fn() }, fileBytes: (result: { base64: string }) => Uint8Array.from(atob(result.base64), c => c.charCodeAt(0)) }));
+vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { readBytes: vi.fn(), resolve: vi.fn(), resolveRelated: vi.fn(), checkLocation:vi.fn(), reconcile: vi.fn(), openLocal: vi.fn(), applications: vi.fn(), openWith: vi.fn() }, fileBytes: (result: { base64: string }) => Uint8Array.from(atob(result.base64), c => c.charCodeAt(0)) }));
 vi.mock("../../services/htmlPreviewApi", () => ({ htmlPreviewApi: { create: vi.fn(), layout: vi.fn(), action: vi.fn(), status: vi.fn(), close: vi.fn() } }));
 const binding = { workspaceId: "w", generation: "g" };
 const object = { workspaceId: "w", scope: { kind: "project" as const, projectId: 2 }, kind: "file" as const, id: "7" };
@@ -79,6 +79,8 @@ beforeEach(() => {
   vi.spyOn(agentApi, "statusGet").mockResolvedValue({ binding } as Awaited<ReturnType<typeof agentApi.statusGet>>);
   vi.mocked(projectFileApi.applications).mockResolvedValue([]);
   vi.mocked(recordDocumentApi.bindingGet).mockResolvedValue(binding);
+  vi.mocked(fileWorkingApi.recoveryRead).mockRejectedValue({code:"NOT_FOUND"});
+  vi.mocked(projectFileApi.checkLocation).mockImplementation(async (_b,_o,relativePath) => ({relativePath,sameContent:true,stamp:"checked",bytes:123,modifiedAtMs:null}));
   vi.mocked(projectFileApi.resolve).mockResolvedValue({ object, relativePath: "sample.txt", name: "sample.txt", versionNumber: 2, contentHash: "hash2", state: "ready", reason: null });
   vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({ object, currentVersionNumber: 2, currentContentHash: "hash2", versions: [version(2), version(1)], nextCursor: null });
   vi.mocked(projectFileApi.readBytes).mockImplementation(async (_binding, { versionNumber }) => ({ object, versionNumber, contentHash: `hash${versionNumber}`, name: "sample.txt", mime: "text/plain", byteLength: 8, base64: btoa(`version${versionNumber}`) }));
@@ -99,20 +101,20 @@ it.each([true, false])('opens a legacy File after explicit recovery with a regis
     return ready;
   });
   const client = new QueryClient();
-  render(<QueryClientProvider client={client}><ProjectFileContent {...input} identityRecovery={onRecovered =>
-    <ProjectFileIdentityActions {...input} initialOpen onRecovered={onRecovered} />
+  render(<QueryClientProvider client={client}><ProjectFileContent {...input} identityRecovery={(onRecovered, file, binding) =>
+    <ProjectFileIdentityActions {...input} initialOpen initialFile={file} candidateBinding={binding} onRecovered={onRecovered} />
   } /></QueryClientProvider>);
-  await screen.findByText("旧版导入文件尚未记录文件身份，请确认当前位置后打开。", { selector: '[role="alert"]' });
+  const submit = await screen.findByRole("button", { name: registered ? "使用这个文件" : "使用当前文件" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
   expect(projectFileApi.readBytes).not.toHaveBeenCalled();
   expect(client.getQueryData(["documentVersions", 7])).toBeUndefined();
-  if (!registered) fireEvent.click(await screen.findByRole("checkbox", { name: /旧版本仍保留为未经核验/ }));
-  const submit = await screen.findByRole("button", { name: registered ? "确认同一文件的新位置" : "确认并登记当前文件" });
   await waitFor(() => expect(submit).toBeEnabled());
   fireEvent.click(submit);
   await screen.findByText(`version${recoveredVersion}`);
-  expect(projectFileApi.reconcile).toHaveBeenCalledWith(binding, object, "sample.txt", 2, current.contentHash, registered ? "location" : "registration");
+  expect(projectFileApi.reconcile).toHaveBeenCalledWith(binding, object, "sample.txt", 2, current.contentHash, ...(registered ? ["location", "checked"] : ["registration"]));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "文件位置核对" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "找回文件" })).not.toBeInTheDocument();
 });
 // Use the registered content-tab guard with the real Office component/session:
 // Project/window leave also invokes this same guard through the layout registrar.
@@ -1374,10 +1376,10 @@ it('shows the recovery slot only after current File identity needs attention', a
   vi.mocked(projectFileApi.resolve).mockResolvedValue({ object, relativePath:'sample.txt', name:'sample.txt', versionNumber:2, contentHash:'hash2', state:'missing', reason:'文件缺失' });
   fireEvent.click(screen.getByRole('button',{name:'刷新'}));
   expect(await screen.findByText('文件位置核对入口')).toBeInTheDocument();
-  expect(await screen.findByRole('alert')).toHaveTextContent('文件缺失');
+  expect(screen.queryByRole('alert')).toBeNull();
   await chooseVersion(1);
   await screen.findByText('version1');
-  expect(screen.getByText('文件位置核对入口')).toBeInTheDocument();
+  expect(screen.queryByText('文件位置核对入口')).toBeNull();
   rendered.unmount();
 });
 
@@ -1593,4 +1595,17 @@ it("immediate archive rejects a different revision and is unavailable in fixed h
   await waitFor(() => expect(screen.getByLabelText("Office 正文")).toBeDisabled());
   fireEvent.click(screen.getByRole("button", {name:"文件查看版本"}));
   expect(screen.queryByRole("menuitem", {name:"立即保留版本"})).toBeNull();
+});
+
+it("rechecks pending edits before offering file location actions after refresh", async () => {
+  const client = new QueryClient();
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({ object, relativePath: "sample.txt", name: "sample.txt", versionNumber: 2, contentHash: "hash2", state: "missing", reason: null });
+  vi.mocked(fileWorkingApi.recoveryRead).mockResolvedValueOnce({ object, name: "sample.txt", pendingArchive: true, base64: "", revision: 2, archivedVersionNumber: 2, contentHash: "h" });
+  render(<QueryClientProvider client={client}><ProjectFileContent {...input} identityRecovery={() => <button>选择文件</button>} /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: "保存到历史版本" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "选择文件" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  expect(await screen.findByRole("button", { name: "选择文件" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "保存到历史版本" })).toBeNull();
+  expect(fileWorkingApi.recoveryRead).toHaveBeenCalledTimes(2);
 });

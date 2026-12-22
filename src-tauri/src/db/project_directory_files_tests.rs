@@ -3911,3 +3911,80 @@ fn location_candidates_release_cursor_and_preserve_same_content_history() {
     assert_eq!(new.version_number,1);
     assert_eq!(fs::read_dir(db.document_record(1).unwrap().history_dir_path).unwrap().count(),1);
 }
+
+#[test]
+fn check_location_reads_without_writing_and_rejects_changed_content() {
+    let (_tmp, db, project, root) = fixture();
+    fs::write(root.join("original.txt"), b"first").unwrap();
+    let file = db
+        .project_file_register("wp1-workspace", project, "original.txt")
+        .unwrap();
+    fs::rename(root.join("original.txt"), root.join("moved.txt")).unwrap();
+    db.project_file_resolve(&file.object).unwrap();
+    let hash = file.content_hash.as_deref().unwrap();
+    let checked = db
+        .project_file_check_location(&file.object, "moved.txt", 1, hash, None)
+        .unwrap();
+    assert!(checked.same_content);
+    assert_eq!(
+        db.document_record(file.object.id.parse().unwrap())
+            .unwrap()
+            .current_version_number,
+        1
+    );
+    assert!(db
+        .project_file_check_location(&file.object, "../moved.txt", 1, hash, None)
+        .is_err());
+    assert!(db
+        .project_file_check_location(&file.object, "moved.txt", 2, hash, None)
+        .is_err());
+    fs::write(root.join("owned.txt"), b"owned").unwrap();
+    db.project_file_register("wp1-workspace", project, "owned.txt")
+        .unwrap();
+    assert!(db
+        .project_file_check_location(&file.object, "owned.txt", 1, hash, None)
+        .is_err());
+    fs::write(root.join("original.txt"), b"returned").unwrap();
+    assert!(db
+        .project_file_check_location(&file.object, "moved.txt", 1, hash, None)
+        .is_err());
+    fs::remove_file(root.join("original.txt")).unwrap();
+    // A same-length edit can preserve the source stamp on disk.
+    let moved = root.join("moved.txt");
+    let previous = fs::metadata(&moved).unwrap().modified().unwrap();
+    fs::write(&moved, b"other").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&moved)
+        .unwrap()
+        .set_modified(previous)
+        .unwrap();
+    assert!(db
+        .project_file_reconcile_checked(
+            &file.object,
+            "moved.txt",
+            1,
+            Some(hash),
+            "replacement",
+            Some(&checked.stamp)
+        )
+        .is_err());
+    let record = db.document_record(file.object.id.parse().unwrap()).unwrap();
+    assert_eq!(record.current_version_number, 1);
+    assert_eq!(fs::read_dir(record.history_dir_path).unwrap().count(), 1);
+    let checked = db
+        .project_file_check_location(&file.object, "moved.txt", 1, hash, None)
+        .unwrap();
+    assert!(!checked.same_content);
+    let file = db
+        .project_file_reconcile_checked(
+            &file.object,
+            "moved.txt",
+            1,
+            Some(hash),
+            "replacement",
+            Some(&checked.stamp),
+        )
+        .unwrap();
+    assert_eq!(file.version_number, 2);
+}

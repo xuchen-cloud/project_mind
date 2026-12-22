@@ -12,18 +12,18 @@ beforeEach(() => { vi.resetAllMocks(); vi.mocked(recordDocumentApi.bindingGet).m
 it("loads only after opening and explains bounded byte accounting and overlapping retention", async () => {
   render(<FileStoragePreview {...props} />);
   expect(desktopApi.fileCommand).not.toHaveBeenCalled(); expect(recordDocumentApi.bindingGet).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "空间与版本" }));
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", { name: "存储空间" }));
   await screen.findByText("1 KiB");
   expect(desktopApi.fileCommand).toHaveBeenCalledWith("file_storage_preview", { binding, owner: 7 });
   expect(screen.getByText(/同一物理文件只计算一次，优先计入原件/)).toBeInTheDocument();
   expect(screen.getByText(/保护原因可重叠/)).toBeInTheDocument();
-  expect(screen.getByText(/其他归档同样保留/)).toBeInTheDocument();
+  expect(screen.getByText(/其他版本同样保留/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /清理|释放|删除/ })).toBeNull();
 });
 it("supports failure, retry, refresh and Workspace owner", async () => {
   vi.mocked(desktopApi.fileCommand).mockRejectedValueOnce({ message: "统计暂不可用" });
   render(<FileStoragePreview {...props} projectId={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "空间与版本" }));
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", { name: "存储空间" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("统计暂不可用");
   fireEvent.click(screen.getByRole("button", { name: "重试统计" })); await screen.findByText("1 KiB");
   expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("file_storage_preview", { binding, owner: null });
@@ -33,46 +33,58 @@ it("supports failure, retry, refresh and Workspace owner", async () => {
 it("ignores a late closed request and reopens with a fresh request", async () => {
   let done!: (result: typeof report) => void;
   vi.mocked(desktopApi.fileCommand).mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
-  render(<FileStoragePreview {...props} />); fireEvent.click(screen.getByRole("button", { name: "空间与版本" }));
+  render(<FileStoragePreview {...props} />); fireEvent.click(screen.getByRole("button", { name: "更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", { name: "存储空间" }));
   await waitFor(() => expect(done).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
   await act(async () => done({ ...report, originalBytes: 999 }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "空间与版本" })); await screen.findByText("1 KiB");
+  fireEvent.click(screen.getByRole("button", { name: "更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", { name: "存储空间" })); await screen.findByText("1 KiB");
 });
 it("closes on project or binding changes without reusing the old report", async () => {
-  const view=render(<FileStoragePreview {...props} />);fireEvent.click(screen.getByRole("button", { name: "空间与版本" }));await screen.findByText("1 KiB");
+  const view=render(<FileStoragePreview {...props} />);fireEvent.click(screen.getByRole("button", { name: "更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", { name: "存储空间" }));await screen.findByText("1 KiB");
   view.rerender(<FileStoragePreview {...props} projectId={8} />);expect(screen.queryByRole("dialog")).toBeNull();
   expect(desktopApi.fileCommand).toHaveBeenCalledTimes(1);
-  view.rerender(<FileStoragePreview {...props} navigationBinding={{ ...binding, generation:"next" }} />);fireEvent.click(screen.getByRole("button", { name:"空间与版本" }));
+  view.rerender(<FileStoragePreview {...props} navigationBinding={{ ...binding, generation:"next" }} />);fireEvent.click(screen.getByRole("button", { name:"更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", {name:"存储空间"}));
   expect(await screen.findByRole("alert")).toHaveTextContent("工作区已切换");expect(desktopApi.fileCommand).toHaveBeenCalledTimes(1);
 });
 it("discards a report when the binding changes during the command", async () => {
   vi.mocked(recordDocumentApi.bindingGet).mockResolvedValueOnce(binding).mockResolvedValue({ ...binding,generation:"next" });
-  render(<FileStoragePreview {...props} />);fireEvent.click(screen.getByRole("button", { name:"空间与版本" }));
+  render(<FileStoragePreview {...props} />);fireEvent.click(screen.getByRole("button", { name:"更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", {name:"存储空间"}));
   expect(await screen.findByRole("alert")).toHaveTextContent("工作区已切换");expect(screen.queryByText("1 KiB")).toBeNull();
 });
 
 it("requires an open workspace and does not dispatch after closing during binding lookup", async () => {
   const unavailable=render(<FileStoragePreview projectId={null} />);
-  expect(screen.getByRole("button", { name:"空间与版本" })).toBeDisabled();unavailable.unmount();
+  fireEvent.click(screen.getByRole("button", {name:"更多文件操作"})); expect(screen.getByRole("menuitem", {name:"存储空间"})).toBeDisabled();unavailable.unmount();
   let resolve!: (value: typeof binding) => void;
   vi.mocked(recordDocumentApi.bindingGet).mockImplementationOnce(() => new Promise(done => {resolve=done;}));
-  render(<FileStoragePreview {...props} />);fireEvent.click(screen.getByRole("button", { name:"空间与版本" }));
+  render(<FileStoragePreview {...props} />);fireEvent.click(screen.getByRole("button", { name:"更多文件操作" })); fireEvent.click(screen.getByRole("menuitem", {name:"存储空间"}));
   fireEvent.click(screen.getByRole("button", { name:"关闭" }));await act(async()=>resolve(binding));
   expect(desktopApi.fileCommand).not.toHaveBeenCalled();
 });
 
 it("lets keyboard users scroll statistics and return to the trigger with Escape", async () => {
   render(<FileStoragePreview {...props} />);
-  const trigger = screen.getByRole("button", { name: "空间与版本" });
+  const trigger = screen.getByRole("button", { name: "更多文件操作" });
   trigger.focus();
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitem", {name:"存储空间"}));
   await screen.findByText("1 KiB");
   const viewport = screen.getByRole("region", { name: "文件空间与版本保留统计" });
   expect(viewport).toHaveAttribute("tabindex", "0");
   viewport.focus();
   fireEvent.keyDown(viewport, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("escapes the heading's icon-only button styles and restores keyboard focus", () => {
+  render(<div className="home-side__heading project-files__heading"><FileStoragePreview {...props} /></div>);
+  const trigger = screen.getByRole("button", { name: "更多文件操作" });
+  fireEvent.click(trigger);
+  const menu = screen.getByRole("menu");
+  expect(menu.closest(".project-files__heading")).toBeNull();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
   expect(trigger).toHaveFocus();
 });

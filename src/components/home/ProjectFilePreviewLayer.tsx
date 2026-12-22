@@ -20,7 +20,7 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
   const request = useProjectFileNavigation(state => state.request);
   const close = useProjectFileNavigation(state => state.close);
   const [candidate, setCandidate] = useState<{ file: ProjectDirectoryFile; path: string; binding: AgentWorkspaceBinding; request: typeof request }>();
-  const [showWorking, setShowWorking] = useState(false);
+  const [pending, setPending] = useState<boolean>();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -29,7 +29,7 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    setCandidate(undefined); setShowWorking(false);
+    setCandidate(undefined); setPending(undefined);
     if (!request || (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) return;
     void (async () => {
       if (!workspaceRoot) throw new Error("请先打开工作区");
@@ -56,13 +56,13 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
           && registered.object.workspaceId === binding.workspaceId && registered.object.kind === "file"
           && sameFileOwner(registered.object.scope, fileOwnerScope(request.projectId))) {
           setCandidate({ file: registered, path, binding, request });
-          if (conflicted) setError(registered.reason ?? "文件需要核对");
+          if (!conflicted) setPending(false);
           return null;
         }
         return registered;
       })();
       if (!file || controller.signal.aborted) return;
-      if (file.state !== "ready") throw new Error(file.reason ?? "文件身份需要核对");
+      if (file.state !== "ready") throw new Error(file.reason ?? "暂时无法打开文件，请重新检查。");
       const targetProjectId = file.object.scope.kind === "project" ? file.object.scope.projectId : null;
       const layout = getContentLayout(useProjectContentStore.getState(), { workspaceId: binding.workspaceId, projectId: targetProjectId });
       const origin = targetProjectId === request.projectId && layout.tabs.find(tab => tab.object.kind === "session" && String(tab.object.id) === request.originSessionId);
@@ -77,24 +77,20 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
     return () => controller.abort();
   }, [request, currentProjectId, workspaceRoot, close, attempt]);
   if (!request || (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) return null;
-  return <Dialog open title={request.projectId === null ? "工作区文件" : "项目文件"} onClose={close}>
+  return <Dialog open title={candidate ? "打开文件" : request.projectId === null ? "工作区文件" : "项目文件"} onClose={close}>
     {candidate?.request === request && workspaceRoot && !error ? <>
-      <p>{candidate.file.state === "missing"
-        ? "原路径再次出现文件。请确认它是否属于原文件，取消会保留原有历史。"
-        : "检测到文件可能已在外部改名或移动，请核对原路径与新位置。"}</p>
-      <p className="break-words">原路径：{candidate.file.relativePath}</p>
-      <ProjectFileIdentityActions workspaceRoot={workspaceRoot} projectId={request.projectId} fileId={Number(candidate.file.object.id)} visible initialOpen candidatePath={candidate.path} candidateBinding={candidate.binding}
+      {candidate.file.state === "ambiguous" && candidate.file.relativePath === candidate.path ?
+        <FileRecoveryWorking inline binding={candidate.binding} object={candidate.file.object} onPendingChange={setPending}
+          onRecovered={() => setAttempt(value => value + 1)} /> : null}
+      {pending === false ? <ProjectFileIdentityActions workspaceRoot={workspaceRoot} projectId={request.projectId} fileId={Number(candidate.file.object.id)} visible initialOpen candidatePath={candidate.path} candidateBinding={candidate.binding}
         onRecovered={async (binding, signal, result) => {
           await openProjectContent({ workspaceRoot, projectId: request.projectId,
             object: { kind: "file", id: result.object.id, title: result.name }, expectedBinding: binding, signal,
             ...(request.line ? { view: { line: request.line } } : {}) });
           if (!signal.aborted) close();
-        }} />
+        }} /> : null}
     </> : error ? <>
       <p role="alert" className="break-words">{error}</p>
-      {candidate?.request === request ? showWorking
-        ? <FileRecoveryWorking binding={candidate.binding} object={candidate.file.object} onRecovered={() => setAttempt(value => value + 1)} />
-        : <button type="button" onClick={() => setShowWorking(true)}>查看已保存的工作副本</button> : null}
       <button type="button" onClick={() => setAttempt(value => value + 1)}>重试打开</button>
     </> : <p role="status">正在定位文件…</p>}
   </Dialog>;

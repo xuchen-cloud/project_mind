@@ -2185,6 +2185,7 @@ pub fn run() {
             project_directory::project_file_open_with,
             project_directory::project_file_move,
             project_directory::project_file_rename,
+            project_directory::project_file_check_location,
             project_directory::project_file_location_candidates,
             project_directory::project_file_reconcile,
             project_directory::project_file_scan,

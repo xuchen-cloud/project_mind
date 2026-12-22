@@ -45,7 +45,7 @@ fn failure(code: &'static str, message: &str) -> anyhow::Error {
 }
 #[path = "project_directory_candidates.rs"]
 mod candidates;
-pub(crate) use candidates::LocationPage;
+pub(crate) use candidates::{LocationCheck, LocationPage};
 
 #[derive(Clone, Copy, PartialEq)]
 enum DirectoryPublish<'a> {
@@ -794,6 +794,10 @@ impl Database {
             fs::remove_file(&snapshot)?;
             Ok(())
         };
+        if !candidates::checked_content_matches(mode, &hash) {
+            discard_snapshot()?;
+            return Err(failure("source_changed", "文件内容已变化，请重新检查。"));
+        }
         if matches!(mode, DirectoryPublish::ConfirmLocation | DirectoryPublish::Selected { location_only: true, .. }) && previous_hash.as_ref() != Some(&hash) {
             discard_snapshot()?;
             return Err(failure("hash_mismatch", "目标内容与原版本不同，请核对后再确认内容替换。"));

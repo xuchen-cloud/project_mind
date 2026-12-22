@@ -51,3 +51,9 @@ it("explicitly discards a candidate cursor using the same bound File baseline", 
   await projectFileApi.locationCandidates(binding, object, 3, "hash", "cursor", true);
   expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_location_candidates", { binding, object, expectedVersionNumber: 3, expectedContentHash: "hash", cursor: "cursor", discard: true });
 });
+it("checks the selected file before asking to use it, without writing", async () => {
+  await projectFileApi.checkLocation(binding, object, "docs/计划.txt", 3, "hash", "listed");
+  expect(desktopApi.fileCommand).toHaveBeenLastCalledWith("project_file_check_location", {
+    binding, object, relativePath: "docs/计划.txt", expectedVersionNumber: 3, expectedContentHash: "hash", candidateStamp: "listed",
+  });
+});

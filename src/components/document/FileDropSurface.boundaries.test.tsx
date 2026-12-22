@@ -93,9 +93,13 @@ it("never imports on headers, controls, ordinary rows, preview chrome or folders
     await act(async () => {});
     expect(host.file).not.toHaveBeenCalled();
   };
-  for (const title of ["文件","文件树展示","刷新文件列表","导入文件","brief","v3","预览工具栏"]) {
+  for (const title of ["文件","文件树展示","更多文件操作","导入文件","brief","v3","预览工具栏"]) {
     await ignore(screen.queryByText(title) ?? screen.getByRole("button", {name:title}));
   }
+  fireEvent.click(screen.getByRole("button", {name:"更多文件操作"}));
+  await ignore(screen.getByRole("menuitem", {name:"刷新文件列表"}));
+  await ignore(screen.getByRole("menuitem", {name:"存储空间"}));
+  fireEvent.keyDown(screen.getByRole("menu", {name:"更多文件操作"}), {key:"Escape"});
   host.command.mockImplementation(async command => command === "project_directory_list" ? [{kind:"directory",name:"资料",relativePath:"资料"}] : {tags:[]});
   fireEvent.click(screen.getByRole("button", {name:"文件树展示"}));
   await ignore(await screen.findByRole("button",{name:"资料"}));
