@@ -7,7 +7,7 @@ import {Context} from '@deepseek-ai/cordis';
 import Storage from '@deepseek-ai/dsh-storage';
 import * as JsonStorage from '@deepseek-ai/dsh-storage-json';
 import * as DomainStorage from '@deepseek-ai/dsh-storage-domain';
-import SessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl';
+import * as SessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl';
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace';
 import {SESSION_FORMAT_VERSION} from '@deepseek-ai/dsh-session';
 import {prepareCurrentRuntime,reconcileContextDirectories,projectKey} from '../scripts/current-runtime.mjs';
@@ -23,7 +23,7 @@ async function boot(home) {
   return ctx;
  } catch(error) {await ctx.fiber.dispose();throw error;}
 }
-test('current rc.2 storage reopens and retargets real Zstd histories and stable native mappings',async t=>{
+test('current rc.4 storage reopens and retargets real Zstd histories and stable native mappings',async t=>{
  const temporary=await mkdtemp(path.join(os.tmpdir(),'mind-real-current-'));
  t.after(()=>rm(temporary,{recursive:true,force:true}));const root=await realpath(temporary);
  const home=path.join(root,'shared-runtime');const saved=[];
@@ -62,7 +62,7 @@ test('current rc.2 storage reopens and retargets real Zstd histories and stable 
 });
 
 
-test('directory move project keys match rc.2 encoding of canonical target paths including Windows drive and UNC',async t=>{
+test('directory move project keys match rc.4 encoding of canonical target paths including Windows drive and UNC',async t=>{
  const home=await mkdtemp(path.join(os.tmpdir(),'mind-project-key-'));
  const ctx=new Context();
  t.after(async()=>{await ctx.fiber.dispose();await rm(home,{recursive:true,force:true});});

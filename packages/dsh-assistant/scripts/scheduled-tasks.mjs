@@ -1,3 +1,4 @@
+import { inspectSession } from './session-inventory.mjs';
 import path from 'node:path';
 import { normalizeDirectory } from './context-directory.mjs';
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
@@ -50,7 +51,7 @@ export async function installScheduledTasks(ctx, context, home) {
     await owner(task.sessionId);
     if(closed)break;
     if(!task.pending){task.pending={at,message:createUserMessage({content:[{type:'text',text:`定时任务：${task.title}\n计划时间：${at}\n\n${task.prompt}`}],source:{kind:'schedule'}})};await save();}
-    const inspection=await ctx.sessionController.inspect(task.sessionId);
+    const inspection=await inspectSession(ctx,task.sessionId);
     if(!inspection.events.some(event=>event.type==='user/message'&&event.data.id===task.pending.message.id))resolved.agent.followup(task.pending.message);
     if(!await ctx.sessions.flush(resolved.agent.session))throw new Error('Session persistence did not acknowledge scheduled message');
     task.lastRunAt=at;task.lastError=null;delete task.pending;
@@ -75,7 +76,7 @@ export async function installScheduledTasks(ctx, context, home) {
     const resolved=await ctx.sessionController.resolveAgent(task.sessionId);if('error'in resolved)throw resolved.error;
     ctx.mindModelAvailability?.(resolved.agent);
     await owner(task.sessionId);if(closed)throw new Error('Scheduled tasks are stopping');
-    const inspection=await ctx.sessionController.inspect(task.sessionId);
+    const inspection=await inspectSession(ctx,task.sessionId);
     if(!inspection.events.some(event=>event.type==='user/message'&&event.data.id===messageId)){
      const message=createUserMessage({content:[{type:'text',text:`定时任务：${task.title}\n立即执行时间：${new Date().toISOString()}\n时区：${task.timeZone}\n\n${task.prompt}`}],source:{kind:'schedule'}});
      resolved.agent.followup(Object.freeze({...message,id:messageId}));

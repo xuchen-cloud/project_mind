@@ -2,7 +2,7 @@
   "repository": "https://github.com/dataelement/dsh-desktop",
   "commit": "115a0b474cc2c4794316171c640a8898398591fe",
   "sourceDirectory": "packages/dsh-desktop-client-ui",
-  "runtimeVersion": "0.2.0-rc.2",
+  "runtimeVersion": "0.3.0-rc.4",
   "licenseSource": "LICENSE",
   "upstreamSha256": {
     "index.js": "39947400685dd3eeb870bfa2b713c001404e259c82bfef420d8a5cc31faf3b78",
@@ -12,6 +12,6 @@
   },
   "modifications": {
     "client.js": "Gate native actions on window.dshDesktop. The marked Project Mind embedded shell hides the original left/right sidebar and consumes native project/session/settings navigation using official controller services; standalone branding, menus and styles stay upstream.",
-    "package.json": "Pin DSH peer dependencies to 0.2.0-rc.2 and Cordis to 4.0.4."
+    "package.json": "Pin DSH peer dependencies to 0.3.0-rc.4 and Cordis to ~4.2.1."
   }
 }

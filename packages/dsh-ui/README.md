@@ -2,6 +2,12 @@
 
 将 DSH 原 React Chat、Trajectory、输入框、工具展示及设置组件接入主应用页面的前端包。组件与主应用共用 React 19 实例；原 WebView 对照属于历史接入记录；当前助手使用主页面原 React 组件，旧 native WebView 已全部删除，Cargo unstable 配置已移除。方案见 [组件融合方案](../../docs/requirements/dsh-ui-component-integration.md)。
 
+## 与运行时的兼容边界
+
+[方案 C](../../docs/requirements/dsh-host-c.md) 先升级 Node Harness 和独立 Web 客户端到 `0.3.0-rc.4`。嵌入 Mind 的静态源码仍按下述版本核验。适配器将旧客户端的 `session/modelCatalog` 映射到 `models/catalog`，原生端只放行实际需要的方法。插件列表可读并不意味着能装载第三方 UI 模块。
+
+安装根目录及 `packages/dsh-assistant` 的锁定依赖后，从仓库根运行 `npm run test:unit -- --config packages/dsh-ui/vitest.harness.config.mjs`。此测试以本地 HTTP 和 WebSocket 代替 Tauri 载体，覆盖真实 Node 进程、静态客户端、模型和插件清单、输入框挂载及流式回复。原生授权和视觉交互单独验证。
+
 ## 架构与来源
 
 - `upstream/`：固定 DeepSeek Harness `dsh-v0.2.0-rc.2`，提交 `639ed015397290b3745d163aafe02ffee4aa3f84` 的必要客户端源码。文件哈希、原始哈希、本地修改、依赖策略及派生资产记录在 [provenance.json](provenance.json)；保留 [MIT LICENSE](LICENSE) 与 [第三方声明](upstream/THIRD_PARTY_NOTICES.md)。

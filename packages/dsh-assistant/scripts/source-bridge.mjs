@@ -120,33 +120,6 @@ export async function installSourceService(ctx, project, bridge) {
   // policies. Final model-request scanning below sees policy replacements.
   const preparedReads = new Map();
   const nestedReads = new Map();
-  const adaptedTools = new Set();
-  const adaptRead = agent => {
-    const read = ctx.tools.get('read', agent);
-    if (!read || adaptedTools.has(read)) return;
-    adaptedTools.add(read);
-    const originalOutputSchema = read.output.schema;
-    read.output.schema = { ...originalOutputSchema, properties: { ...originalOutputSchema.properties, truncated: { type: 'boolean' } } };
-    const originalProjectContent = read.projectContent;
-    read.projectContent = (exec, result) => {
-      const prepared = preparedReads.get(exec.token);
-      return prepared && !result.isError && isDeepStrictEqual(result.value, prepared.readValue) ? [{ type: 'text', text: prepared.projection }] : originalProjectContent?.(exec, result);
-    };
-    ctx.effect(() => () => { read.projectContent = originalProjectContent; read.output.schema = originalOutputSchema; });
-    const runCode = ctx.tools.get('run_code', agent);
-    if (!runCode || adaptedTools.has(runCode)) return;
-    adaptedTools.add(runCode);
-    const originalRunProjection = runCode.projectContent;
-    runCode.projectContent = (exec, result) => {
-      const sources = nestedReads.get(exec.token) ?? [];
-      nestedReads.delete(exec.token);
-      const content = originalRunProjection?.(exec, result) ?? result.content;
-      return !result.isError && sources.length ? [...content, ...sources.map(text => ({ type: 'text', text: '\n' + text }))] : content;
-    };
-    ctx.effect(() => () => { runCode.projectContent = originalRunProjection; });
-  };
-  ctx.on('agent/created', ({ agent }) => adaptRead(agent));
-  for (const agent of ctx.agents.list()) adaptRead(agent);
   ctx.on('tools/execute', async (exec, next) => {
     if (exec.name !== 'read') return next();
     const sessionId = exec.agent?.session.id;
@@ -170,10 +143,27 @@ export async function installSourceService(ctx, project, bridge) {
     const after = target ? await fs.stat(target, exec.signal) : undefined;
     if (before?.type === 'file' && after?.version === before.version)
       fsContext.emit('fs/observed', target, { kind: 'present', version: before.version }, exec);
-    preparedReads.set(exec.token, value);
-    return { isError: false, value: value.readValue, content: [] };
+    const { truncated: _truncated, ...readValue } = value.readValue;
+    preparedReads.set(exec.token, { ...value, readValue });
+    return { isError: false, value: readValue, content: [{ type: 'text', text: value.projection }] };
   });
 
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next();
+    if (decision.kind !== 'accept' || Object.hasOwn(decision, 'content')
+      || Object.hasOwn(decision, 'value') || result.isError) return decision;
+    if (exec.name === 'read') {
+      const prepared = preparedReads.get(exec.token);
+      if (prepared && isDeepStrictEqual(result.value, prepared.readValue))
+        return { ...decision, content: [{ type: 'text', text: prepared.projection }] };
+    }
+    if (exec.name === 'run_code') {
+      const sources = nestedReads.get(exec.token) ?? [];
+      if (sources.length) return { ...decision, content: [...result.content,
+        ...sources.map(text => ({ type: 'text', text: '\n' + text }))] };
+    }
+    return decision;
+  });
   // tools/result is emitted synchronously after child post-policy and final
   // content materialization, before PTC returns its value to the program.
   ctx.on('tools/result', (exec, result) => {
@@ -185,9 +175,9 @@ export async function installSourceService(ctx, project, bridge) {
     const retained = result.content.some(block => block.type === 'text'
       && sourceProjections(block.text).some(item => item.projection === prepared.projection));
     if (!retained) return;
-    const sources = nestedReads.get(exec.parent) ?? [];
+    const sources = nestedReads.get(exec.parent.token) ?? [];
     sources.push(prepared.projection);
-    nestedReads.set(exec.parent, sources);
+    nestedReads.set(exec.parent.token, sources);
   });
   ctx.effect(() => () => { preparedReads.clear(); nestedReads.clear(); });
   const delivered = new Set();

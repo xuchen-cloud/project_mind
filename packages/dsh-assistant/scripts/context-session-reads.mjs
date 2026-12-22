@@ -78,7 +78,7 @@ export function installSessionReferenceScope(ctx, registry) {
   }
   return visible;
  };
- resolver.prepare = async function(agent, content, references, signal) {
+ resolver.prepare = async function(agent, content, references, route, signal) {
   const context = { ...registry.forAgent(agent) };
   const inputs = structuredClone(references);
   const validate = async () => {
@@ -93,7 +93,7 @@ export function installSessionReferenceScope(ctx, registry) {
   };
   await validate();
   agentStillCurrent(registry, agent, context, signal);
-  const result = await prepare.call(this, agent, content, inputs, signal);
+  const result = await prepare.call(this, agent, content, inputs, route, signal);
   await validate();
   return result;
  };

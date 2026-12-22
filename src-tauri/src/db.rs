@@ -86,6 +86,8 @@ mod file_deletions;
 mod file_relocations;
 pub(crate) mod file_owner_move;
 pub(crate) mod file_drop;
+pub(crate) mod file_drop_directory;
+pub(crate) mod file_drop_plan;
 pub(crate) mod file_content;
 pub(crate) mod project_directory_files;
 pub(crate) mod project_directory_changes;

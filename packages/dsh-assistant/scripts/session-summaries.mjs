@@ -8,7 +8,7 @@ import { createSessionReadCache } from './session-inventory.mjs';
 // cached projection hints have lifecycle identity but no physical source revision.
 // Keep them as hints; repair through the public logical query (including codecs
 // and historical generations), without preparing any Session projections.
-export function createSessionSummaries(ctx, { home, canPublish, changed }) {
+export function createSessionSummaries(ctx, { home, canPublish }) {
   const cache = createSessionReadCache({ maxBytes: 2 * 1024 * 1024, maxEntries: 1024 });
   const queue = new Map();
   const abort = new AbortController();
@@ -70,7 +70,7 @@ export function createSessionSummaries(ctx, { home, canPublish, changed }) {
       await persist(id, value);
       abort.signal.throwIfAborted();
       cache.set(id, { value, verified: after.revision, persistence: persistence.identity });
-      revision++; changed();
+      revision++;
     } catch (error) { if (!abort.signal.aborted) warn(error); }
     finally { active = undefined; running = false; schedule(); }
   }

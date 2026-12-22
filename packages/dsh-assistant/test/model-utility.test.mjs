@@ -87,7 +87,7 @@ test('generation uses the DSH HTTP adapter with no tools and bounded output toke
   const mock = await provider(t, (body, res) => {
     assert.ok(!body.tools?.length);
     assert.equal(body.max_tokens ?? body.max_completion_tokens, 4096);
-    assert.deepEqual(body.messages, [{ role: 'user', content: 'A synthetic prompt' }]);
+    assert.deepEqual(body.messages, [{ role: 'user', content: [{ type: 'text', text: 'A synthetic prompt' }] }]);
     response(res);
   });
   const result = await run(frame(mock.url));
@@ -253,7 +253,7 @@ test('invalid/disabled profiles, unsupported family, missing credentials and cap
     { ok: false, error: { code: 'TOOL_CALL_UNSUPPORTED' } });
 });
 
-test('catalog gpt-4 capacity satisfies native quarter-context output budget', async () => {
+test('retired gpt-4 still satisfies native quarter-context output budget', async () => {
   const result = await run({ operation: 'capacity', profile: profile('https://api.openai.com/v1'), modelId: 'gpt-4' });
   assert.equal(result.ok, true);
   assert.equal(result.data.contextWindow, 8192);

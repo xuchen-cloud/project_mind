@@ -10,7 +10,7 @@ const manifestName = 'dsh-distribution.json';
 const browserIndex = 'node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html';
 const vendorDependencies = {
   'node_modules/dsh-desktop-client-ui': 'vendor/dsh-desktop-client-ui',
-  'node_modules/@deepseek-ai/dsh-web-app': 'vendor/dsh-web-app',
+  'node_modules/@deepseek-ai/dsh-office-kit': 'vendor/dsh-office-kit',
 };
 const excluded = new Set(['.upstream', '.downloads', '.acceptance']);
 const targetFor = runtimeTarget => {
@@ -23,11 +23,13 @@ const supports = (values, value) => !values || (!values.includes(`!${value}`)
 
 const licenseDirectory = fileURLToPath(new URL('./dsh-runtime-licenses/', import.meta.url));
 const licenseSupplements = {
-  '@aws-sdk/credential-provider-http@3.972.75': ['Apache-2.0', '../vendor-licenses/aws-sdk-js-v3.LICENSE'],
-  '@aws-sdk/credential-provider-login@3.972.80': ['Apache-2.0', '../vendor-licenses/aws-sdk-js-v3.LICENSE'],
-  '@aws-sdk/nested-clients@3.997.47': ['Apache-2.0', '../vendor-licenses/aws-sdk-js-v3.LICENSE'],
-  '@earendil-works/pi-ai@0.87.1': ['MIT', 'pi-0.87.1.LICENSE'],
-  '@earendil-works/pi-telemetry@0.87.1': ['MIT', 'pi-0.87.1.LICENSE'],
+  '@aws-sdk/credential-provider-http@3.973.2': ['Apache-2.0', '../vendor-licenses/aws-sdk-js-v3.LICENSE'],
+  '@aws-sdk/credential-provider-login@3.973.2': ['Apache-2.0', '../vendor-licenses/aws-sdk-js-v3.LICENSE'],
+  '@aws-sdk/nested-clients@3.998.10': ['Apache-2.0', '../vendor-licenses/aws-sdk-js-v3.LICENSE'],
+  '@earendil-works/pi-schema@1.11.0': ['MIT', 'pi-1.11.0.LICENSE'],
+  '@deepseek-ai/dsh-cua-macos@0.3.0-rc.4': ['MIT', 'dsh-0.3.0-rc.4.LICENSE'],
+  '@earendil-works/pi-ai@1.11.0': ['MIT', 'pi-1.11.0.LICENSE'],
+  '@earendil-works/pi-telemetry@1.11.0': ['MIT', 'pi-1.11.0.LICENSE'],
   '@xterm/addon-serialize@0.14.0': ['MIT', 'xterm-6.0.0.LICENSE'],
   '@xterm/headless@6.0.0': ['MIT', 'xterm-6.0.0.LICENSE'],
 };
@@ -96,10 +98,6 @@ export async function prepareDshProduction(source, destination, target, run) {
   for (const name of sourceNames) await copyClean(path.join(source, name), path.join(destination, name), true);
   await run(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--ignore-scripts',
     '--no-audit', '--no-fund', `--os=${target.platform}`, `--cpu=${target.arch}`], destination);
-  // These pinned local fixes are pure JavaScript and required on Windows too.
-  // Apply to the fresh target tree without enabling native lifecycle scripts.
-  await run(process.execPath, [path.join(destination, 'scripts/patch-dsh-deps.mjs'),
-    path.join(destination, 'node_modules/@deepseek-ai')], destination);
   // dsh-subprocess-local's postinstall only repairs this helper's mode. Apply
   // that repair immediately after ci, using the release target, not the host.
   const helper = path.join(destination, 'node_modules/node-pty/prebuilds', `${target.platform}-${target.arch}`, 'spawn-helper');

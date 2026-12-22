@@ -13,7 +13,7 @@
 
 # Independent browser mode does not offer native application launch controls.
 # Preserve the session controller, including history and live session control.
-- id: session-controller
+- id: workspace-files
   config:
     nativeOpen: false
 
@@ -23,17 +23,17 @@
 - id: ui-open-in-app
   disabled: true
 
-# The Web bundle carries an Office dependency, but this assistant does not prepare or run its engine. The upstream
-# document preview remains mounted and supplies its unavailable guidance.
-- id: office-to-pdf
+# Office is provided by Mind's native source services.
+- id: office-kit
+  disabled: true
+
+- id: skill-office
   disabled: true
 
 - insert:
     - id: dsh-desktop-client-ui
       name: dsh-desktop-client-ui
 
+- insert:
     - id: directory-picker-browse
       name: '@deepseek-ai/dsh-host-directory-picker-browse'
-
-    - id: ui-directory-picker-browse
-      name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'

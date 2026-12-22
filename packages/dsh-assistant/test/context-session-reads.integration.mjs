@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Context} from '@deepseek-ai/cordis';
-import SessionStore from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import Projections from '@deepseek-ai/dsh-session-projection';
+import PersistedData from '@deepseek-ai/dsh-session-data-persisted';
 import SqliteSessionQuery from '@deepseek-ai/dsh-session-query-sqlite';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import SessionReferenceResolver,{formatSessionReferenceMention} from '@deepseek-ai/dsh-session-reference';
@@ -14,7 +16,7 @@ test('pinned resolver remote exports and public agent/pre-step URI handling pass
  ctx.provide('workspaceRegistry',{archivedSessionIds:[]});
  ctx.provide('sessionQuery',{async listSessions(){return records;},async readSurface(){reads++;throw new Error('Cross-scope history must not be read');}});
  try {
-  await ctx.plugin(SessionReferenceResolver);
+  await ctx.plugin(SessionStore); await ctx.plugin(PersistedData); await ctx.plugin(Projections); await ctx.plugin(SessionReferenceResolver);
   const registry={select:context=>context,forAgent:agent=>agent.session.header.cwd==='/a'?a:b,async scopeForSession(id){return id==='source-a'?a:id==='source-b'?b:undefined;},async forSession(id){return this.scopeForSession(id);}};
   installSessionReferenceScope(ctx,registry);
   const signal=new AbortController().signal;
@@ -28,10 +30,11 @@ test('pinned resolver remote exports and public agent/pre-step URI handling pass
 test('real index-disabled query service supports scoped current-surface literal searches',async()=>{
  const ctx=new Context();const a={kind:'project',id:1,directory:'/a'},b={kind:'project',id:2,directory:'/b'};
  try {
-  await ctx.plugin(SessionStore);await ctx.plugin(SqliteSessionQuery,{path:':memory:',openAt:'never'});
+  await ctx.plugin(SessionStore);await ctx.plugin(PersistedData);await ctx.plugin(Projections);await ctx.plugin(SqliteSessionQuery,{path:':memory:',openAt:'never'});
   for(const [id,cwd] of [['source-a','/a'],['source-b','/b'],['archived','/a']]) {
    const data=createUserMessage({content:[{type:'text',text:'Shared\n  search phrase'}],source:{kind:'user'}});
-   ctx.sessions.create(id,{meta:{cwd},seed:[{type:'turn/start',seq:0,time:1,data:{turn:1}},{type:'step/start',seq:1,time:1,data:{turn:1,step:1}},{type:'user/message',seq:2,time:1,data,surfaceOp:'append'},{type:'step/end',seq:3,time:1,data:{turn:1,step:1}},{type:'turn/end',seq:4,time:1,data:{turn:1,reason:{kind:'interrupted'}}}]});
+   const dataHandle=await ctx.sessionData.create(id,{cwd},{seed:[{type:'turn/start',seq:0,time:1,data:{turn:1}},{type:'step/start',seq:1,time:1,data:{turn:1,step:1}},{type:'user/message',seq:2,time:1,data,surfaceOp:'append'},{type:'step/end',seq:3,time:1,data:{turn:1,step:1}},{type:'turn/end',seq:4,time:1,data:{turn:1,reason:{kind:'interrupted'}}}]});
+   const session=ctx.sessions.prepare(dataHandle,{mode:'create'});await dataHandle.flush();ctx.sessions.enter(session);ctx.sessions.announce(session);
   }
   ctx.provide('workspaceRegistry',{archivedSessionIds:['archived']});
   const scope=id=>ctx.sessions.get(id)?.header.cwd==='/a'?a:b;

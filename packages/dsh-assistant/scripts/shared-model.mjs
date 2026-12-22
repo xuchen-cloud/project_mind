@@ -28,17 +28,18 @@ const configuredProviders = provider => provider.normalized ? provider.providers
   ...(provider.providers ?? []).map(value => ({ ...value, models: value.models ?? [{modelId:value.modelId,supportsImage:value.supportsImage}], keyRef: `MIND_PROFILE_${value.id.slice('mind-profile-'.length)}_AI_KEY` })),
 ];
 export function assertSharedModelAvailable(ctx, agent, provider) {
-  const selection = ctx.sessionController.agents.selectionFor(agent).current;
+  const selection = agent.model.current();
   if (!configuredProviders(provider).some(value => value.id === selection.provider && value.models.some(model => model.modelId === selection.model))) throw new Error('当前会话模型不可用，请选择可用模型');
 }
 export function installSharedModelAdmission(ctx, provider, warnings = []) {
-  ctx.inject(['sessionController'], child => {
+  ctx.inject(['sessionController', 'modelController'], child => {
     const controller = child.sessionController;
     const original = controller.prompt;
-    const catalog = controller.modelCatalog;
+    const models = child.modelController;
+    const catalog = models.catalog;
     child.effect(() => {
-      if (warnings.length) controller.modelCatalog = async function() {
-        const value = await catalog.call(controller);
+      if (warnings.length) models.catalog = async function() {
+        const value = await catalog.call(models);
         return { ...value, failures: [...value.failures, ...warnings] };
       };
       controller.prompt = async function(request, signal) {
@@ -47,7 +48,7 @@ export function installSharedModelAdmission(ctx, provider, warnings = []) {
         assertSharedModelAvailable(child, resolved.agent, provider);
         return original.call(controller, request, signal);
       };
-      return () => { controller.prompt = original; if (warnings.length) controller.modelCatalog = catalog; };
+      return () => { controller.prompt = original; if (warnings.length) models.catalog = catalog; };
     });
   });
 }

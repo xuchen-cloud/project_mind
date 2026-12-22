@@ -40,7 +40,7 @@
 
 ## 本地开发与发布资源
 
-本地开发要求 Node.js >=22.19.0 与 npm，并先安装本包依赖。从仓库根目录执行：
+本地开发要求 Node.js `^24.22.3 || >=26.13.1`（桌面内置 24.24.0） 与 npm，并先安装本包依赖。从仓库根目录执行：
 
 ```sh
 npm --prefix packages/dsh-assistant ci --no-audit --no-fund
@@ -98,14 +98,12 @@ DSH 历史当前仍单独存储，默认 `DSH_HOME` 如下，不读取默认 `~/
 
 ## 来源与通信
 
-- DSH 官方运行包固定为 `0.2.0-rc.2`，Desktop UI 来源固定为 `115a0b474cc2c4794316171c640a8898398591fe`，详见 [upstream.json](upstream.json)。保留上游版权与许可证。
+- DSH 官方运行包固定为 `0.3.0-rc.4`，Desktop UI 来源固定为 `115a0b474cc2c4794316171c640a8898398591fe`，详见 [upstream.json](upstream.json)。保留上游版权与许可证。
 - Web UI 使用官方 Connection 的 HTTP unary RPC；Typert Remote 流走 API gateway 的 WebSocket mux `/api/remote.mux`。会话与历史由同一个 Node Web runtime 提供，主页面 React 组件通过 Tauri 通信适配保留完整客户端协议与会话语义，不增加第二个 SDK runtime。
 - 模型 Provider 流式响应使用 SSE；它不是 UI Remote 流的传输协议。
-- 已评估 `@deepseek-ai/dsh-sdk-client@0.2.0-rc.2`，其传递依赖引入完整 DSH CLI 与 Office/PPT adapters，当前不安装或使用 SDK client。原生业务接入复用项目自己的 Mind CLI，不依赖该 SDK。
-- 为完成 [#201](https://github.com/xuchen-cloud/project_mind/issues/201) 的安装依赖清理，`@deepseek-ai/dsh-web-app` 固定为本地 [vendor/dsh-web-app](vendor/dsh-web-app/package.json)，保留官方包名与 `0.2.0-rc.2` 版本，继续由原有 `initProfile` 加载。只移除 manifest 的 `dsh-office-to-pdf` dependency 和开发依赖 `libreoffice-kit`；npm 正常生成本包 lockfile，不在构建时修改依赖图。所有运行时 JavaScript、类型声明、五个 patch 的全部组件行与预设保持上游原始字节，`desktop.patch.yml` 沿用原本的 `office-to-pdf: disabled` 配置。
-- 选择固定上游小型 Web bundle，避免重写启动、WebUI、插件组合与预设；单靠 overlay 禁用插件无法阻止 npm 安装其依赖。上游 npm 归档 SRI、来源目录、逐文件 SHA-256 与精确修改范围记录于 [provenance.json](vendor/dsh-web-app/provenance.json)，保留完整 [DeepSeek MIT 许可证](vendor/dsh-web-app/LICENSE)。升级时从目标版本的已校验 npm 归档重新导入这些文件，再应用相同的最小删减，并更新 provenance 和针对性测试；不要手工删改 lock 条目。
-- 干净安装不再包含 `dsh-office-to-pdf`、`libreoffice-kit` 或任何平台引擎。`@earendil-works/pi-ai@0.87.1` 仍供 DSH LLM adapter 使用。原生 Project File Office inspect/edit 服务与文档预览客户端继续保留，不执行上游 Office/PPT build、Office prepare 或 LibreOffice 引擎准备。桌面 staging 将两个已固定的 vendor 链接复制为实际目录，并收集原始 MIT 版权文本。
-- rc.2 stdio JSON-RPC SDK 没有轮次中取消方法；当前 UI 使用官方 Web session controller 的 `cancel`，停止后 runtime 可继续服务，已通过本地测试 Provider 验证。
+- 直接安装原版 `@deepseek-ai/dsh-web-app`，不再维护 Web bundle 副本或在 postinstall 修改上游 JS。桌面通过 [overlay](config/desktop.patch.yml) 及 [启动适配](scripts/runtime.mjs) 保留官方预设，并关闭内置 Office 服务及嵌入模式的原生 DSH 定时工具，由 Mind 承担文件授权和任务调度。UI 使用官方 Web 会话控制器停止当前轮次，业务命令通过 Mind CLI 执行。
+- 为保留 [#201](https://github.com/xuchen-cloud/project_mind/issues/201) 的体积约束，只提取官方 Office Kit 的 Remote 客户端与 [许可证](vendor/dsh-office-kit/LICENSE)。[提取记录](vendor/dsh-office-kit/provenance.json) 固定归档 SRI 和文件 SHA-256。更新时核对新导出和调用方，再重新提取原始字节、生成 npm 锁文件并检查干净安装和生产 staging。不能通过启用一个开关直接使用被排除的本地引擎。详见 [Office 对比](../../docs/technical/office-libreoffice-dsh-20261222.md)。
+- [方案 C](../../docs/requirements/dsh-host-c.md) 单独记录静态 UI 的版本和接入边界。升级后同时运行 `npm run test:dsh`、`npm run test:dsh:integration` 和 [跨端验证](../dsh-ui/README.md)。
 
 ## 历史验证
 

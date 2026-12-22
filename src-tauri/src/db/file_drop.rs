@@ -29,23 +29,85 @@ pub(crate) enum DropTarget {
         owner: Option<i64>,
         name: String,
     },
+    CopyTo {
+        owner: Option<i64>,
+        name: String,
+        parent_relative: String,
+        parent_identity: String,
+        source_stamp: String,
+    },
     Update {
         document_id: i64,
         project_id: Option<i64>,
         managed_path: String,
         expected_version_number: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reviewed_location: Option<ReviewedLocation>,
     },
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReviewedLocation {
+    pub parent_identity: String,
+    pub file_stamp: String,
+}
+
+fn check_reviewed_location(target: &DropTarget) -> AgentResult<()> {
+    if let DropTarget::Update {
+        managed_path,
+        reviewed_location: Some(expected),
+        ..
+    } = target
+    {
+        let path = Path::new(managed_path);
+        let parent = path.parent().ok_or_else(|| io("目标缺少父目录"))?;
+        if super::file_drop_plan::source_stamp(parent).map_err(io)? != expected.parent_identity
+            || super::file_drop_plan::source_stamp(path).map_err(io)? != expected.file_stamp
+        {
+            return Err(error(
+                ErrorCode::RevisionConflict,
+                "现有文件或所在目录已变化，请重新检查。",
+            ));
+        }
+    }
+    Ok(())
+}
+fn check_drop_source_stamp(source: &Path, payload: &PreparePayload) -> AgentResult<()> {
+    let expected = match &payload.target {
+        DropTarget::CopyTo { source_stamp, .. } => Some(source_stamp.as_str()),
+        _ => payload.source_stamp.as_deref(),
+    };
+    if let Some(expected) = expected {
+        if super::file_drop_plan::source_stamp(source).map_err(io)? != expected {
+            return Err(error(
+                ErrorCode::SourceChanged,
+                "源文件在预检后发生变化，请重新检查。",
+            ));
+        }
+    }
+    Ok(())
+}
+fn drop_import_payload(intent_id: &str, hash: &str, target: &DropTarget) -> serde_json::Value {
+    match target {
+        DropTarget::New { owner, name } => {
+            serde_json::json!({"dropIntent":intent_id,"contentHash":hash,"owner":owner,"name":name})
+        }
+        DropTarget::CopyTo { .. } => {
+            serde_json::json!({"dropIntent":intent_id,"contentHash":hash,"target":target})
+        }
+        DropTarget::Update { .. } => unreachable!("Update uses version receipts"),
+    }
 }
 impl DropTarget {
     fn owner(&self) -> Option<i64> {
         match self {
-            Self::New { owner, .. } => *owner,
+            Self::New { owner, .. } | Self::CopyTo { owner, .. } => *owner,
             Self::Update { project_id, .. } => *project_id,
         }
     }
     fn operation(&self) -> &str {
         match self {
-            Self::New { .. } => "content.create",
+            Self::New { .. } | Self::CopyTo { .. } => "content.create",
             _ => "file.update",
         }
     }
@@ -82,6 +144,8 @@ struct PreparePayload {
     target: DropTarget,
     #[serde(default, skip_serializing_if = "is_copy")]
     source_disposition: SourceDisposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_stamp: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Intent {
@@ -106,7 +170,7 @@ impl SourceTrash for SystemTrash {
 fn error(code: ErrorCode, message: &str) -> AgentError {
     AgentError::new(code, message)
 }
-fn equivalent_extension(source: &Path, target: &Path) -> bool {
+pub(super) fn equivalent_extension(source: &Path, target: &Path) -> bool {
     fn ext(p: &Path) -> String {
         let s = p
             .extension()
@@ -183,7 +247,9 @@ impl Database {
             target.operation(),
         )?;
         match target {
-            DropTarget::New { .. } => request.require_scope_context()?,
+            DropTarget::New { .. } | DropTarget::CopyTo { .. } => {
+                request.require_scope_context()?
+            }
             DropTarget::Update {
                 document_id,
                 project_id,
@@ -203,6 +269,7 @@ impl Database {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn file_drop_prepare(
         &mut self,
         request: &RequestContext,
@@ -211,7 +278,32 @@ impl Database {
         target: DropTarget,
         source_disposition: Option<SourceDisposition>,
     ) -> AgentResult<DropPrepared> {
+        self.file_drop_prepare_checked(request, binding, source, target, source_disposition, None)
+    }
+    pub(crate) fn file_drop_prepare_checked(
+        &mut self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        source: &Path,
+        target: DropTarget,
+        source_disposition: Option<SourceDisposition>,
+        source_stamp: Option<String>,
+    ) -> AgentResult<DropPrepared> {
         self.drop_authorize(request, binding, &target)?;
+        if matches!(
+            target,
+            DropTarget::CopyTo { .. }
+                | DropTarget::Update {
+                    reviewed_location: Some(_),
+                    ..
+                }
+        ) && source_disposition == Some(SourceDisposition::Move)
+        {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "目录与同名预检仅支持复制。",
+            ));
+        }
         if !source.is_absolute() {
             return Err(error(
                 ErrorCode::InvalidArgument,
@@ -228,6 +320,7 @@ impl Database {
             source: source_string,
             target,
             source_disposition: source_disposition.unwrap_or_default(),
+            source_stamp,
         };
         if let Some(previous) =
             self.agent_operation_replay("gui", &request.request_id, "file.drop.prepare", &payload)?
@@ -264,6 +357,22 @@ impl Database {
             }
             (id, value)
         } else {
+            if let DropTarget::CopyTo {
+                name,
+                parent_identity,
+                source_stamp,
+                ..
+            } = &payload.target
+            {
+                super::file_imports::validate_copy_leaf(name).map_err(io)?;
+                if parent_identity.is_empty() || source_stamp.is_empty() {
+                    return Err(error(
+                        ErrorCode::InvalidArgument,
+                        "Copy target requires parent and source identities",
+                    ));
+                }
+            }
+            check_drop_source_stamp(source, &payload)?;
             files::regular(source).map_err(io)?;
             if fs::metadata(source).map_err(io)?.len() > crate::file_content::MAX_CONTENT {
                 return Err(error(
@@ -293,6 +402,7 @@ impl Database {
                     Some(crate::file_content::MAX_CONTENT),
                 )
                 .map_err(io)?;
+                check_drop_source_stamp(source, &payload)?;
                 files::sync_directory(&staging).map_err(io)?;
                 files::sync_directory(&base).map_err(io)?;
                 let baseline = if let DropTarget::Update {
@@ -300,6 +410,7 @@ impl Database {
                     project_id,
                     managed_path,
                     expected_version_number,
+                    ..
                 } = &payload.target
                 {
                     self.file_version_recover_pending().map_err(io)?;
@@ -314,6 +425,7 @@ impl Database {
                         expected_version_number: *expected_version_number,
                         source_path: None,
                     })?;
+                    check_reviewed_location(&payload.target)?;
                     Some(self.move_baseline_locked(*document_id)?)
                 } else {
                     None
@@ -501,8 +613,14 @@ impl Database {
         let intent: Intent = serde_json::from_str(&json).map_err(io)?;
         let native_request = format!("drop-{intent_id}");
         let receipt = match &target {
-            DropTarget::New { owner, name } => {
-                let result:Option<super::file_imports::AgentFileCreateResult>=self.agent_operation_replay("gui",&native_request,"file.create",&serde_json::json!({"dropIntent":intent_id,"contentHash":intent.hash,"owner":owner,"name":name}))?;
+            DropTarget::New { .. } | DropTarget::CopyTo { .. } => {
+                let result: Option<super::file_imports::AgentFileCreateResult> = self
+                    .agent_operation_replay(
+                        "gui",
+                        &native_request,
+                        "file.create",
+                        &drop_import_payload(intent_id, &intent.hash, &target),
+                    )?;
                 result
                     .map(|r| -> AgentResult<_> {
                         Ok(CommittedVersion {
@@ -643,7 +761,7 @@ impl Database {
             let mut commit_request = request.clone();
             commit_request.request_id = format!("drop-{intent_id}");
             let receipt = match &intent.prepare.target {
-                DropTarget::New { owner, name } => {
+                DropTarget::New { owner, name } | DropTarget::CopyTo { owner, name, .. } => {
                     let file = crate::source_file_snapshot::open_regular(&staged)?;
                     let identity = files::identity(&file).map_err(io)?;
                     let mut bytes = Vec::new();
@@ -659,7 +777,26 @@ impl Database {
                             "Captured drop bytes changed during import read",
                         ));
                     }
-                    let created=self.file_drop_import_bound(&commit_request,binding,*owner,name,&bytes,&serde_json::json!({"dropIntent":intent_id,"contentHash":intent.hash,"owner":owner,"name":name}),&fence)?;
+                    let payload =
+                        drop_import_payload(intent_id, &intent.hash, &intent.prepare.target);
+                    let destination = match &intent.prepare.target {
+                        DropTarget::CopyTo {
+                            parent_relative,
+                            parent_identity,
+                            ..
+                        } => Some((parent_relative.as_str(), parent_identity.as_str())),
+                        _ => None,
+                    };
+                    let created = self.file_drop_import_bound(
+                        &commit_request,
+                        binding,
+                        *owner,
+                        name,
+                        destination,
+                        &bytes,
+                        &payload,
+                        &fence,
+                    )?;
                     CommittedVersion {
                         document_id: created.object.id.parse().map_err(io)?,
                         version_number: i64::from(created.version_number),
@@ -668,6 +805,7 @@ impl Database {
                     }
                 }
                 DropTarget::Update { .. } => {
+                    check_reviewed_location(&intent.prepare.target)?;
                     self.project_file_drop_bound(
                         &commit_request,
                         binding,
@@ -947,6 +1085,9 @@ mod tests {
         );
     }
 }
+#[cfg(test)]
+#[path = "file_drop_copy_to_tests.rs"]
+mod copy_to_tests;
 #[cfg(test)]
 #[path = "file_drop_tests.rs"]
 mod integration_tests;

@@ -145,9 +145,7 @@ fn agent_import_error(error: anyhow::Error) -> AgentError {
     error
         .downcast_ref::<AgentImportFailure>()
         .map(|error| error.0.clone())
-        .unwrap_or_else(|| {
-            AgentError::new(ErrorCode::IoFailed, "Cannot create the managed File")
-        })
+        .unwrap_or_else(|| AgentError::new(ErrorCode::IoFailed, "Cannot create the managed File"))
 }
 fn import_payload_hash(input: &serde_json::Value) -> AgentResult<String> {
     let value = serde_json::to_value(input)
@@ -163,6 +161,28 @@ pub(crate) fn agent_file_generated_payload(project_id: Option<i64>, safe_name: &
 }
 
 const IMPORT_JOURNALS: &str = ".project-mind/file-import-journal";
+const DROP_CONFLICTS: &str = ".project-mind/file-import-conflicts";
+
+// Only a validated, uncommitted copy with a changed destination can be
+// isolated. Malformed journals and receipt/DB failures must still propagate.
+#[derive(Debug)]
+struct DropLocationConflict;
+impl std::fmt::Display for DropLocationConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("复制目标已改变，已保留现场，请重新检查目标目录。")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImportParent {
+    relative: String,
+    identity: String,
+}
+pub(super) fn validate_copy_leaf(name: &str) -> Result<()> {
+    validate_import_business_name(name)?;
+    super::file_drop_plan::validate_drop_name(name)
+}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImportJournal {
@@ -172,6 +192,8 @@ struct ImportJournal {
     project_id: Option<i64>,
     document_id: i64,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<ImportParent>,
     target: String,
     source_ref: String,
     mime_type: String,
@@ -431,19 +453,73 @@ impl Database {
     /// Preserve the existing import journal and request receipt for all formats
     /// accepted by ordinary GUI import (not the narrower Agent output format set).
     pub(crate) fn file_drop_import_bound(
-        &mut self, request: &RequestContext, binding: &WorkspaceBinding,
-        project_id: Option<i64>, name: &str, bytes: &[u8],
-        payload: &serde_json::Value, fence: &WorkspaceCommitFence,
+        &mut self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        project_id: Option<i64>,
+        name: &str,
+        destination: Option<(&str, &str)>,
+        bytes: &[u8],
+        payload: &serde_json::Value,
+        fence: &WorkspaceCommitFence,
     ) -> AgentResult<AgentFileCreateResult> {
-        validate_import_business_name(name).map_err(agent_import_error)?;
-        let input = AgentFileCreateInput {project_id,safe_name:name.into(),utf8_content:String::new()};
-        self.file_flow_gui(request,binding)?;
-        request.authorize(binding,&super::file_scope::scope(project_id),"content.create")?;
+        let parent = if let Some((relative, identity)) = destination {
+            validate_copy_leaf(name).map_err(agent_import_error)?;
+            if identity.is_empty() {
+                return Err(AgentError::new(
+                    ErrorCode::InvalidArgument,
+                    "缺少目标目录身份。",
+                ));
+            }
+            Some(ImportParent {
+                relative: relative.into(),
+                identity: identity.into(),
+            })
+        } else {
+            validate_import_business_name(name).map_err(agent_import_error)?;
+            None
+        };
+        let input = AgentFileCreateInput {
+            project_id,
+            safe_name: name.into(),
+            utf8_content: String::new(),
+        };
+        self.file_flow_gui(request, binding)?;
+        request.authorize(
+            binding,
+            &super::file_scope::scope(project_id),
+            "content.create",
+        )?;
         request.require_scope_context()?;
-        let agent = AgentImport {gui_drop:true,request,binding,input:&input,fence,payload:payload.clone()};
-        let source=ImportSource::Utf8{bytes:bytes.to_vec(),mime_type:mime_guess::from_path(name).first_or_octet_stream().essence_str().into()};
-        match self.file_import_commit_inner(project_id,name.into(),false,&[],source,Some(&agent)).map_err(agent_import_error)? {
-            ImportOutcome::Agent(result)=>Ok(result), ImportOutcome::Gui(_)=>unreachable!("Drop import carries native intent"),
+        let agent = AgentImport {
+            gui_drop: true,
+            request,
+            binding,
+            input: &input,
+            fence,
+            payload: payload.clone(),
+        };
+        let source = ImportSource::Utf8 {
+            bytes: bytes.to_vec(),
+            mime_type: mime_guess::from_path(name)
+                .first_or_octet_stream()
+                .essence_str()
+                .into(),
+        };
+        match self
+            .file_import_commit_inner_at(
+                project_id,
+                name.into(),
+                false,
+                &[],
+                source,
+                Some(&agent),
+                parent.as_ref(),
+            )
+            .map_err(agent_import_error)?
+        {
+            ImportOutcome::Agent(result) => Ok(result),
+            ImportOutcome::Gui(_) => unreachable!("Drop import carries native intent"),
         }
     }
     /// Reconstruct a pre-registration File for migration/freshness fixtures.
@@ -486,7 +562,6 @@ impl Database {
         {
             bail!("Invalid File import journal");
         }
-        let target = owned(&self.workspace_root, &journal.target)?;
         let committed = if let Some(intent) = &journal.agent_intent {
             if intent.caller_id.is_empty()
                 || intent.caller_id.len() > 256
@@ -550,10 +625,36 @@ impl Database {
         if committed {
             return self.file_import_clear(directory);
         }
-        let root = self.file_scope_root(journal.project_id)?;
-        if target != root.join(&journal.name) {
+        // NOREPLACE leaves our original staging file in place on a race.
+        // Its presence proves we never published this copy. Do not inspect
+        // or remove the winner, even if it is now an inaccessible link.
+        if journal.parent.is_some() && !journal.adopt_existing {
+            let staged = directory.join("new.bin");
+            if staged.try_exists()? && path_identity(&staged)? == journal.identity
+                && checksum(&staged)? == journal.content_hash
+            {
+                return self.file_import_clear(directory);
+            }
+        }
+        let root = if let Some(parent) = &journal.parent {
+            if parent.identity.is_empty() {
+                bail!("Copy journal has no parent identity");
+            }
+            validate_copy_leaf(&journal.name)?;
+            super::file_drop_plan::checked_parent(
+                self,
+                journal.project_id,
+                &parent.relative,
+                &parent.identity,
+            ).map_err(|error| error.context(DropLocationConflict))?
+        } else {
+            self.file_scope_root(journal.project_id)?
+        };
+        if self.workspace_root.join(&journal.target) != root.join(&journal.name) {
             bail!("File import target is outside its actual Project");
         }
+        let target = owned(&self.workspace_root, &journal.target)
+            .map_err(|error| error.context(DropLocationConflict))?;
         if !journal.adopt_existing && target.exists() {
             let referenced: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM documents WHERE managed_path=?1)",
@@ -561,10 +662,11 @@ impl Database {
                 |row| row.get(0),
             )?;
             if referenced
-                || checksum(&target)? != journal.content_hash
                 || path_identity(&target)? != journal.identity
+                || checksum(&target)? != journal.content_hash
             {
-                bail!("File import target is occupied; journal retained");
+                return Err(anyhow!("File import target is occupied; journal retained")
+                    .context(DropLocationConflict));
             }
             fs::remove_file(&target)?;
             sync_directory(target.parent().unwrap())?;
@@ -630,7 +732,18 @@ impl Database {
             if journal.project_id != project_id || journal.request_id != nonce {
                 bail!("Import journal identity mismatch");
             }
-            self.file_import_recover(&directory, &journal)?;
+            if let Err(error) = self.file_import_recover(&directory, &journal) {
+                if journal.parent.is_none() || !error.is::<DropLocationConflict>() {
+                    return Err(error);
+                }
+                // A user moved/replaced the destination after placement.
+                // Never unlink it or block unrelated files on every startup.
+                // Keep the original evidence outside the active recovery queue.
+                let conflicts = self.workspace_root.join(DROP_CONFLICTS);
+                create_owned_directories(&self.workspace_root, &conflicts)?;
+                move_exclusive(&directory, &conflicts.join(name))?;
+                eprintln!("Isolated File drop journal {name}: {error:#}");
+            }
         }
         Ok(())
     }
@@ -687,6 +800,21 @@ impl Database {
             },
         )
     }
+    fn file_import_path_available(&self, project_id: Option<i64>, path: &Path) -> Result<()> {
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM documents WHERE project_id IS ?1 AND managed_path=?2)",
+            params![project_id, self.encode_path_ref(path)],
+            |r| r.get(0),
+        )?;
+        if exists {
+            return Err(AgentImportFailure(AgentError::new(
+                ErrorCode::RevisionConflict,
+                "目标路径已经登记，请重新检查同名文件。",
+            ))
+            .into());
+        }
+        Ok(())
+    }
     fn file_import_register_transaction(
         &self,
         tx: &Transaction<'_>,
@@ -697,13 +825,18 @@ impl Database {
         let document_id = journal.document_id;
         let stamp = super::now_iso();
         use crate::agent::errors::{AgentError, ErrorCode};
-        self.ensure_document_name_available(journal.project_id, &journal.name, None)
-            .map_err(|_| {
-                AgentError::new(
-                    ErrorCode::RevisionConflict,
-                    "File name changed before registration",
-                )
-            })?;
+        if journal.parent.is_some() {
+            self.file_import_path_available(journal.project_id, target)
+                .map_err(agent_import_error)?;
+        } else {
+            self.ensure_document_name_available(journal.project_id, &journal.name, None)
+                .map_err(|_| {
+                    AgentError::new(
+                        ErrorCode::RevisionConflict,
+                        "File name changed before registration",
+                    )
+                })?;
+        }
         tx.execute(
                         "INSERT INTO documents(id,project_id,name,base_name,original_path,managed_path,history_dir_path,storage_mode,mime_type,is_starred,current_version_number,version_count,health,created_at,updated_at)
                          VALUES (?1,?2,?3,?3,?4,?5,?6,?7,?8,?9,1,1,'normal',?10,?10)",
@@ -795,6 +928,18 @@ impl Database {
         source: ImportSource,
         agent: Option<&AgentImport<'_>>,
     ) -> Result<ImportOutcome> {
+        self.file_import_commit_inner_at(project_id, name, is_starred, tags, source, agent, None)
+    }
+    fn file_import_commit_inner_at(
+        &mut self,
+        project_id: Option<i64>,
+        name: String,
+        is_starred: bool,
+        tags: &[i64],
+        source: ImportSource,
+        agent: Option<&AgentImport<'_>>,
+        parent: Option<&ImportParent>,
+    ) -> Result<ImportOutcome> {
         validate_import_business_name(&name)?;
         self.file_version_recover_pending()?;
         let _project_lock = self.file_project_lock(project_id, false)?;
@@ -815,21 +960,35 @@ impl Database {
                 return Ok(ImportOutcome::Agent(previous));
             }
         }
-        let root = self.ensure_file_scope_root(project_id)?;
+        let root = if let Some(parent) = parent {
+            validate_copy_leaf(&name)?;
+            super::file_drop_plan::checked_parent(
+                self,
+                project_id,
+                &parent.relative,
+                &parent.identity,
+            )?
+        } else {
+            self.ensure_file_scope_root(project_id)?
+        };
         if let ImportSource::File(path) = &source {
             regular(path)?;
         }
-        self.ensure_document_name_available(project_id, &name, None)
-            .map_err(|error| {
-                if agent.is_some() {
-                    anyhow::Error::new(AgentImportFailure(AgentError::new(
-                        ErrorCode::RevisionConflict,
-                        "File name is already registered in the actual Project",
-                    )))
-                } else {
-                    error
-                }
-            })?;
+        if parent.is_some() {
+            self.file_import_path_available(project_id, &root.join(&name))?;
+        } else {
+            self.ensure_document_name_available(project_id, &name, None)
+                .map_err(|error| {
+                    if agent.is_some() {
+                        anyhow::Error::new(AgentImportFailure(AgentError::new(
+                            ErrorCode::RevisionConflict,
+                            "File name is already registered in the actual Project",
+                        )))
+                    } else {
+                        error
+                    }
+                })?;
+        }
         let target = root.join(&name);
         let target_ref = relative(&self.workspace_root, &target)?;
         let adopt_existing = matches!(&source, ImportSource::File(path) if path == &target);
@@ -837,7 +996,7 @@ impl Database {
             if agent.is_some() {
                 return Err(AgentImportFailure(AgentError::new(
                     ErrorCode::RevisionConflict,
-                    "Target File already exists",
+                    "目标已存在，请重新检查同名文件。",
                 ))
                 .into());
             }
@@ -928,6 +1087,7 @@ impl Database {
                 project_id,
                 document_id,
                 name,
+                parent: parent.cloned(),
                 target: target_ref,
                 source_ref,
                 mime_type,
@@ -989,6 +1149,18 @@ impl Database {
             if let Some(agent) = agent {
                 self.file_import_authorize(agent)
                     .map_err(AgentImportFailure)?;
+            }
+            if let Some(parent) = &journal.parent {
+                let checked = super::file_drop_plan::checked_parent(
+                    self,
+                    project_id,
+                    &parent.relative,
+                    &parent.identity,
+                )?;
+                if checked.join(&journal.name) != target {
+                    bail!("Copy target parent changed before placement");
+                }
+                self.file_import_path_available(project_id, &target)?;
             }
             if !journal.adopt_existing {
                 move_exclusive(&directory.join("new.bin"), &target)?;
@@ -1054,6 +1226,11 @@ impl Database {
         }
         if let Err(error) = result {
             if let Err(recovery) = self.file_import_recover(&directory, &journal) {
+                if journal.parent.is_some() && recovery.is::<DropLocationConflict>() {
+                    return Err(AgentImportFailure(AgentError::new(
+                        ErrorCode::RevisionConflict, recovery.to_string(),
+                    )).into());
+                }
                 return Err(error.context(format!("File import journal retained: {recovery}")));
             }
             return Err(error);
@@ -2362,3 +2539,7 @@ mod workspace_scope_tests {
         assert_eq!(db.document_record(document.id).unwrap().id, document.id);
     }
 }
+
+#[cfg(test)]
+#[path = "file_import_copy_to_tests.rs"]
+mod copy_to_tests;

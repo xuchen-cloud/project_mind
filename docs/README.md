@@ -29,11 +29,13 @@
 
 - [内容 Tab 规格](requirements/project-content-tabs.md)与[实施记录](requirements/project-content-tabs-execution.md)：Record / File / Session、双栏、文件身份与固定版本来源、多项目后台运行；平台验收限制保留在记录中。
 - [内容栏优化](requirements/tab-strip-refinement-20261013.md)：阅读工具栏、Tab 辨识与会话模型入口；临时放大阅读栏仍见未完成事项。
+- [DSH 方案 C 与升级计划](requirements/dsh-host-c.md)涵盖升级、Mind 外壳协同和 UI 插件准入。
 - [DSH 组件接入](requirements/dsh-ui-component-integration.md)与[迁移记录](requirements/dsh-assistant-migration.md)：主应用 Project 聊天的现行入口。
 - [原生助手框架](../src-tauri/src/agent/README.md)：Pi、后台维护与 CLI/MCP；这些能力不能直接视为已接入 DSH 聊天。
 
 ## 文件能力选型参考
 
+- [LibreOffice、DSH Office Kit 与 Mind Office 对比](technical/office-libreoffice-dsh-20261222.md)区分桌面功能、引擎 API 和项目文件能力。
 - [GenOffice、Univer SDK 与 DSH 插件集成调研](technical/office-integration-candidate-research-20261013.md)：核对应用内 Office 预览、基础编辑、原格式回存与主项目接缝；源码评估不代表格式能力已交付。
 - [Univer / GenOffice 实际验证](technical/univer-office-validation-20261013.md)：三格式样本往返、Chrome/WebKit 编辑与保存限制；GenOffice 无水印 PPT 探针与同样本 Word/Excel 对比。
 - [Markdown 选型与验证](technical/markdown-integration-candidate-research-20261013.md)：复用 GFM 预览、源码编辑方案、源字节和资源保留边界。
