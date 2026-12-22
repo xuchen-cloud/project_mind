@@ -122,7 +122,7 @@ test('approval is a snapshot; a delayed asset cannot initialize under a new sess
 })
 
 test('unsafe paths cannot enter an otherwise trusted resource inventory', async () => {
-  for (const reference of ['https://evil.test/icon.png', '//evil.test/icon.png', '/plugins/%2e%2e/secret', '/plugins/%2e%2e%2fsecret', '/plugins/%5csecret', '/plugins/%00secret']) {
+  for (const reference of ['https://evil.test/icon.png', '//evil.test/icon.png', '/plugins/%2e%2e/secret', '/plugins/%2e%2e%2fsecret', '/plugins/%5csecret', '/plugins/%00secret', 'plugins/??../secret&rev=a', 'plugins/??%2e%2e%2fsecret&rev=a']) {
     const f = fixture({ resources: [{ ...asset, reference }] })
     await assert.rejects(createPluginAdmission(f.options), /resource/)
     assert.deepEqual(f.reads, [])

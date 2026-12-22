@@ -10,7 +10,7 @@ const scopeKeys = ['workspaceId', 'projectId', 'sessionId', 'generation']
 function validReference(reference) {
   if (typeof reference !== 'string' || !(reference.startsWith('/') || reference.startsWith('plugins/')) || reference.startsWith('//') || /[\\#\s]/.test(reference)) return false
   try {
-    return reference.split('?')[0].split('/').every(part => {
+    return reference.split(/[/?&,]/).every(part => {
       const decoded = decodeURIComponent(part)
       return decoded !== '.' && decoded !== '..' && !/[\/\\\x00-\x1f]/.test(decoded)
     })
