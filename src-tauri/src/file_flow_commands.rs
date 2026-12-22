@@ -237,6 +237,27 @@ fn drop_owner(target: &DropTarget) -> Option<i64> {
 }
 
 #[tauri::command]
+pub(crate) async fn file_history_export(
+    caller: Webview,
+    state: tauri::State<'_, AppState>,
+    binding: WorkspaceBinding,
+    input: crate::db::file_history_export::FileHistoryExport,
+) -> AgentResult<String> {
+    let owner = crate::db::file_scope::owner(&input.object.scope);
+    caller_scope(&caller, owner)?;
+    native_task(
+        state.app_handle.clone(),
+        binding,
+        format!("history-export:{:032x}", rand::random::<u128>()),
+        move |db, binding, id| {
+            let request = gui_request(binding, id, &[owner], &["source.read"])?;
+            db.file_history_export(&request, binding, &input)
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn file_move_plan(
     caller: Webview,
     state: tauri::State<'_, AppState>,

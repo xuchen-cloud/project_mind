@@ -2071,9 +2071,14 @@ impl Database {
                         "UPDATE document_versions SET name=?1,managed_path=?2 WHERE document_id=?3 AND version_number=?4",
                         params![super::versioned_file_name(&current.base_name, current.current_version_number), self.encode_path_ref(&archive), current.id, current.current_version_number],
                     ).map_err(io_error)?;
+                    let origin = match &journal.payload {
+                        CommitPayload::RegisteredRestore { .. } => "restore",
+                        CommitPayload::NativeDrop { .. } => "drop",
+                        _ => "update",
+                    };
                     tx.execute(
-                        "INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at) VALUES (?1,?2,?3,?4,?5,?6)",
-                        params![current.id, next_version, next_name, journal.source_path_ref, self.encode_path_ref(&next), stamp],
+                        "INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                        params![current.id, next_version, next_name, journal.source_path_ref, self.encode_path_ref(&next), stamp, origin],
                     ).map_err(io_error)?;
                     let version_id = tx.last_insert_rowid();
                     tx.execute(

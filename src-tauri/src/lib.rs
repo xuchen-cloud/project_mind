@@ -1929,6 +1929,7 @@ pub fn run() {
             overview_commands::agent_overview_correction_delete,
             file_flow_commands::file_owner_move_baseline,
             file_flow_commands::file_owner_move,
+            file_flow_commands::file_history_export,
             file_flow_commands::file_move_plan,
             file_flow_commands::file_move_reviewed,
             file_flow_commands::file_drop_recover_interrupted,

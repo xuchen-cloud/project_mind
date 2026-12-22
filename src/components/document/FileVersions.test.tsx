@@ -1,12 +1,14 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import FileVersions from "./FileVersions";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
+import { exportFileHistory } from "../../services/fileHistoryApi";
 import { desktopApi } from "../../services/desktopApi";
 import { AgentApiError } from "../../services/agentApi";
 import type { FileSourcePage, FileVersionPage } from "../../lib/file-types";
 vi.mock("../../services/fileDocumentApi", () => ({ fileDocumentApi: { versionsList: vi.fn(), sourceRead: vi.fn(), restore: vi.fn() } }));
-vi.mock("../../services/desktopApi", () => ({ desktopApi: { confirm: vi.fn() } }));
+vi.mock("../../services/desktopApi", () => ({ desktopApi: { confirm: vi.fn(), saveFile: vi.fn() } }));
+vi.mock("../../services/fileHistoryApi", () => ({ exportFileHistory: vi.fn() }));
 const binding = { workspaceId: "w", generation: "g" };
 const object = { workspaceId: "w", scope: { kind: "project" as const, projectId: 2 }, kind: "file" as const, id: "7" };
 const latest = { id: "10", versionNumber: 3, name: "notes.txt", createdAt: "2026-10-08T10:00:00Z", contentHash: "head", isCurrent: true };
@@ -19,6 +21,8 @@ beforeEach(() => {
   vi.mocked(fileDocumentApi.versionsList).mockResolvedValue(page);
   vi.mocked(fileDocumentApi.sourceRead).mockResolvedValue(source());
   vi.mocked(desktopApi.confirm).mockResolvedValue(true);
+  vi.mocked(desktopApi.saveFile).mockResolvedValue("/exports/notes-v2.txt");
+  vi.mocked(exportFileHistory).mockResolvedValue("/exports/notes-v2.txt");
   vi.mocked(fileDocumentApi.restore).mockResolvedValue({ receipt: { documentId: 7, versionNumber: 4, contentHash: "old", noChange: false }, versionPath: null });
 });
 async function selectOld() { fireEvent.click(await screen.findByRole("button", { name: /^查看 v2 / })); await screen.findByText("old common", { exact: false }); }
@@ -140,4 +144,60 @@ it("can retry failed history loading and clears the stale failure", async () => 
   fireEvent.click(screen.getByRole("button", { name: "重试读取历史" }));
   await screen.findByRole("button", { name: /^查看 v2/ });
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("exports only the selected immutable archive with a versioned original extension", async () => {
+  render(<FileVersions {...props} />);
+  expect(screen.getByRole("button", { name: "导出副本" })).toBeDisabled();
+  await selectOld();
+  fireEvent.click(screen.getByRole("button", { name: "导出副本" }));
+  await waitFor(() => expect(exportFileHistory).toHaveBeenCalledWith(binding, object, old, "/exports/notes-v2.txt"));
+  expect(desktopApi.saveFile).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "notes-v2.txt" }));
+  expect(fileDocumentApi.restore).not.toHaveBeenCalled();
+});
+it("cancels the save panel without writing and can retry an export failure", async () => {
+  vi.mocked(desktopApi.saveFile).mockResolvedValueOnce(null);
+  vi.mocked(exportFileHistory).mockRejectedValueOnce({code:"REVISION_CONFLICT",message:"目标已存在"});
+  render(<FileVersions {...props} />); await selectOld();
+  fireEvent.click(screen.getByRole("button", { name: "导出副本" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "导出副本" })).toBeEnabled());
+  expect(exportFileHistory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "导出副本" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("目标已存在");
+  fireEvent.click(screen.getByRole("button", { name: "重试导出副本" }));
+  await waitFor(() => expect(exportFileHistory).toHaveBeenCalledTimes(2));
+});
+it.each(["close", "cancel", "object"])("ignores a late save panel after %s", async mode => {
+  let choose!: (path: string | null) => void;
+  vi.mocked(desktopApi.saveFile).mockImplementationOnce(() => new Promise(resolve => { choose = resolve; }));
+  const panel = render(<FileVersions {...props} onClose={() => panel.unmount()} />); await selectOld();
+  fireEvent.click(screen.getByRole("button", { name: "导出副本" }));
+  if (mode === "close") fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  else if (mode === "cancel") fireEvent.click(screen.getByRole("button", { name: "取消导出" }));
+  else panel.rerender(<FileVersions {...props} object={{ ...object, id: "8" }} />);
+  await act(async () => choose("/exports/late.txt"));
+  expect(exportFileHistory).not.toHaveBeenCalled();
+});
+it("does not export an archive without a registered digest", async () => {
+  vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({ ...page, versions: [{ ...old, name: "old.pdf", contentHash: null }] });
+  render(<FileVersions {...props} mimeType="application/pdf" />);
+  fireEvent.click(await screen.findByRole("button", { name: /^查看 v2 / }));
+  expect(screen.getByRole("button", { name: "导出副本" })).toBeDisabled();
+});
+
+it.each([["import", "导入"], ["external", "外部登记"], ["working", "工作内容归档"], ["restore", "历史恢复"], ["drop", "拖入更新"], ["update", "文件更新"], [undefined, "来源未知"]] as const)("shows the recorded origin %s without inferring unknown origins", async (origin, label) => {
+  vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({ ...page, versions: [{ ...old, origin }] });
+  render(<FileVersions {...props} />); await selectOld();
+  expect(screen.getByText(`版本来源：${label}`)).toBeInTheDocument();
+});
+it("explains both archive ranges when full comparison exceeds its budget", async () => {
+  vi.mocked(fileDocumentApi.sourceRead).mockResolvedValueOnce(source()).mockResolvedValueOnce({ ...source(), complete: false, totalChars: 50000, nextCursor: "next" }).mockResolvedValueOnce(source(3));
+  render(<FileVersions {...props} />); await selectOld();
+  fireEvent.click(screen.getByRole("button", { name: "与最新归档版本比较" }));
+  const notice = await screen.findByRole("status");
+  expect(notice).toHaveTextContent("选中归档 v2");
+  expect(notice).toHaveTextContent("最新归档 v3");
+  expect(notice).toHaveTextContent("50000 字符");
+  expect(notice).toHaveTextContent("尚未比较全文");
+  expect(screen.queryByLabelText("新增行")).toBeNull();
 });

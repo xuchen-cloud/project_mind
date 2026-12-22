@@ -14,7 +14,7 @@ vi.mock('../../services/fileDocumentApi', () => ({fileDocumentApi:{versionsList:
 vi.mock('../../services/recordDocumentApi', () => ({recordDocumentApi:{bindingGet:vi.fn()}}));
 vi.mock('../../services/projectFileApi', () => ({projectFileApi:{resolve:vi.fn(), applications:vi.fn(), readBytes:vi.fn()}, fileBytes:vi.fn()}));
 vi.mock('../../services/fileWorkingApi', () => ({fileWorkingApi:{open:vi.fn(), close:vi.fn(), saveOffice:vi.fn(), saveText:vi.fn(), activity:vi.fn()}}));
-vi.mock('../../services/officeFileApi', () => ({officeFileApi:{inspect:vi.fn()}}));
+vi.mock('../../services/officeFileApi', () => ({officeFileApi:{inspectView:vi.fn()}}));
 // Only native I/O and the renderer-side MessagePort are controlled. The File
 // host, XlsxEditor and its bundled production frame bridge remain real.
 
@@ -40,7 +40,7 @@ beforeEach(() => {
   vi.mocked(fileWorkingApi.open).mockResolvedValue({...status, sessionId:'session2', name:'sample.xlsx', base64:'UEs=', format:'xlsx', model});
   vi.mocked(fileWorkingApi.activity).mockResolvedValue(status);
   vi.mocked(fileWorkingApi.close).mockResolvedValue();
-  vi.mocked(officeFileApi.inspect).mockResolvedValue({model} as never);
+  vi.mocked(officeFileApi.inspectView).mockResolvedValue({model} as never);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -81,7 +81,7 @@ it.each(['success','capture failure','save failure'])('waits for Office active-i
     }
   });
   if (outcome==='capture failure') {
-    await screen.findByText('输入法尚未完成', {selector:'.project-file-content > [role="alert"]'});
+    await screen.findByText('输入法尚未完成', {selector:'.project-file-content__notice > [role="alert"]'});
     expect(fileWorkingApi.saveOffice).not.toHaveBeenCalled();
   } else {
     await waitFor(() => expect(fileWorkingApi.saveOffice).toHaveBeenCalledWith(binding, expect.objectContaining({sessionId:'session2', expectedRevision:2, edits}), expect.any(String)));

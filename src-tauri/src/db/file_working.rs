@@ -941,7 +941,7 @@ impl Database {
             .filter(|v| *v <= u32::MAX as i64)
             .ok_or_else(|| error(ErrorCode::BudgetExceeded, "File version exhausted"))?;
         let timestamp = super::now_iso();
-        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at) VALUES (?1,?2,?3,?4,?5,?6)",params![document.id,version,document.name,self.encode_path_ref(target),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
+        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,'working')",params![document.id,version,document.name,self.encode_path_ref(target),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
         let version_id = tx.last_insert_rowid();
         tx.execute("INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)",params![version_id,state.hash]).map_err(io)?;
         let changed=tx.execute("UPDATE documents SET current_version_number=?1,version_count=version_count+1,updated_at=?2 WHERE id=?3 AND current_version_number=?4",params![version,timestamp,document.id,document.current_version_number]).map_err(io)?;
@@ -1351,7 +1351,7 @@ impl Database {
             .filter(|v| *v <= u32::MAX as i64)
             .ok_or_else(|| error(ErrorCode::BudgetExceeded, "File version exhausted"))?;
         let timestamp = super::now_iso();
-        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at) VALUES (?1,?2,?3,?4,?5,?6)", params![document.id,version,document.name,self.encode_path_ref(Path::new(&document.managed_path)),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
+        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,'working')", params![document.id,version,document.name,self.encode_path_ref(Path::new(&document.managed_path)),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
         tx.execute("INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)", params![tx.last_insert_rowid(),state.hash]).map_err(io)?;
         if tx.execute("UPDATE documents SET current_version_number=?1,version_count=version_count+1,updated_at=?2 WHERE id=?3 AND current_version_number=?4",params![version,timestamp,document.id,input.expected_version_number]).map_err(io)? != 1 { return Err(error(ErrorCode::RevisionConflict, "History changed before recovery archive")); }
         state.pending = false;

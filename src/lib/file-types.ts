@@ -42,6 +42,7 @@ export interface ProjectDirectoryScanResult {
 }
 
 export interface FileVersionMetadata {
+  origin?: "import" | "external" | "working" | "restore" | "drop" | "update" | null;
   id: string;
   versionNumber: number;
   name: string;
