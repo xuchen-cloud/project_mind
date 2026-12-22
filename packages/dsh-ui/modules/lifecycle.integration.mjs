@@ -43,6 +43,7 @@ const projectGraph = (graph) => ({
 
 test(
   "real Host installs, runs and removes a trusted official module without rebuilding Mind",
+  { timeout: 60000 },
   async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "mind-module-"));
     const project = {
@@ -504,5 +505,4 @@ test(
       await rm(dir, { recursive: true, force: true });
     }
   },
-  { timeout: 60000 },
 );
