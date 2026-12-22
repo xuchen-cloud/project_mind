@@ -1,3 +1,4 @@
+import { LayoutDock } from "./LayoutNavigation";
 import { useTabIndicator } from "./useTabIndicator";
 import { ProjectHomeIcon } from "../home/HomeCover";
 import { useSearchResultsMotion } from "../../hooks/useSearchResultsMotion";
@@ -39,6 +40,7 @@ import "../../ui/tab-strip.css";
 import { measureTabLabels } from "../../ui/tab-strip";
 
 interface WorkspaceTopBarProps {
+  dock?: { onHide: () => void; onShowProjects: () => void };
   homePanels?: { rightWidth?: number; leftWidth: number; workspaceName: string; leftOpen: boolean; rightOpen: boolean; toggleLeft: () => void; toggleRight: () => void };
   projects: ProjectListItem[];
   activeProjectId: number | null;
@@ -77,6 +79,7 @@ export function shouldDetachProjectTabRelease(input: {
 }
 
 export function WorkspaceTopBar({
+  dock,
   homePanels,
   projects,
   activeProjectId,
@@ -301,8 +304,25 @@ export function WorkspaceTopBar({
         )
       : null;
 
-    const searchMotionRef = useRef<HTMLDivElement>(null);
+  const searchMotionRef = useRef<HTMLDivElement>(null);
   useSearchResultsMotion(searchMotionRef, `${searchInput}:${searching}:${searchResults.map(result => `${result.kind}:${result.id}`).join(",")}`);
+  if (dock) return <div className="layout-dock-host" ref={tabListRef}>
+    <LayoutDock {...dock} projects={projects} activeProjectId={activeProjectId}
+      onOpenProject={onOpenProject} onPrefetchProject={onPrefetchProject}
+      onOpenWorkspace={onOpenWorkspace} onOpenSettings={onOpenSettings}
+      draggingProjectId={draggingProjectId}
+      onProjectPointerDown={(projectId, event) => {
+        if (dragEnabled && event.button === 0) dragStateRef.current = {
+          projectId, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dragging: false,
+        };
+      }}
+      onProjectContextMenu={(projectId, event) => {
+        if (!onDetachProject) return;
+        event.preventDefault();
+        setProjectTabContextMenu({ projectId, x: event.clientX, y: event.clientY });
+      }} />
+    {projectTabContextMenuPortal}
+  </div>;
   return (
     <header data-tauri-drag-region style={homePanels?.leftOpen ? { "--home-navigation-width": `${homePanels.leftWidth}px` } as CSSProperties : undefined} data-home-left-open={homePanels?.leftOpen || undefined} data-home-right-open={homePanels?.rightOpen || undefined} className="workspace-topbar sticky top-0 z-20 flex h-10 items-center justify-between gap-4 border-b border-border bg-bg/95 px-3 backdrop-blur-sm">
       {homePanels ? <div data-tauri-drag-region className="workspace-topbar__navigation">

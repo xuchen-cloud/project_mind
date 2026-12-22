@@ -1,4 +1,8 @@
-import { useRef, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
+import { useModernLayout } from "../../state/layout-mode";
+import { useDismissOnOutside } from "../../hooks/useDismissOnOutside";
+import { IconButton, PopoverPanel } from "../../ui/components";
+import { useId, useState, useRef, type ReactNode } from "react";
 import { HomeCover, HomeIdentityIcon, ProjectHomeIcon } from "./HomeCover";
 import { useHomeHeadingMotion } from "./useHomeHeadingMotion";
 
@@ -23,4 +27,35 @@ export function HomeRecordHeader({ identityKey, scopeName, title, projectRoot, s
       </div>
     </section>
   </>;
+}
+
+export function RecordPageActions({ children }: { children: ReactNode }) {
+  const modern = useModernLayout();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const group = useDismissOnOutside<HTMLDivElement>({ enabled: modern && open, onDismiss: () => setOpen(false) });
+  if (!modern) return <>{children}</>;
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+  return <div className="record-page-actions" ref={group} onKeyDown={event => {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  }}>
+    <IconButton ref={trigger} aria-label="记录操作" title="记录操作" aria-expanded={open}
+      aria-controls={id} onClick={() => setOpen(!open)}>
+      <Ellipsis size={16} />
+    </IconButton>
+    <PopoverPanel id={id} role="group" aria-label="记录操作" className="record-page-actions__panel" hidden={!open}
+      onClick={event => {
+        if (event.target instanceof Element && event.target.closest("button") && event.currentTarget.contains(event.target)) close();
+      }}>
+      {children}
+    </PopoverPanel>
+  </div>;
 }

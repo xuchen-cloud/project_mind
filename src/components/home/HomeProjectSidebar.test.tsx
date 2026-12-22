@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { useLayoutMode } from "../../state/layout-mode";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -18,7 +20,7 @@ vi.mock("../../services/projectMindApi", () => ({ projectMindApi: {
 vi.mock("./ProjectSidebarSessions", () => ({ ProjectSidebarSessions: ({ query, activeSessionId }: { query: string; activeSessionId?: string | null }) => <section aria-label="项目会话" data-active-session={activeSessionId}><span>会话</span><div role="region" aria-label="项目会话列表">{!query || "交付讨论".includes(query) ? "交付讨论" : "没有匹配的会话"}</div></section> }));
 vi.mock("./HomeProjectFiles", () => ({ HomeProjectFiles: ({ filter, activeFileId }: { filter: { query: string; tagId: number | null }; activeFileId?: number | null }) => <section aria-label="项目文件" data-active-file={activeFileId}><span>文件</span><div role="region" aria-label="项目文件列表">{filter.query}:{filter.tagId}</div></section> }));
 
-beforeEach(() => { localStorage.clear(); useListPinsStore.setState({ pins: {} }); useUiStore.setState(createUiStoreState()); useProjectContentStore.setState({ layouts: {} }); });
+beforeEach(() => { useLayoutMode.setState({ mode: "classic" }); localStorage.clear(); useListPinsStore.setState({ pins: {} }); useUiStore.setState(createUiStoreState()); useProjectContentStore.setState({ layouts: {} }); });
 function setup(voiceProps: Partial<ComponentProps<typeof HomeProjectSidebar>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(["workspace-status"], { currentWorkspace: { rootPath: "/workspace" } });
@@ -167,4 +169,48 @@ it("pins and unpins records from the context menu without edit callbacks", () =>
   fireEvent.contextMenu(within(list).getByTitle("记录 1"));
   fireEvent.click(screen.getByRole("menuitem", { name: "取消置顶" }));
   expect(within(list).getAllByRole("button")[0]).toHaveAttribute("title", "记录 12");
+});
+
+it("modern navigation shows one directory tab and preserves the mounted files tree", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  const { onOpenProject } = setup();
+  fireEvent.click(screen.getByRole("button", { name: "筛选目录" }));
+  await screen.findByRole("button", { name: "#交付" });
+  expect(screen.getByRole("tab", { name: "记录" })).toHaveAttribute("aria-selected", "true");
+  const files = screen.getByRole("region", { name: "项目文件列表", hidden: true });
+  expect(files).not.toBeVisible();
+  expect(screen.queryByRole("region", { name: "项目会话列表" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "NoriMind · 我的工作区" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("tab", { name: "文件" }));
+  expect(files).toBeVisible();
+  expect(screen.queryByRole("region", { name: "项目记录列表" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("tab", { name: "记录" }));
+  expect(screen.getByRole("region", { name: "项目文件列表", hidden: true })).toBe(files);
+  fireEvent.click(screen.getByRole("button", { name: "Alpha" }));
+  expect(onOpenProject).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "收起项目侧边栏" }));
+  expect(files).not.toBeVisible();
+  expect(screen.queryByRole("button", { name: "展开项目侧边栏" })).not.toBeInTheDocument();
+  act(() => useUiStore.getState().toggleProjectSidebarCollapsed());
+  expect(screen.getByRole("region", { name: "项目文件列表", hidden: true })).toBe(files);
+  act(() => useLayoutMode.getState().choose("classic"));
+  expect(screen.getByRole("region", { name: "项目文件列表" })).toBe(files);
+  expect(screen.getByRole("textbox", { name: "搜索项目内容" })).toBeVisible();
+  act(() => useLayoutMode.getState().choose("modern"));
+  expect(screen.getByRole("region", { name: "项目文件列表", hidden: true })).toBe(files);
+});
+it("keeps modern filters tucked away and exposes project switching", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  const onShowProjects = vi.fn();
+  setup({onShowProjects});
+  expect(screen.queryByRole("textbox",{name:"筛选目录"})).toBeNull();
+  expect(screen.getByRole("tab",{name:"记录"})).toHaveAttribute("aria-selected","true");
+  fireEvent.click(screen.getByRole("button",{name:"切换项目"}));
+  expect(onShowProjects).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button",{name:"筛选目录"}));
+  fireEvent.change(screen.getByRole("textbox",{name:"筛选目录"}),{target:{value:"交付"}});
+  fireEvent.click(screen.getByRole("button",{name:"筛选目录（已启用）"}));
+  expect(screen.queryByRole("textbox",{name:"筛选目录"})).toBeNull();
+  expect(screen.getByRole("button",{name:"筛选目录（已启用）"})).toHaveAttribute("aria-expanded","false");
+  expect(screen.queryByRole("group",{name:"正文字号"})).toBeNull();
 });

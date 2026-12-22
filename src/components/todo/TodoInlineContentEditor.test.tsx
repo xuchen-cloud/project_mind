@@ -15,6 +15,41 @@ function render(ui: ReactElement) {
 }
 
 describe("TodoInlineContentEditor", () => {
+  it("keeps sentence mentions in place and separates the progress toggle from title editing", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn(), contact = vi.fn().mockResolvedValue(true);
+    const view = render(<TodoInlineContentEditor editable onSave={vi.fn()} onOpenContactMention={contact}
+      value="请 @[contact:1|林岚] 把方案交给 @[contact:2|方宁]" dueDate="2027-03-15"
+      progress={{finished: 5, total: 5, expanded: false, onToggle}} />);
+    const meta = view.container.querySelector(".todo-task-meta")!;
+    expect(view.container.querySelectorAll("a")).toHaveLength(2);
+    expect(meta.querySelectorAll(".todo-contact-avatar")).toHaveLength(1);
+    expect(meta.querySelector("time")).toHaveTextContent("3月15日");
+    expect(view.container.querySelector(".todo-inline-content > span")).toHaveTextContent("请 @林岚 把方案交给");
+    await user.click(meta.querySelector("a")!);
+    expect(contact).toHaveBeenCalledWith({contactId: 2, label: "方宁"});
+    await user.click(screen.getByRole("button", {name: /已完成 5 \/ 5/}));
+    await user.keyboard("{Enter}");
+    expect(onToggle).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await user.click(view.container.querySelector(".todo-inline-content > span")!);
+    expect(screen.getByRole("textbox")).toBeVisible();
+  });
+
+  it("moves consecutive trailing mentions together and keeps mentions inside sentences inline", () => {
+    const props = { editable: true, onSave: vi.fn(), progress: { finished: 0, total: 0, expanded: false, onToggle: vi.fn() } };
+    const { container } = render(<>
+      <TodoInlineContentEditor {...props} value="复核跨店退款权限 @[contact:2|方宁] @[contact:3|陈星]" />
+      <TodoInlineContentEditor {...props} value="请 @[contact:1|林岚] 回复" />
+    </>);
+    const [trailing, inline] = container.querySelectorAll(".todo-inline-content");
+    expect(trailing.querySelectorAll(".todo-task-meta a")).toHaveLength(2);
+    expect(trailing.querySelector("span:first-child")).toHaveTextContent(/^复核跨店退款权限$/);
+    expect(inline.querySelector(".todo-task-meta")).toBeNull();
+    expect(inline.querySelectorAll("a")).toHaveLength(1);
+    expect(inline).toHaveTextContent("请 @林岚 回复");
+  });
+
   it("releases pending hashtag text on confirmation and shows later remote changes", async () => {
     const user = userEvent.setup();
     let resolveSave!: () => void;

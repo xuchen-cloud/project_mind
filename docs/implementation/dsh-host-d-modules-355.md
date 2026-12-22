@@ -36,7 +36,7 @@ JSDOM 独立 Window 使用 outside-only 执行，未暴露 process、Tauri、fet
 完整定向命令：
 
 ```sh
-PATH=/private/tmp/node-v24.24.0-darwin-arm64/bin:$PATH node --test packages/dsh-ui/modules/client.test.mjs packages/dsh-ui/modules/admission.test.mjs packages/dsh-ui/modules/lifecycle.integration.mjs
+node --test packages/dsh-ui/modules/client.test.mjs packages/dsh-ui/modules/admission.test.mjs packages/dsh-ui/modules/lifecycle.integration.mjs
 node scripts/check-ui-standards.mjs
 git diff --check
 ```

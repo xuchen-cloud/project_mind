@@ -63,6 +63,8 @@
     "@lexical/text": "0.49.0",
     "@lexical/utils": "0.49.0",
     "@project-mind/dsh-ui": "file:packages/dsh-ui",
+    "@radix-ui/react-tabs": "1.2.6",
+    "@radix-ui/react-toggle-group": "1.2.6",
     "@shikijs/langs": "4.3.1",
     "@tailwindcss/vite": "^4.2.2",
     "@tanstack/react-query": "^5.95.2",

@@ -6,6 +6,44 @@ import { describe, expect, it, vi } from "vitest";
 import { SidebarFilters, SidebarTabs } from "./SidebarChoiceGroup";
 
 describe("SidebarTabs", () => {
+  it("sends one change per pointer selection in the directory", async () => {
+    const user = userEvent.setup();
+    const changed = vi.fn();
+    function Directory() {
+      const [value, setValue] = useState("records");
+      return <SidebarTabs appearance="directory" ariaLabel="目录" value={value}
+        options={[{ value: "records", label: "记录" }, { value: "files", label: "文件" }]}
+        onValueChange={next => { setValue(next); changed(next); }} />;
+    }
+    render(<Directory />);
+    await user.click(screen.getByRole("tab", { name: "文件" }));
+    expect(changed.mock.calls).toEqual([["files"]]);
+  });
+
+  it("connects directory tabs to panels and supports keyboard selection", async () => {
+    const user = userEvent.setup();
+    function Directory() {
+      const [value, setValue] = useState("records");
+      return <SidebarTabs appearance="directory" ariaLabel="目录" value={value} onValueChange={setValue} options={[
+        { value: "records", label: "记录", id: "records-tab", controls: "records-panel" },
+        { value: "files", label: "文件", id: "files-tab", controls: "files-panel" },
+      ]} />;
+    }
+    render(<Directory />);
+    const records = screen.getByRole("tab", { name: "记录" });
+    const files = screen.getByRole("tab", { name: "文件" });
+    expect(records).toHaveAttribute("aria-controls", "records-panel");
+    expect(files).toHaveAttribute("aria-controls", "files-panel");
+    records.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(files).toHaveFocus();
+    expect(files).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Home}");
+    expect(records).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(files).toHaveFocus();
+  });
+
   it("exposes the selected view as the only tab in the roving tab stop", () => {
     render(
       <SidebarTabs

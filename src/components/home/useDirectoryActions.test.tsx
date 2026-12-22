@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
+import { fileViewPreferences } from "./file-view-state";
 import { ProjectDirectoryBrowser } from "./ProjectDirectoryBrowser";
 import { projectDirectoryQueryKey } from "../../lib/project-directory-query";
 
@@ -12,6 +13,7 @@ const binding = { workspaceId: "w", generation: "g" };
 const prepared = { token: "before", identityToken: "physical-dir", relativePath: "folder", files: [{ fileId: 2, revision: 3 }] };
 beforeEach(() => {
   vi.resetAllMocks();
+  fileViewPreferences.write(JSON.stringify(["/workspace", "/root", 7]), { expanded: [] });
   api.binding.mockResolvedValue(binding);
   api.list.mockResolvedValue([{ name: "folder", relativePath: "folder", kind: "directory", bytes: 0 }]);
   api.prepare.mockResolvedValue(prepared);

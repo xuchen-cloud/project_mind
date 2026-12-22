@@ -8,6 +8,8 @@ import { TodoProgressTextEditor } from "./TodoProgressTextEditor";
 import { useMotionPresence } from "../../hooks/useMotionPresence";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ActionContextMenu } from "../../ui/components/ActionContextMenu";
+import { createPortal } from "react-dom";
 import { Archive, Check, ChevronDown, FolderKanban, ListTodo, SlidersHorizontal, Pin, PinOff, Plus, X } from "lucide-react";
 
 import {
@@ -143,6 +145,9 @@ export function TodoRail({
 }: TodoRailProps) {
   const queryClient = useQueryClient();
   const hosted = useContext(RightSidebarHostedContext);
+  const modern = !!hosted?.closeAction;
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const [options, setOptions] = useState<{ x: number; y: number } | null>(null);
   const {
     todoRailCollapsed,
     todoRailMode,
@@ -155,6 +160,9 @@ export function TodoRail({
     todoRailSortMode: sortMode,
     setTodoRailSortMode: setSortMode,
   } = useUiStore();
+  useEffect(() => {
+    if (todoRailCollapsed || !modern) setOptions(null);
+  }, [todoRailCollapsed, modern]);
   const draftStorageKey = buildTodoComposerDraftStorageKey(projectId);
   const railRef = useRef<HTMLElement | null>(null);
   const listScrollRef = useTodoListMotion();
@@ -873,7 +881,7 @@ export function TodoRail({
                   event.currentTarget.blur();
                   onViewModeChange?.(nextViewMode);
                 }}>
-                <option value="current-project">当前项目</option>
+                <option value="current-project">{modern && hosted?.projectName || "当前项目"}</option>
                 <option value="workspace">工作区</option>
               </select>
               <ChevronDown size={12} aria-hidden="true" />
@@ -881,6 +889,23 @@ export function TodoRail({
           ) : scopeLabel ? <span className="todo-rail__scope">{scopeLabel}</span> : null}
         </div>
         <div className="todo-rail__header-actions flex shrink-0 items-center">
+          {modern ? <>
+            <IconButton ref={optionsButton} aria-label="待办选项" title="待办选项" aria-haspopup="menu" aria-expanded={!!options}
+              onClick={event => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setOptions({ x: rect.left, y: rect.bottom });
+              }}><SlidersHorizontal size={16} /></IconButton>
+            {options && !todoRailCollapsed && createPortal(<ActionContextMenu {...options} ariaLabel="待办选项"
+              onClose={() => { setOptions(null); optionsButton.current?.focus(); }} actions={[
+                { label: tab === "finished" ? "返回未完成" : "查看已完成", icon: Archive,
+                  onSelect: () => setTab(tab === "unfinished" ? "finished" : "unfinished") },
+                { label: "按时间排序", selected: sortMode === "time", onSelect: () => setSortMode("time") },
+                { label: "按优先级排序", selected: sortMode === "priority", onSelect: () => setSortMode("priority") },
+                { label: todoRailMode === "pinned" ? "取消固定右侧栏" : "固定右侧栏",
+                  icon: todoRailMode === "pinned" ? PinOff : Pin,
+                  onSelect: () => setTodoRailMode(todoRailMode === "pinned" ? "floating" : "pinned") },
+              ]} />, document.body)}
+          </> : <>
           <IconButton
             type="button" size="sm" variant="ghost" className="todo-rail__archive"
             aria-label={tab === "finished" ? "返回未完成" : "查看已完成"}
@@ -908,6 +933,7 @@ export function TodoRail({
             onClick={() => setTodoRailMode(todoRailMode === "pinned" ? "floating" : "pinned")}>
             {todoRailMode === "pinned" ? <PinOff size={14} /> : <Pin size={14} />}
           </IconButton> : null}
+          </>}
           <IconButton
             ref={addTodoButtonRef}
             type="button"
@@ -919,6 +945,7 @@ export function TodoRail({
           >
             <Plus size={16} />
           </IconButton>
+          {hosted?.closeAction}
         </div>
       </div>
 

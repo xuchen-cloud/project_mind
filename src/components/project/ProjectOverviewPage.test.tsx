@@ -1,3 +1,4 @@
+import { useLayoutMode } from "../../state/layout-mode";
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: async () => ({ workspaceId: "fixture-workspace", generation: "open-1" }) } }));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -243,6 +244,7 @@ vi.mock("../../hooks/useDocumentImportFlow", () => ({
 
 describe("ProjectOverviewPage", () => {
   beforeEach(() => {
+    useLayoutMode.setState({ mode: "classic" });
     useUiStore.setState(createUiStoreState());
     useListPinsStore.setState({ pins: {} });
     noteImageAssetMocks.externalizeEmbeddedImageDataUrls.mockClear();
@@ -258,6 +260,30 @@ describe("ProjectOverviewPage", () => {
       configurable: true,
       value: scrollToMock,
     });
+  });
+
+  it("preserves the quick-note editor node and draft when collapsing and switching layouts", async () => {
+    useLayoutMode.setState({ mode: "modern" });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = projectPageWithTaglessRecord();
+    queryClient.setQueryData(queryKeys.projects.all, [page.project]);
+    queryClient.setQueryData(queryKeys.projectPage(1), page);
+    queryClient.setQueryData(queryKeys.projectTags.project(1), { tags: [] });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={["/projects/1"]}>
+      <Routes><Route path="/projects/:projectId" element={<ProjectOverviewPage />} /></Routes>
+    </MemoryRouter></QueryClientProvider>);
+    const history = screen.getByTestId("project-overview-body-history");
+    expect(history).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "查看全部" }));
+    expect(history).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "速记" }));
+    const editor = screen.getByRole("textbox", { name: "记下一个想法，或粘贴需要整理的内容…" });
+    fireEvent.change(editor, { target: { value: "保留草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "收起速记" }));
+    expect(editor).not.toBeVisible();
+    act(() => useLayoutMode.setState({ mode: "classic" }));
+    expect(screen.getByRole("textbox", { name: "记下一个想法，或粘贴需要整理的内容…" })).toBe(editor);
+    expect(editor).toHaveValue("保留草稿");
   });
 
   it("shares main project card pins with the scoped preferences and restores order on unpin", async () => {

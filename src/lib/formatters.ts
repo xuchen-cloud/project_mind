@@ -1,5 +1,28 @@
 import type { DocumentRecord, TodoRecord } from "./types";
 
+const homeDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+const homeTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+export function formatHomeDate(value: string | number, withTime = false) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return withTime ? `${homeDate.format(date)} ${homeTime.format(date)}` : homeDate.format(date);
+}
+
+const monthAndDay = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });
+
+export function formatRecentTime(value: string | number, now = new Date()) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const elapsed = now.getTime() - date.getTime();
+  if (elapsed >= 0 && elapsed < 60_000) return "刚刚";
+  if (date.toDateString() === now.toDateString()) return `今天 ${homeTime.format(date)}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return `昨天 ${homeTime.format(date)}`;
+  return date.getFullYear() === now.getFullYear() ? monthAndDay.format(date) : homeDate.format(date);
+}
+
 export function formatDateTime(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
     month: "short",

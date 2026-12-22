@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { LayoutChromeContext } from "../layout/LayoutNavigation";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, Columns2, Home, Merge, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, Columns2, FileText, Sheet, Home, Merge, X } from "lucide-react";
 import { AiChatIcon, RecordIcon } from "../icons/ContentTypeIcon";
+import { ActionContextMenu } from "../../ui/components";
 import { TabStripScroll } from "../../ui/components/TabStripScroll";
 import "../../ui/tab-strip.css";
 import { measureTabLabels } from "../../ui/tab-strip";
@@ -68,8 +70,8 @@ function tabTypeLabel(tab: ContentTab): string {
   if (["js", "ts", "tsx", "jsx", "json", "py", "rs", "html", "css"].includes(extension ?? "")) return "代码文件";
   return extension ? `${extension.toUpperCase()} 文件` : "文件";
 }
-function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, startDrag, dragZones, shown, moving }: {
-  pane: ContentPane; layout: ProjectContentLayout; scope: ContentScope; shown: boolean;
+function TabBar({ pane, layout, compact, onSelect, onOverview, onClose, scope, dragging, startDrag, dragZones, shown, moving }: {
+  pane: ContentPane; layout: ProjectContentLayout; scope: ContentScope; shown: boolean; compact: boolean;
   dragging: string | null; startDrag: (event: React.PointerEvent<HTMLElement>, id: string) => void;
   dragZones: Map<PaneId, TabDragZone>;
   onSelect: (paneId: PaneId, tabId: string) => void;
@@ -86,6 +88,22 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
   const scrollFrame = useRef<number | null>(null);
   const sessionRuns = useAgentPanelStore(state => state.workspaceRoot
     ? state.sessionsByProject[dshProjectRunKey(state.workspaceRoot, scope.projectId)] : undefined);
+  const naturalWidth = !!useContext(LayoutChromeContext);
+  const showPicker = naturalWidth && shown && !dragging && pane.tabIds.length > 1;
+  const collapsed = compact && showPicker;
+  const sideLabel = pane.id === "left" ? "左栏" : "右栏";
+  const pickerLabel = collapsed ? `查看${sideLabel}其余 ${pane.tabIds.length - 1} 个标签`
+    : layout.panes.length > 1 ? `查看${sideLabel}所有标签` : "查看所有标签";
+  const primaryId = pane.selectedTabId ?? pane.tabIds[0];
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setMenu(null); }, [collapsed, showPicker]);
+  function activate(id: string) {
+    onSelect(pane.id, id);
+    const focus = () => document.getElementById(`content-tab-${id}`)?.focus();
+    if (collapsed) requestAnimationFrame(focus);
+    else focus();
+  }
   function measure(labels = false) {
     const node = viewport.current;
     if (!node) return;
@@ -94,7 +112,7 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
     const distance = Math.min(64, max / 2);
     const next = { left: distance ? Math.min(1, position / distance) : 0, right: distance ? Math.min(1, (max - position) / distance) : 0 };
     setEdges(previous => previous.left === next.left && previous.right === next.right ? previous : next);
-    if (labels) measureTabLabels(content.current);
+    if (labels && !naturalWidth) measureTabLabels(content.current);
   }
   function revealSelected() {
     const node = viewport.current;
@@ -140,6 +158,11 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
   }, [dragging]);
   useEffect(() => stopAutoScroll, []);
   useLayoutEffect(() => {
+    if (naturalWidth && content.current) {
+      content.current.style.removeProperty("--tab-standard-width");
+      content.current.querySelectorAll<HTMLElement>(".compact-tab").forEach(tab => tab.style.removeProperty("width"));
+      content.current.querySelectorAll("[data-clipped]").forEach(label => label.removeAttribute("data-clipped"));
+    }
     const update = () => { measure(true); revealSelected(); };
     update();
     if (typeof ResizeObserver === "undefined") return;
@@ -147,7 +170,7 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
     if (viewport.current) observer.observe(viewport.current);
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
-  }, [pane.selectedTabId, shown]);
+  }, [pane.selectedTabId, shown, naturalWidth]);
   useLayoutEffect(() => { measure(true); revealSelected(); }, [memberKey]);
   useLayoutEffect(() => measure(true), [layout.tabs]);
   useEffect(() => {
@@ -201,7 +224,7 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
     tabRects.current = next;
     return () => animations.forEach(animation => animation.cancel());
   }, [memberKey]);
-  return <div className="project-content__tab-frame tab-strip-frame" data-drop-empty={landing && !pane.tabIds.length || undefined}
+  return <><div className="project-content__tab-frame tab-strip-frame" data-drop-empty={landing && !pane.tabIds.length || undefined}
     style={{ "--tab-fade-left": edges.left, "--tab-fade-right": edges.right } as CSSProperties}>
     <div ref={viewport} className="project-content__tab-scroll tab-strip-viewport" onScroll={() => {
       measure();
@@ -211,8 +234,9 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
         {pane.tabIds.map((id, index) => {
           const tab = layout.tabs.find(item => item.id === id)!;
           const type = tabTypeLabel(tab);
+          const DocumentIcon = type === "表格文件" ? Sheet : FileText;
           const running = tab.object.kind === "session" && sessionRuns?.[String(tab.object.id)] === true;
-          return <div key={id} className="project-content__tab compact-tab" data-tab-id={id} data-selected={pane.selectedTabId === id || undefined}
+          return <div key={id} className="project-content__tab compact-tab" hidden={collapsed && id !== primaryId} data-tab-id={id} data-selected={pane.selectedTabId === id || undefined}
             data-running={running || undefined} data-dragging={dragging === id || undefined} data-drop={landing?.id === id ? landing.edge : undefined}
             onClick={event => { if (!(event.target instanceof Element && event.target.closest(".compact-tab__close"))) onSelect(pane.id, id); }}
             onPointerDown={event => { if (!(event.target instanceof Element && event.target.closest(".compact-tab__close"))) startDrag(event, id); }}
@@ -240,9 +264,9 @@ Alt+Shift+←/→ 排序；Ctrl+Alt+Shift+←/→ 移到对应栏`}
                   event.preventDefault(); onOverview(); document.getElementById(`content-home-${scope.projectId}`)?.focus(); return;
                 }
                 const next = event.key === "ArrowRight" ? (index + 1) % pane.tabIds.length : event.key === "ArrowLeft" ? (index - 1 + pane.tabIds.length) % pane.tabIds.length : event.key === "Home" ? 0 : event.key === "End" ? pane.tabIds.length - 1 : null;
-                if (next !== null) { event.preventDefault(); const nextId = pane.tabIds[next]; onSelect(pane.id, nextId); document.getElementById(`content-tab-${nextId}`)?.focus(); }
+                if (next !== null) { event.preventDefault(); const nextId = pane.tabIds[next]; activate(nextId); }
               }}>
-              {tab.object.kind === "file" ? <FileIcon name={tab.object.title} size={16} className="project-content__tab-icon" />
+              {tab.object.kind === "file" ? naturalWidth ? <DocumentIcon size={14} className="project-content__tab-icon" /> : <FileIcon name={tab.object.title} size={16} className="project-content__tab-icon" />
                 : tab.object.kind === "record" ? <RecordIcon size={16} isVoice={tab.object.isVoice} className="project-content__tab-icon" />
                 : <AiChatIcon size={16} className="project-content__tab-icon" />}
               {running ? <span className="project-content__running" role="status" aria-label="正在执行" /> : null}
@@ -257,7 +281,24 @@ Alt+Shift+←/→ 排序；Ctrl+Alt+Shift+←/→ 移到对应栏`}
       </div>
     </div>
     <TabStripScroll viewportRef={viewport} contentKey={memberKey} ariaLabel={`${pane.id === "left" ? "左" : "右"}栏标签滚动`} />
-  </div>;
+  </div>
+  {showPicker && <button type="button" ref={more} className="project-content__more" data-compact={collapsed || undefined}
+    aria-haspopup="menu" aria-expanded={!!menu} aria-label={pickerLabel} title={pickerLabel}
+    onClick={event => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      setMenu(menu ? null : { x: rect.left, y: rect.bottom });
+    }}>
+    {collapsed && `+${pane.tabIds.length - 1}`}<ChevronDown size={13} />
+  </button>}
+  {showPicker && menu && createPortal(<ActionContextMenu {...menu} ariaLabel={collapsed ? "其余标签" : "所有标签"}
+    onClose={() => { setMenu(null); more.current?.focus(); }}
+    actions={[{ type: "scroll-actions", maxVisibleItems: 8, actions: pane.tabIds.filter(id => !collapsed || id !== primaryId).map(id => ({
+      key: id,
+      selected: id === pane.selectedTabId,
+      label: layout.tabs.find(tab => tab.id === id)!.object.title,
+      onSelect: () => activate(id),
+    })) }]} />, document.body)}
+  </>;
 }
 
 /** Pages stay siblings with stable keys when their grid column changes. */
@@ -271,6 +312,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
   registerLeaveGuard?: (guard: (object?: MovingContentObject) => Promise<void>, lockObject: (object: MovingContentObject) => () => void, moved: (object: MovingContentObject, nativeSessionsClosed: boolean) => void) => () => void;
 }) {
   const root = useRef<HTMLElement>(null);
+  const chrome = useContext(LayoutChromeContext);
   const [contentWidth, setContentWidth] = useState(0);
   const [dragging, setDragging] = useState<string | null>(null);
   const dragZones = useRef(new Map<PaneId, TabDragZone>());
@@ -445,6 +487,14 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
     const finish = () => { node.removeEventListener("pointermove", move); node.removeEventListener("pointerup", finish); node.removeEventListener("pointercancel", finish); };
     node.addEventListener("pointermove", move); node.addEventListener("pointerup", finish); node.addEventListener("pointercancel", finish);
   }
+  const renderActions = (pane: ContentPane) => <div className="project-content__tab-actions">
+    {split && singlePane ? <button type="button" className="project-content__icon-button" aria-label="切换另一栏" title="切换另一栏"
+      onClick={() => useProjectContentStore.getState().focus(scope, pane.id === "left" ? "right" : "left")}><ArrowLeftRight size={15} /></button> : null}
+    {!split ? <button type="button" className="project-content__icon-button" aria-label="分栏" title="分栏：将当前 Tab 移到右栏"
+      onClick={() => useProjectContentStore.getState().split(scope)}><Columns2 size={16} strokeWidth={1.6} />{chrome && <span>分栏</span>}</button> : null}
+    {split && (chrome || pane.id === "right") ? <button type="button" className="project-content__icon-button" aria-label="合并分栏" title="合并分栏"
+      onClick={() => useProjectContentStore.getState().merge(scope)}><Merge size={16} strokeWidth={1.6} />{chrome && <span>合并</span>}</button> : null}
+  </div>;
   const overviewVisible = active && layout.panes[0].selectedTabId === null && (!singlePane || !split || layout.focusedPaneId === "left");
   return <section ref={root} className="project-content" aria-label={scope.projectId === null ? "工作区内容" : "项目内容"} data-split={split || undefined} data-narrow={narrow || undefined} data-dragging={dragging || undefined}
     onClickCapture={event => {
@@ -466,28 +516,30 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
         if (next === null) onOverview(); else onSelect(pane.id, next);
       }
     }}>
+      <div className="project-content__tab-row" data-tauri-drag-region={chrome ? true : undefined}>
+      {active && chrome?.start}
       {layout.panes.map((pane, index) => {
-        const shown = !singlePane || !split || pane.id === layout.focusedPaneId;
-        return <div key={pane.id} id={`content-pane-${pane.id}`} className="project-content__pane-tabs" data-focused={pane.id === layout.focusedPaneId || undefined} style={{ gridColumn: singlePane ? 1 : index + 1, gridRow: 1, display: shown ? undefined : "none" }}>
-          {pane.id === "left" ? <button type="button" id={`content-home-${scope.projectId}`} className="project-content__icon-button project-content__home" aria-label={scope.projectId === null ? "工作区首页" : "项目首页"} title={scope.projectId === null ? "工作区首页" : "项目首页"}
+        const shown = !!chrome || !singlePane || !split || pane.id === layout.focusedPaneId;
+        return <div key={pane.id} id={`content-pane-${pane.id}`} className="project-content__pane-tabs" data-tauri-drag-region={chrome ? true : undefined} data-focused={pane.id === layout.focusedPaneId || undefined} style={{ gridColumn: singlePane ? 1 : index + 1, gridRow: 1, display: shown ? undefined : "none" }}>
+          {pane.id === "left" && (!chrome || scope.projectId !== null || pane.tabIds.length > 0) ? <button type="button" id={`content-home-${scope.projectId}`} className="project-content__icon-button project-content__home" aria-label={scope.projectId === null ? "工作区首页" : "项目首页"} title={scope.projectId === null ? "工作区首页" : "项目首页"}
             aria-pressed={pane.selectedTabId === null} aria-controls={`content-home-page-${scope.projectId}`} onClick={onOverview}
             onKeyDown={event => {
               if ((event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "End") && pane.tabIds.length) {
                 const id = pane.tabIds[event.key === "ArrowRight" ? 0 : pane.tabIds.length - 1];
-                event.preventDefault(); onSelect(pane.id, id); document.getElementById(`content-tab-${id}`)?.focus();
+                event.preventDefault(); onSelect(pane.id, id);
+                const focus = () => document.getElementById(`content-tab-${id}`)?.focus();
+                if (chrome && narrow) requestAnimationFrame(focus);
+                else focus();
               }
             }}><Home size={16} strokeWidth={1.6} /></button> : null}
-          <TabBar pane={pane} layout={layout} scope={scope} onSelect={onSelect} onOverview={onOverview} onClose={id => void close(id)} dragging={dragging} startDrag={startDrag} dragZones={dragZones.current} shown={shown} moving={moving} />
-          <div className="project-content__tab-actions">
-            {split && singlePane ? <button type="button" className="project-content__icon-button" aria-label="切换另一栏" title="切换另一栏"
-              onClick={() => useProjectContentStore.getState().focus(scope, pane.id === "left" ? "right" : "left")}><ArrowLeftRight size={15} /></button> : null}
-            {!split ? <button type="button" className="project-content__icon-button" aria-label="分栏" title="分栏：将当前 Tab 移到右栏"
-              onClick={() => useProjectContentStore.getState().split(scope)}><Columns2 size={16} strokeWidth={1.6} /></button> : null}
-            {split && pane.id === "right" ? <button type="button" className="project-content__icon-button" aria-label="合并分栏" title="合并分栏"
-              onClick={() => useProjectContentStore.getState().merge(scope)}><Merge size={16} strokeWidth={1.6} /></button> : null}
-          </div>
+          <TabBar pane={pane} layout={layout} compact={!!chrome && narrow && active} scope={scope} onSelect={onSelect} onOverview={onOverview} onClose={id => void close(id)} dragging={dragging} startDrag={startDrag} dragZones={dragZones.current} shown={shown && active} moving={moving} />
+          {!chrome && renderActions(pane)}
         </div>;
       })}
+      {active && chrome?.search}
+      {chrome && renderActions(layout.panes.find(pane => pane.id === layout.focusedPaneId)!)}
+      {active && chrome?.end}
+      </div>
       <div id={`content-home-page-${scope.projectId}`} role="region" aria-label={scope.projectId === null ? "工作区首页" : "项目首页"} className="project-content__page project-content__overview"
         hidden={!overviewVisible} inert={!overviewVisible} style={{ gridColumn: 1, gridRow: 2 }}
         onPointerDownCapture={() => useProjectContentStore.getState().focus(scope, "left")} onFocusCapture={() => useProjectContentStore.getState().focus(scope, "left")}>

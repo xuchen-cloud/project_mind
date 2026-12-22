@@ -1,6 +1,6 @@
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { HomeSaveIndicator } from "../home/HomeSaveIndicator";
-import { HomeRecordHeader } from "../home/HomeRecordHeader";
+import { HomeRecordHeader, RecordPageActions } from "../home/HomeRecordHeader";
 import "../home/home.css";
 import { useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent } from "react";
 import { ProjectContentMoveContext } from "../../lib/project-content-move-context";
@@ -124,7 +124,7 @@ export function ProjectNoteFocusPage({
   );
   const focusScrollRef = useRef<HTMLDivElement | null>(null);
   const { pushToast } = useFeedbackStore();
-  const { openSettings } = useUiStore();
+  const { openSettings, pageWidthMode } = useUiStore();
   const navigateInternalReference = useInternalReferenceNavigation();
   const contactMentionOptions = useContactMentionOptions();
 
@@ -654,6 +654,7 @@ export function ProjectNoteFocusPage({
 
   return (
     <div
+      data-reading-width={pageWidthMode}
       className="home-page home-note-page home-note-page--no-cover page-cold-entry relative flex h-full min-h-0 overflow-hidden"
       data-focus-page-key={`${projectId}:${recordId}`}
       data-cold-entry={wasProjectPageCachedAtMount.current ? undefined : "true"}
@@ -700,6 +701,7 @@ export function ProjectNoteFocusPage({
               <TextField
                 ref={titleInputRef}
                 value={title}
+                title={title}
                 placeholder="记录标题"
                 disabled={!editingReady || !visible}
                 onChange={(event) => {
@@ -710,6 +712,7 @@ export function ProjectNoteFocusPage({
                 onKeyDown={handleTitleKeyDown}
                 className="min-w-0 flex-1 text-lg font-medium"
               />
+              <RecordPageActions>
               <RecordAiMetadataAction
                 binding={canonical.binding} onSubmitted={(requestId) => saveCoordinator.trackRequest(requestId)}
                 target={{ scope: "project", projectId, recordId }}
@@ -745,6 +748,7 @@ export function ProjectNoteFocusPage({
               getCommittedHtml={() => editorControllerRef.current?.getCommittedValue?.().html ?? content.html}
               exportTo={runExport}
             />
+              </RecordPageActions>
               <HomeSaveIndicator state={persistState} />
             </div>
             </HomeRecordHeader>

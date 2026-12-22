@@ -1,3 +1,8 @@
+import { openProjectContent } from "../../services/projectContentApi";
+import { useRecentContent } from "../../state/layout-recents";
+import { useModernLayout } from "../../state/layout-mode";
+import { useLayoutSearch } from "../layout/LayoutSearchContext";
+import { ProjectHomeHeader, ProjectHomeRecentList } from "./ProjectHomeHeader";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useListPins, recordPinScope } from "../../state/list-pins-store";
 import { sortPinnedByUpdatedAt } from "../../lib/list-order";
@@ -11,6 +16,7 @@ useMemo,
 useRef,
 useState,
 type MouseEvent as ReactMouseEvent,
+useId,
 } from "react";
 import { useNavigate,useParams,useSearchParams } from "react-router-dom";
 
@@ -97,6 +103,12 @@ export function ProjectOverviewPage({
   visible = true,
   onSearchParamsOverride,
 }: ProjectOverviewPageProps = {}) {
+  const quickNoteId = useId();
+  const historyId = useId();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const modernLayout = useModernLayout();
+  const openLayoutSearch = useLayoutSearch();
+  const [quickNoteOpen, setQuickNoteOpen] = useState(false);
   const params = useParams();
   const [routeSearchParams, setRouteSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -182,8 +194,28 @@ export function ProjectOverviewPage({
   const availableTags = tagSettingsQuery.data?.tags ?? [];
   const aiSettings = aiSettingsQuery.data ?? null;
   const workspaceRoot = saveCoordinator?.workspaceKey ?? queryClient.getQueryData<WorkspaceStatusSnapshot>(queryKeys.workspaceStatus)?.currentWorkspace?.rootPath ?? "";
+  const recentContent = useRecentContent(workspaceRoot, projectId);
   const { pinnedIds, togglePin, isPinned } = useListPins(workspaceRoot, recordPinScope(projectId));
   const allRecords = useMemo(() => projectPage?.records ?? [], [projectPage?.records]);
+  const updates = useMemo(() => {
+    if (!modernLayout) return [];
+    const notes = allRecords.map(record => ({
+      kind: "record" as const, id: record.id, title: record.title || "未命名记录",
+      visitedAt: Date.parse(record.updatedAt),
+    }));
+    const files = (projectPage?.projectDocuments ?? []).map(file => ({
+      kind: "file" as const, id: file.id, title: file.name, visitedAt: Date.parse(file.updatedAt),
+    }));
+    return [...notes, ...files].sort((left, right) => right.visitedAt - left.visitedAt);
+  }, [modernLayout, allRecords, projectPage?.projectDocuments]);
+  const recentItems = useMemo(() => {
+    const recordsById = new Map(updates.filter(item => item.kind === "record").map(item => [item.id, item]));
+    return recentContent.flatMap(item => {
+      if (item.kind !== "record") return [item];
+      const record = recordsById.get(Number(item.id));
+      return record ? [{ ...item, title: record.title }] : [];
+    });
+  }, [recentContent, updates]);
   const recordSearchQuery = searchParams.get("recordQuery") ?? "";
   const recordFilterTagId = useMemo(
     () => parseRecordFilterTagId(searchParams.get("recordTag")),
@@ -489,6 +521,7 @@ export function ProjectOverviewPage({
   const projectPagePending = !activeProject || !projectPage;
   const showProjectPageSkeleton = useDelayedPending(projectPagePending);
 
+  const showHistory = !modernLayout || historyOpen || recordDraftOpen || !!recordSearchQuery || recordFilterTagId !== null || focusedRecordId !== null;
   if (projectPagePending) {
     if (!showProjectPageSkeleton) return null;
     return <PageLoadingSkeleton variant="overview" label="正在加载项目页" />;
@@ -535,14 +568,22 @@ export function ProjectOverviewPage({
             />
           ) : null}
 
+          <div className="project-home-heading">
           <HomeCover identityKey={`project:${activeProject.rootPath}`} defaultIcon="Compass" canEditIcon
-            title={<input ref={projectNameInputRef} aria-label="项目名称" disabled={publishingQuickNote} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={() => void saveProjectName()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />}
+            title={<input ref={projectNameInputRef} aria-label="项目名称" title={modernLayout ? nameDraft : undefined} disabled={publishingQuickNote} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={() => void saveProjectName()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />}
           />
-          <AgentLauncher scope={{ kind: "project", projectId: activeProject.id }}
+          {modernLayout && <ProjectHomeHeader quickNoteId={quickNoteId} onSearch={() => openLayoutSearch("project")}
+            quickNoteOpen={quickNoteOpen} onToggleQuickNote={() => {
+              if (!quickNoteOpen) requestAnimationFrame(() => quickNoteEditorRef.current?.focus("end"));
+              setQuickNoteOpen(!quickNoteOpen);
+            }} />}
+          </div>
+          {!modernLayout && <AgentLauncher scope={{ kind: "project", projectId: activeProject.id }}
             workspaceRoot={queryClient.getQueryData<WorkspaceStatusSnapshot>(queryKeys.workspaceStatus)?.currentWorkspace?.rootPath}
-            visible={visible} />
+            visible={visible} />}
+          <div id={quickNoteId} className="project-home-quick-note" hidden={modernLayout && !quickNoteOpen}>
           <HomeQuickNote
-            pageTitle={nameDraft}
+            pageTitle={modernLayout && !quickNoteOpen ? undefined : nameDraft}
             pageIcon={<ProjectHomeIcon rootPath={activeProject.rootPath} size={20} />}
             editorControllerRef={quickNoteEditorRef}
             key={activeProject.rootPath}
@@ -604,6 +645,25 @@ export function ProjectOverviewPage({
               />
             )}
           />
+          </div>
+          {modernLayout ? <ProjectHomeRecentList
+            historyAction={!recordDraftOpen && !recordSearchQuery && recordFilterTagId === null && focusedRecordId === null && (
+              <Button variant="ghost" aria-expanded={historyOpen} aria-controls={historyId}
+                onClick={() => {
+                  setHistoryOpen(!historyOpen);
+                  if (!historyOpen) requestAnimationFrame(() => document.getElementById(historyId)?.firstElementChild?.scrollIntoView?.({ block: "nearest" }));
+                }}>
+                {historyOpen ? "收起记录" : "查看全部"}
+              </Button>
+            )}
+            visited={recentItems.length > 0}
+            items={recentItems.length ? recentItems : updates}
+            updates={recentItems.length ? updates : undefined}
+            onOpen={item => {
+              void openProjectContent({ workspaceRoot, projectId, object: { kind: item.kind, id: item.id, title: item.title } }).catch((error: unknown) =>
+                pushToast({ tone: "error", title: "打开内容失败", detail: String(error) }));
+            }} /> : null}
+          <div id={historyId} className="project-home-history" hidden={!showHistory}>
           <HomeRecordFilters onClearFilters={() => { const next = new URLSearchParams(searchParams); next.delete("recordTag"); next.delete("recordQuery"); setProjectSearchParams(next); }} title="记录" query={recordSearchQuery} tag={availableTags.find((tag) => tag.id === recordFilterTagId)?.label}
             onQuery={(query) => { const next = new URLSearchParams(searchParams); if (query) next.set("recordQuery", query); else next.delete("recordQuery"); setProjectSearchParams(next, { replace: true }); }}
             onClearTag={() => { const next = new URLSearchParams(searchParams); next.delete("recordTag"); setProjectSearchParams(next); }}
@@ -753,7 +813,10 @@ export function ProjectOverviewPage({
                 <HomeEmptyState kind="records" title="从一个想法开始"
                   description="在上方记下灵感、会议要点或待整理的内容，存为记录后会出现在这里。"
                   actionLabel="写下第一条" disabled={publishingQuickNote}
-                  onAction={() => quickNoteEditorRef.current?.focus("end")} />
+                  onAction={() => {
+                    setQuickNoteOpen(true);
+                    requestAnimationFrame(() => quickNoteEditorRef.current?.focus("end"));
+                  }} />
               ) : (
                 <HomeEmptyState kind="search" title="没有匹配的记录" description="试试其他关键词，或清除筛选。" />
               )}
@@ -785,6 +848,7 @@ export function ProjectOverviewPage({
                 />
               ) : null}
           </section>
+          </div>
         </div>
       </div>
 

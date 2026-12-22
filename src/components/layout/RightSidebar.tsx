@@ -1,16 +1,45 @@
-import { createContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { PanelRight } from "lucide-react";
+import {
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { useModernLayout } from "../../state/layout-mode";
+import { PanelRight, X } from "lucide-react";
 import { IconButton } from "../../ui/components/IconButton";
 import { ResizeHandle } from "../../ui/components/ResizeHandle";
-import { TODO_RAIL_WIDTH_MAX_PX, TODO_RAIL_WIDTH_MIN_PX, useUiStore } from "../../state/ui-store";
+import {
+  TODO_RAIL_WIDTH_MAX_PX,
+  TODO_RAIL_WIDTH_MIN_PX,
+  useUiStore,
+} from "../../state/ui-store";
 import { MOTION_DURATION_MS } from "../../ui/motion";
 import "./right-sidebar.css";
+import "./layout-panel-actions.css";
 
 /** The shell owns visibility, so TodoRail stays mounted with its draft during dismissal. */
-export const RightSidebarHostedContext = createContext(false);
+export const RightSidebarHostedContext = createContext<{ closeAction: ReactNode; projectName?: string } | null>(null);
 
-export function RightSidebar({ children, showToggle = false }: { children: ReactNode; showToggle?: boolean }) {
-  const { todoRailCollapsed, todoRailMode, todoRailWidthPx, setTodoRailCollapsed, setTodoRailWidthPx } = useUiStore();
+export function RightSidebar({
+  children,
+  showToggle = false,
+  projectName,
+}: {
+  children: ReactNode;
+  showToggle?: boolean;
+  projectName?: string;
+}) {
+  const {
+    todoRailCollapsed,
+    todoRailMode,
+    todoRailWidthPx,
+    setTodoRailCollapsed,
+    setTodoRailWidthPx,
+  } = useUiStore();
+  const modern = useModernLayout();
   const open = !todoRailCollapsed;
   const [visited, setVisited] = useState(open);
   const surface = useRef<HTMLDivElement>(null);
@@ -23,23 +52,42 @@ export function RightSidebar({ children, showToggle = false }: { children: React
   useLayoutEffect(() => {
     if (!open && restoreToggleFocus.current) {
       restoreToggleFocus.current = false;
-      document.querySelector<HTMLButtonElement>("[data-right-sidebar-toggle]")?.focus();
+      document
+        .querySelector<HTMLButtonElement>(
+          modern ? "[data-todo-sidebar-toggle]" : "[data-right-sidebar-toggle]",
+        )
+        ?.focus();
     }
   }, [open]);
 
-  useEffect(() => { if (open) setVisited(true); }, [open]);
+  useEffect(() => {
+    if (open) setVisited(true);
+  }, [open]);
   useLayoutEffect(() => {
     const node = surface.current;
     if (!node) return;
     if (previousMode.current !== todoRailMode) modeAnimation.current?.cancel();
     const bounds = node.getBoundingClientRect();
     const before = previousBounds.current;
-    if (open && before && previousMode.current !== todoRailMode
-      && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      modeAnimation.current = node.animate?.([
-        { transform: `translate(${before.left - bounds.left}px, ${before.top - bounds.top}px) scale(${before.width / bounds.width}, ${before.height / bounds.height})` },
-        { transform: "none" },
-      ], { duration: MOTION_DURATION_MS.deliberate, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }) ?? null;
+    if (
+      open &&
+      before &&
+      previousMode.current !== todoRailMode &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      modeAnimation.current =
+        node.animate?.(
+          [
+            {
+              transform: `translate(${before.left - bounds.left}px, ${before.top - bounds.top}px) scale(${before.width / bounds.width}, ${before.height / bounds.height})`,
+            },
+            { transform: "none" },
+          ],
+          {
+            duration: MOTION_DURATION_MS.deliberate,
+            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          },
+        ) ?? null;
     }
     previousBounds.current = bounds;
     previousMode.current = todoRailMode;
@@ -49,8 +97,10 @@ export function RightSidebar({ children, showToggle = false }: { children: React
 
   useEffect(() => {
     if (!open || todoRailMode === "pinned") return;
-    const belongsToSidebar = (event: Event) => internalEvents.current.has(event)
-      || (event.target instanceof Element && Boolean(event.target.closest("[data-right-sidebar-toggle]")));
+    const belongsToSidebar = (event: Event) =>
+      internalEvents.current.has(event) ||
+      (event.target instanceof Element &&
+        Boolean(event.target.closest("[data-right-sidebar-toggle]")));
     const dismiss = (event: Event) => {
       if (!belongsToSidebar(event)) setTodoRailCollapsed(true);
     };
@@ -71,23 +121,65 @@ export function RightSidebar({ children, showToggle = false }: { children: React
     };
   }, [open, todoRailMode, setTodoRailCollapsed]);
 
-  return <>
-    {showToggle && !open ? <IconButton className="workspace-right-sidebar__toggle" data-right-sidebar-toggle
-      aria-label="切换右侧栏" aria-expanded={false} onClick={() => setTodoRailCollapsed(false)}><PanelRight size={16} /></IconButton> : null}
-    <section aria-label="右侧栏" aria-hidden={!open} inert={!open}
-    className="workspace-right-sidebar" data-mode={todoRailMode} data-open={open}
-    style={{ "--right-sidebar-width": `${todoRailWidthPx}px` } as CSSProperties}
-    onClickCapture={() => { previousBounds.current = surface.current?.getBoundingClientRect() ?? null; }}
-    onPointerDownCapture={event => internalEvents.current.add(event.nativeEvent)}
-    onFocusCapture={event => internalEvents.current.add(event.nativeEvent)}>
-    <div ref={surface} className="workspace-right-sidebar__surface">
-      <ResizeHandle label="调整 Todo Rail 宽度" edge="left" value={todoRailWidthPx}
-        min={TODO_RAIL_WIDTH_MIN_PX} max={TODO_RAIL_WIDTH_MAX_PX}
-        onChange={setTodoRailWidthPx} className="workspace-right-sidebar__resize" />
-      <RightSidebarHostedContext.Provider value>
-        {visited || open ? children : null}
-      </RightSidebarHostedContext.Provider>
-    </div>
-  </section>
-  </>;
+  return (
+    <>
+      {showToggle && !open ? (
+        <IconButton
+          className="workspace-right-sidebar__toggle"
+          data-right-sidebar-toggle
+          aria-label="切换右侧栏"
+          aria-expanded={false}
+          onClick={() => setTodoRailCollapsed(false)}
+        >
+          <PanelRight size={16} />
+        </IconButton>
+      ) : null}
+      <section
+        aria-label="右侧栏"
+        aria-hidden={!open}
+        inert={!open}
+        className="workspace-right-sidebar"
+        data-mode={todoRailMode}
+        data-open={open}
+        style={
+          { "--right-sidebar-width": `${todoRailWidthPx}px` } as CSSProperties
+        }
+        onClickCapture={() => {
+          previousBounds.current =
+            surface.current?.getBoundingClientRect() ?? null;
+        }}
+        onPointerDownCapture={(event) =>
+          internalEvents.current.add(event.nativeEvent)
+        }
+        onFocusCapture={(event) =>
+          internalEvents.current.add(event.nativeEvent)
+        }
+      >
+        <div ref={surface} className="workspace-right-sidebar__surface">
+          <ResizeHandle
+            label="调整 Todo Rail 宽度"
+            edge="left"
+            value={todoRailWidthPx}
+            min={TODO_RAIL_WIDTH_MIN_PX}
+            max={TODO_RAIL_WIDTH_MAX_PX}
+            onChange={setTodoRailWidthPx}
+            className="workspace-right-sidebar__resize"
+          />
+          <RightSidebarHostedContext.Provider value={{
+            projectName,
+            closeAction: modern ? (
+              <IconButton aria-label="关闭待办" title="关闭待办" size="sm" onClick={() => {
+                restoreToggleFocus.current = true;
+                setTodoRailCollapsed(true);
+              }}>
+                <X size={16} />
+              </IconButton>
+            ) : null,
+          }}>
+            {visited || open ? children : null}
+          </RightSidebarHostedContext.Provider>
+        </div>
+      </section>
+    </>
+  );
 }

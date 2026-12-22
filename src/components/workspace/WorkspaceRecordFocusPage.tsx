@@ -1,7 +1,7 @@
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { HomeSaveIndicator } from "../home/HomeSaveIndicator";
 import { HomeNoteSidebar } from "../home/HomeNoteSidebar";
-import { HomeRecordHeader } from "../home/HomeRecordHeader";
+import { HomeRecordHeader, RecordPageActions } from "../home/HomeRecordHeader";
 import "../home/home.css";
 import { useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import { ProjectContentMoveContext } from "../../lib/project-content-move-context";
@@ -115,7 +115,7 @@ export function WorkspaceRecordFocusPage({
     { restore: !searchParams.has("sourceBlock") && !searchParams.has("sourceTimeMs") },
   );
   const { pushToast } = useFeedbackStore();
-  const { openSettings } = useUiStore();
+  const { openSettings, pageWidthMode } = useUiStore();
   const openInternalReference = useInternalReferenceNavigation();
   const contactMentionOptions = useContactMentionOptions();
   const workspaceAssetHandlers = useMemo(() => buildWorkspaceNoteImageAssetHandlers(), []);
@@ -555,6 +555,7 @@ export function WorkspaceRecordFocusPage({
 
   return (
     <div
+      data-reading-width={pageWidthMode}
       className="home-page home-note-page home-note-page--no-cover page-cold-entry relative flex h-full min-h-0 overflow-hidden"
       data-focus-page-key={`workspace:${recordId}`}
       data-cold-entry={wasWorkspacePageCachedAtMount.current ? undefined : "true"}
@@ -601,6 +602,7 @@ export function WorkspaceRecordFocusPage({
               <div className="flex min-w-0 items-center gap-2">
                 <TextField
                   value={title}
+                  title={title}
                   placeholder="记录标题"
                   disabled={!editingReady || !visible}
                   onChange={(event) => {
@@ -614,7 +616,8 @@ export function WorkspaceRecordFocusPage({
                   }}
                   className="min-w-0 flex-1 text-lg font-medium"
                 />
-                <RecordAiMetadataAction
+                <RecordPageActions>
+              <RecordAiMetadataAction
                 binding={canonical.binding} onSubmitted={(requestId) => saveCoordinator.trackRequest(requestId)}
                   target={{ scope: "workspace", recordId }}
                   aiSettings={aiSettings}
@@ -648,6 +651,7 @@ export function WorkspaceRecordFocusPage({
                 getCommittedHtml={() => editorControllerRef.current?.getCommittedValue?.().html ?? content.html}
                 exportTo={runExport}
               />
+              </RecordPageActions>
               <HomeSaveIndicator state={persistState} />
               </div>
               </HomeRecordHeader>

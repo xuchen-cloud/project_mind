@@ -1,3 +1,5 @@
+import { NotebookPen, MessageSquare, Mic } from "lucide-react";
+import { useModernLayout } from "../../state/layout-mode";
 import recordIcon from "../../assets/icons/record-color.svg";
 import aiChatIcon from "../../assets/icons/ai-chat-color.svg";
 import voiceRecordIcon from "../../assets/icons/voice-record-color.svg";
@@ -9,6 +11,11 @@ interface ContentTypeIconProps {
 }
 
 function ContentTypeIcon({ src, size = 16, className, "aria-label": label }: ContentTypeIconProps & { src: string }) {
+  const modern = useModernLayout();
+  if (modern) {
+    const Icon = src === voiceRecordIcon ? Mic : src === aiChatIcon ? MessageSquare : NotebookPen;
+    return <Icon size={size} strokeWidth={1.75} className={className} aria-label={label} aria-hidden={!label || undefined} />;
+  }
   return <img src={src} width={size} height={size} className={className} alt={label ?? ""}
     aria-hidden={label ? undefined : true}
     style={{ width: size, height: size, flexShrink: 0, display: "inline-block", verticalAlign: "middle" }} />;

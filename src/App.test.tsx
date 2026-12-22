@@ -1,3 +1,4 @@
+import { useLayoutMode } from "./state/layout-mode";
 import { closeFilePreview, openFilePreview, useFilePreviewStore } from "./state/file-preview-store";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -49,7 +50,7 @@ vi.mock("./services/projectFileApi", async importOriginal => ({
   ...(await importOriginal<typeof import("./services/projectFileApi")>()),
   projectFileApi: { readBytes: vi.fn(), resolve: vi.fn(), register: vi.fn() },
 }));
-vi.mock("./services/projectDirectoryApi", () => ({ projectDirectoryApi: { resolveReference: vi.fn(), list: vi.fn(async () => ({ entries: [] })), tree: vi.fn(async () => ({ entries: [] })) } }));
+vi.mock("./services/projectDirectoryApi", () => ({ projectDirectoryApi: { resolveReference: vi.fn(), list: vi.fn(async () => []) } }));
 const recordMocks = vi.hoisted(() => ({ editorGet: vi.fn(), checkpoint: vi.fn(), bindingGet: vi.fn(async () => ({ workspaceId: "fixture-workspace", generation: "open-1" })), create: vi.fn(async () => ({ record: { id: 99 } })) }));
 vi.mock("./services/agentApi", async importOriginal => ({ ...await importOriginal<typeof import("./services/agentApi")>(), agentApi: { statusGet: async () => ({ binding: { workspaceId: "fixture-workspace", generation: "open-1" } }) } }));
 vi.mock("./services/recordDocumentApi", () => ({ recordDocumentApi: { ...recordMocks, editorRegister: vi.fn(async () => null), editorUnregister: vi.fn(async () => null), editorFlushReply: vi.fn(async () => null) } }));
@@ -1995,6 +1996,50 @@ describe("WorkspaceLayout", () => {
     };
     return { router, coordinator, projectA, persistProjectUpdate };
   }
+
+  it("preserves resident record state across classic, modern project hub and eight open projects", async () => {
+    useLayoutMode.getState().choose("classic");
+    onTestFinished(() => useLayoutMode.getState().choose("classic"));
+    const { router, projectA, coordinator } = await renderResidentProjectFixture(true);
+    act(() => useUiStore.setState({openProjectIds:[1,2,3,4,5,6,7,8]}));
+    const recordSelector='[data-focus-page-key="7:70"] input[placeholder="记录标题"]';
+    await waitFor(()=>expect(document.querySelector(recordSelector)).toBeEnabled());
+    const recordInput=document.querySelector(recordSelector);
+    const originalLayout=getContentLayout(useProjectContentStore.getState(), {workspaceId:"fixture-workspace",projectId:7});
+    expect(screen.queryByRole("navigation",{name:"工作区与项目"})).toBeNull();
+    act(()=>useLayoutMode.getState().choose("modern"));
+    const navigation=await screen.findByRole("navigation",{name:"工作区与项目"});
+    expect(document.querySelector(recordSelector)).toBe(recordInput);
+    fireEvent.keyDown(window,{key:"k",ctrlKey:true});
+    const searchDialog=await screen.findByRole("dialog",{name:"搜索",exact:true});
+    fireEvent.keyDown(searchDialog,{key:"Escape"});
+    fireEvent.click(within(navigation).getByRole("button",{name:"工作区首页",exact:true}));
+    await screen.findByRole("main",{name:"工作区首页"});
+    expect(router.state.location.search).toContain("hub=projects");
+    expect(screen.getByRole("button",{name:"Project 9，未打开，打开项目"})).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"Project 9，未打开，打开项目"}));
+    await waitFor(()=>expect(router.state.location.pathname).toBe("/projects/9"));
+    await waitFor(()=>expect(document.querySelector('[data-project-resident-id="9"]')).not.toBeNull());
+    expect(useUiStore.getState().openProjectIds).toHaveLength(9);
+    expect(useUiStore.getState().openProjectIds).toEqual(expect.arrayContaining([1,2,3,4,5,6,7,8,9]));
+    expect(useUiStore.getState().openProjectIds).toContain(9);
+    expect(useUiStore.getState().openProjectIds).toContain(7);
+    expect(within(screen.getByRole("region",{name:"已打开的项目"})).getAllByRole("button")).toHaveLength(9);
+    fireEvent.click(within(navigation).getByRole("button",{name:"项目 9，查看已打开的项目"}));
+    const projectMenu=await screen.findByRole("dialog",{name:"已打开的项目（9）"});
+    expect(within(projectMenu).getByRole("button",{name:"关闭 Project 9"})).toBeVisible();
+    fireEvent.keyDown(projectMenu,{key:"Escape"});
+    fireEvent.click(within(navigation).getByRole("button",{name:"Project 7",exact:true}));
+    await waitFor(()=>expect(router.state.location.pathname).toContain("/projects/7"));
+    expect(document.querySelector('[data-project-resident-id="7"]')).toBe(projectA);
+    expect(getContentLayout(useProjectContentStore.getState(), {workspaceId:"fixture-workspace",projectId:7})).toEqual(originalLayout);
+    expect(document.querySelector(recordSelector)).toBe(recordInput);
+    act(()=>useLayoutMode.getState().choose("classic"));
+    expect(screen.queryByRole("navigation",{name:"工作区与项目"})).toBeNull();
+    expect(document.querySelector(recordSelector)).toBe(recordInput);
+    expect(document.querySelector('[data-project-resident-id="7"]')).toBe(projectA);
+    await expect(coordinator.flush()).resolves.toBeUndefined();
+  }, 15000);
 
   it("confirms and closes a deleted Record through the real content tab and navigation blocker", async () => {
     let deleted = false;

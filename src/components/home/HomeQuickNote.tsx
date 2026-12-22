@@ -1,3 +1,4 @@
+import { useModernLayout } from "../../state/layout-mode";
 import { HomeSaveIndicator } from "./HomeSaveIndicator";
 import { useHomeHeadingMotion } from "./useHomeHeadingMotion";
 import { useHomeModal } from "./useHomeModal";
@@ -31,6 +32,7 @@ interface Props {
 }
 
 export function HomeQuickNote(props: Props) {
+  const title = useModernLayout() ? "速记" : "QuickNote";
   const { identity, records, renderEditor } = props;
   const sectionRef = useRef<HTMLElement>(null);
 
@@ -206,13 +208,13 @@ export function HomeQuickNote(props: Props) {
 
 
   const matches = records.filter((record) => (record.title || "未命名记录").toLowerCase().includes(query.trim().toLowerCase()));
-  return <div style={expanded ? { height: collapsedHeight } : { display: "contents" }}><section ref={sectionRef} data-page-heading={props.pageTitle ? "true" : undefined} data-title-visible={titleVisible && !expanded ? "true" : undefined} className={`home-quick-note${expanded ? " home-quick-note--expanded" : ""}`} aria-label="QuickNote">
+  return <div style={expanded ? { height: collapsedHeight } : { display: "contents" }}><section ref={sectionRef} data-page-heading={props.pageTitle ? "true" : undefined} data-title-visible={titleVisible && !expanded ? "true" : undefined} className={`home-quick-note${expanded ? " home-quick-note--expanded" : ""}`} aria-label={title}>
     {props.pageTitle && !expanded ? <div className="home-quick-note__page-heading" aria-hidden={!titleVisible}>
       {props.pageIcon}<h1 title={props.pageTitle}>{props.pageTitle}</h1>
     </div> : null}
     {expanded ? <div className="home-quick-note__backdrop" onClick={closeExpanded} /> : null}
     <div ref={panelRef} className={`home-quick-note__panel${isEmpty && !expanded ? emptyFocused && scrollCollapse < 40 ? " is-empty-expanded" : " is-empty-compact" : ""}`} style={{ "--empty-editor-height": `${emptyFocused ? 76 - scrollCollapse : 36}px` } as CSSProperties} data-scroll-resizing={scrollCollapse > 0 || undefined} onFocusCapture={(event) => { if ((event.target as HTMLElement).closest("[contenteditable]")) expandEmpty(); }} onClick={(event) => { if ((event.target as HTMLElement).closest("[contenteditable]")) expandEmpty(); }} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined} aria-label={expanded ? "展开 QuickNote" : undefined} onKeyDown={(event) => { if (event.key === "Escape") { if (appendOpen || menuOpen) { event.stopPropagation(); setAppendOpen(false); setMenuOpen(false); } else if (expanded) closeExpanded(); } }}>
-      <header className="home-quick-note__header"><strong>QuickNote</strong><span className="home-quick-note__save">
+      <header className="home-quick-note__header"><strong>{title}</strong><span className="home-quick-note__save">
         <HomeSaveIndicator state={status} showError={false} />
       </span><button ref={expandRef} type="button" className="home-quick-note__icon-button" aria-label={expanded ? "收起 QuickNote" : "展开 QuickNote"} onClick={() => expanded ? closeExpanded() : (setCollapsedHeight(panelRef.current?.offsetHeight ?? 0), setExpanded(true))}>{expanded ? <X size={16} /> : <Expand size={16} />}</button></header>
       <div className={`home-quick-note__editor${toolsExpanded ? " is-tools-expanded" : ""}`}>{renderEditor({ controllerRef: editorRef, onChange: (value) => setIsEmpty(!value.markdown.trim()), onSave: (value) => session.save(value), onPersistStateChange: setStatus, readOnly: busy || closeHeld, toolbarExtras: (<button type="button" className="home-quick-note__tools-toggle" aria-label={toolsExpanded ? "收起格式工具" : "更多格式工具"} aria-expanded={toolsExpanded} onMouseDown={(event) => event.preventDefault()} onClick={() => setToolsExpanded(!toolsExpanded)}>{toolsExpanded ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}</button>) })}</div>

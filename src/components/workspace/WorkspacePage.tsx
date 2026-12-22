@@ -1,6 +1,10 @@
+import { useModernLayout } from "../../state/layout-mode";
+import { useLayoutSearch } from "../layout/LayoutSearchContext";
+import { HomeWorkspaceActionsContext } from "../home/HomeWorkspaceIdentity";
+import { WorkspaceProjectHub } from "./WorkspaceProjectHub";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQuery,useQueryClient } from "@tanstack/react-query";
-import { useCallback,useEffect,useMemo,useRef,useState, type ReactNode } from "react";
+import { useCallback,useContext,useEffect,useMemo,useRef,useState, type ReactNode } from "react";
 import { useNavigate,useParams,useSearchParams } from "react-router-dom";
 
 import { AgentLauncher } from "../agent/AgentLauncher";
@@ -72,6 +76,9 @@ export function WorkspacePage({
   visible = true,
   onSearchParamsOverride,
 }: WorkspacePageProps = {}) {
+  const modern = useModernLayout();
+  const searchLayout = useLayoutSearch();
+  const workspaceActions = useContext(HomeWorkspaceActionsContext);
   const navigate = useNavigate();
   const params = useParams();
   const queryClient = useQueryClient();
@@ -80,6 +87,7 @@ export function WorkspacePage({
   const recordCreation = useMemo(() => new CanonicalRecordCreation(), []);
   const [routeSearchParams, setRouteSearchParams] = useSearchParams();
   const searchParams = searchParamsOverride ?? routeSearchParams;
+  const hub = searchParams.get("hub");
   const setWorkspaceSearchParams = onSearchParamsOverride ?? setRouteSearchParams;
   const wasWorkspacePageCachedAtMount = useRef(
     queryClient.getQueryData(queryKeys.workspacePage) !== undefined,
@@ -415,7 +423,7 @@ export function WorkspacePage({
       return;
     }
 
-    navigate(projectPath(projectId));
+    navigate(modern ? projectRecentPaths[projectId] ?? projectPath(projectId) : projectPath(projectId));
   }
 
   async function createProjectQuickly() {
@@ -465,12 +473,34 @@ export function WorkspacePage({
     return <PageLoadingSkeleton variant="overview" label="正在加载工作区" />;
   }
 
+  const hubVisible = modern && (!hub || hub === "projects") && !focusId && !composeRecord && !recordSearchQuery && recordFilterTagId === null;
+  function showSection(section: string) {
+    if (section === "files" || section === "manage" || section === "records") workspaceActions?.showNavigation?.();
+    setWorkspaceSearchParams(new URLSearchParams({ view: "overview", hub: section }));
+    if (section === "quick") requestAnimationFrame(() => quickNoteEditorRef.current?.focus("end"));
+  }
   const renderOverview = (overviewVisible: boolean) => (
-      <div className="project-overview-focus flex-1" data-testid="workspace-overview-focus-page">
+    <>
+      {hubVisible && overviewVisible && (
+        <WorkspaceProjectHub
+          workspaceRoot={currentWorkspace.rootPath}
+          name={currentWorkspace.displayName || "我的工作区"}
+          projects={visibleProjects}
+          opened={openProjectIds}
+          onOpen={(id) => void openProject(id)}
+          onSearch={() => searchLayout("workspace")}
+          onSwitch={() => void workspaceActions?.switchWorkspace()}
+          onCreate={() => void createProjectQuickly()}
+          pending={createProjectMutation.isPending}
+          onManage={showSection}
+        />
+      )}
+
+      <div className="project-overview-focus flex-1" data-testid="workspace-overview-focus-page" style={hubVisible ? { display: "none" } : undefined}>
         <div className="project-overview-focus__scroll" data-testid="workspace-overview-focus-scroll">
           <div className="home-content">
             <HomeCover identityKey={`workspace:${currentWorkspace.rootPath}`} defaultIcon="House" title={currentWorkspace.displayName || "我的工作区"} />
-            <AgentLauncher scope={{ kind: "workspace" }} workspaceRoot={currentWorkspace.rootPath} visible={overviewVisible} />
+            {!modern && <AgentLauncher scope={{ kind: "workspace" }} workspaceRoot={currentWorkspace.rootPath} visible={overviewVisible} />}
             <HomeQuickNote
             pageTitle={currentWorkspace.displayName || "我的工作区"}
             pageIcon={<HomeIdentityIcon name="House" size={20} />}
@@ -571,13 +601,16 @@ export function WorkspacePage({
           </div>
         </div>
       </div>
+    </>
   );
   return (
     <div
       className="home-page page-cold-entry relative flex h-full min-h-0 overflow-hidden"
       data-cold-entry={wasWorkspacePageCachedAtMount.current ? undefined : "true"}
     >
+      <div style={{ display: hubVisible ? "none" : "contents" }}>
       <WorkspaceOverviewSidebar
+        section={modern && !hubVisible ? (hub === "files" || hub === "manage" ? hub : "records") : undefined}
         workspaceRootPath={currentWorkspace.rootPath}
         availableTags={availableTags}
         projects={visibleProjects}
@@ -596,7 +629,7 @@ export function WorkspacePage({
         onRecordQueryChange={setWorkspaceRecordQuery}
         activeRecordTagId={recordFilterTagId}
         onActiveRecordTagIdChange={setWorkspaceRecordTagId}
-        onOpenOverview={() => navigate(preserveRecordFilters(workspacePath(), searchParams))}
+        onOpenOverview={() => modern ? showSection("projects") : navigate(preserveRecordFilters(workspacePath(), searchParams))}
         onOpenProject={(projectId) => {
           void openProject(projectId);
         }}
@@ -624,6 +657,7 @@ export function WorkspacePage({
         onDeleteRecord={(record) => deleteWorkspaceSidebarRecord(record.id)}
       />
 
+      </div>
       {renderContent ? <div className="h-full min-h-0 min-w-0 flex-1">{renderContent(renderOverview)}</div> : renderOverview(visible)}
 
     </div>
