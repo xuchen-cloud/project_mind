@@ -15,10 +15,10 @@ vi.mock("../../services/fileDropPlanApi", async original => ({
 }));
 const plainEntry = (sourcePath: string) => ({sourcePath, relativePath:sourcePath.split("/").pop()!, directory:false, sourceStamp:"stamp", size:1,modifiedMs:null,problem:null,conflict:null});
 const row = { id: 4, name: "brief.md", documentId: 4, projectId: 7, managedPath: "/project/brief.md", expectedVersionNumber: 3 };
-function Panel({ baseline = 3, tree = false, owner = 7 }: { baseline?: number; tree?: boolean; owner?: number | null }) {
+function Panel({ baseline = 3, tree = false, owner = 7, bound = false }: { bound?:boolean; baseline?: number; tree?: boolean; owner?: number | null }) {
   const root = useRef<HTMLDivElement>(null);
-  return <><div ref={root} data-testid="surface" data-file-drop-add><div data-testid="row" data-file-drop-target={JSON.stringify({ ...row, expectedVersionNumber: baseline, projectId: owner })} className={tree ? "tree" : "list"}><span data-file-drop-update>brief.md</span></div><button data-file-drop-block><span data-file-drop-directory="docs">复制到此目录</span></button><div data-testid="blank">Blank</div></div>
-    <FileDropSurface workspaceRoot="/workspace" projectId={owner} elementRef={root} /></>;
+  return <><div ref={root} data-testid="surface" data-file-drop-add><div data-testid="row" data-file-selection-key="file:brief.md" data-file-selection-kind="file" data-file-selection-path="brief.md" data-file-drop-target={JSON.stringify({ ...row, expectedVersionNumber: baseline, projectId: owner })} className={tree ? "tree" : "list"}><span data-file-drop-update>brief.md</span></div><button data-file-drop-block><span data-file-drop-directory="docs">复制到此目录</span></button><div data-testid="blank">Blank</div><div data-file-drop-add data-file-drop-move>移入…</div><div data-file-internal-target="docs">移动到目录</div>
+    <FileDropSurface binding={bound ? {workspaceId:"w",generation:"g"} : undefined} workspaceRoot="/workspace" projectId={owner} elementRef={root} /></div></>;
 }
 function setup(props = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -320,7 +320,7 @@ it("binds the explicit folder hint and invalidates it on scroll instead of copyi
   expect(inspect).not.toHaveBeenCalled();
   enter(zone.parentElement!); enter(zone);
   fireEvent.drop(zone,{dataTransfer:transfer()});await settle();
-  expect(inspect).toHaveBeenCalledWith(expect.anything(),7,"docs",["/source/new.md"]);
+  expect(inspect).toHaveBeenCalledWith(expect.anything(),7,"docs",["/source/new.md"],false);
   expect(native.ipc.mock.calls[0][1].target.parentRelative).toBe("docs");
 });
 it("closes an in-flight check and never writes after the dismissed result arrives", async()=>{
@@ -357,7 +357,7 @@ it("rechecks only the failed item after another process occupies its destination
   enter(blank);fireEvent.drop(blank,{dataTransfer:transfer(["/a","/b"])});await settle();
   fireEvent.click(screen.getByText("查看拖入结果"));
   fireEvent.click(screen.getByText("重新检查此项"));await settle();
-  expect(inspect).toHaveBeenLastCalledWith(expect.anything(),7,"",["/a"]);
+  expect(inspect).toHaveBeenLastCalledWith(expect.anything(),7,"",["/a"],false);
   expect(screen.getByRole("dialog")).toHaveTextContent("确认复制文件");
   fireEvent.click(screen.getByText("确认复制"));await settle();
   expect(native.ipc.mock.calls.filter(([cmd])=>cmd==="file_drop_prepare").map(([,args])=>args.sourcePath)).toEqual(["/a","/b","/a"]);
@@ -380,4 +380,103 @@ it("can stop a batch, close progress, and continue without repeating its complet
   fireEvent.click(screen.getByText("继续复制剩余 1 项"));await settle();
   expect(native.ipc.mock.calls.filter(([cmd])=>cmd==="file_drop_prepare").map(([,args])=>args.sourcePath)).toEqual(["/one","/two"]);
   expect(screen.queryByText(/继续复制剩余/)).toBeNull();
+});
+
+function internalDrag() {
+  const target=screen.getByText("移动到目录");
+  Object.defineProperty(document,"elementFromPoint",{configurable:true,value:()=>target});
+  for (const type of ["pointerdown","pointermove","pointerup"]) {
+    const event=new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:type==="pointerdown"?0:20});
+    Object.defineProperty(event,"pointerId",{value:3});
+    fireEvent(type==="pointerdown"?screen.getByTestId("row"):target,event);
+  }
+}
+const moveInput={documentId:4,expectedVersionNumber:3,sourceRelative:"brief.md"};
+const planned={source:moveInput,problem:null,renamed:true,operation:{
+  sourceRelative:"brief.md",targetRelative:"docs/brief (2).md",expectedVersionNumber:3,expectedContentHash:"hash",
+  object:{workspaceId:"w",scope:{kind:"project",projectId:7},id:"4",kind:"file"},generation:"g",
+  sourceParentIdentity:"root",targetParentIdentity:"docs",sourceStamp:"stamp"
+}};
+it("reviews an internal move, cancels, retries a rejected target then recovers a lost receipt without importing",async()=>{
+  setup();
+  native.ipc.mockResolvedValueOnce([planned]);
+  internalDrag();await settle();
+  expect(native.ipc.mock.calls[0]).toEqual(["file_move_plan",expect.objectContaining({owner:7,parentRelative:"docs",sources:[moveInput]})]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("docs/brief (2).md");
+  fireEvent.click(screen.getByText("取消"));await settle();
+  expect(native.ipc).toHaveBeenCalledTimes(1);
+  native.ipc.mockResolvedValueOnce([planned]).mockRejectedValueOnce({code:"REVISION_CONFLICT",message:"同名项刚出现"});
+  internalDrag();await settle();
+  fireEvent.click(screen.getByRole("button",{name:"确认移动 1 个文件"}));await settle();
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("同名项刚出现");
+  native.ipc.mockResolvedValueOnce([planned]).mockRejectedValueOnce(new Error("回执超时"));
+  fireEvent.click(screen.getByText("重新检查此项"));await settle();
+  fireEvent.click(screen.getByText("确认移动 1 个文件"));await settle();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  native.ipc.mockResolvedValueOnce({versionNumber:3,relativePath:"docs/brief (2).md"});
+  fireEvent.click(screen.getByText("重试确认"));await settle();
+  const moves=native.ipc.mock.calls.filter(([cmd])=>cmd==="file_move_reviewed");
+  expect(moves).toHaveLength(3);
+  expect(moves[2]).toEqual(moves[1]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("已移动 · 保留 v3");
+  expect(inspect).not.toHaveBeenCalled();
+});
+it("keeps external move distinct from copy and requires confirmation before recycling",async()=>{
+  setup();
+  const zone=screen.getByText("移入…");
+  const plan={parentIdentity:"root",entries:[{...plainEntry("/source/new.md"),canMove:true,moveProof:"proof"}]};
+  inspect.mockResolvedValue(plan);
+  enter(screen.getByTestId("blank")); enter(zone);
+  expect(screen.getByRole("status")).toHaveTextContent("回收站");
+  fireEvent.drop(zone,{dataTransfer:transfer()});await settle();
+  expect(screen.getByRole("dialog")).toHaveTextContent("回收站");
+  fireEvent.keyDown(document,{key:"Escape"});await settle();
+  expect(native.ipc).not.toHaveBeenCalled();
+  enter(screen.getByTestId("blank")); enter(zone); fireEvent.drop(zone,{dataTransfer:transfer()});await settle();
+  native.ipc.mockResolvedValueOnce({intentId:"m"}).mockResolvedValueOnce({versionNumber:1,noChange:false,cleanupWarning:"未能回收，已保留源文件"});
+  fireEvent.click(screen.getByRole("button",{name:"确认移入 1 个文件"}));await settle();
+  expect(native.ipc.mock.calls[0][1]).toMatchObject({sourceDisposition:"move",moveProof:"proof"});
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("未能回收，已保留源文件");
+  expect(screen.queryByText("重试确认")).toBeNull();
+});
+it("does not fall back to copying or recycling when the external move hover changed at drop",async()=>{
+  setup();const zone=screen.getByText("移入…"),blank=screen.getByTestId("blank");
+  enter(blank);fireEvent.drop(zone,{dataTransfer:transfer()});await settle();
+  enter(blank);enter(zone);fireEvent.drop(blank,{dataTransfer:transfer()});await settle();
+  expect(inspect).not.toHaveBeenCalled();
+  expect(native.ipc).not.toHaveBeenCalled();
+});
+
+it("can retry interrupted move lookup, inspect a recovered source and close or clear without resubmitting",async()=>{
+  native.ipc.mockRejectedValueOnce(new Error("记录被占用")).mockResolvedValueOnce({
+    external:[{intentId:"prior",sourcePath:"/external/old.md",result:{versionNumber:3,noChange:false,cleanupWarning:"已归还原位置"}}],
+    internal:[{requestId:"pending",sourcePath:"source.md",destination:"docs/source.md",versionNumber:4,error:null,pending:false}],
+  });
+  setup({bound:true});await settle();
+  fireEvent.click(screen.getByText("重试读取移动恢复记录"));await settle();
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("/external/old.md");
+  expect(screen.getByRole("dialog")).toHaveTextContent("已归还原位置");
+  expect(screen.getByRole("dialog")).toHaveTextContent("已移动 · 保留 v4");
+  fireEvent.keyDown(document,{key:"Escape"});
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  fireEvent.click(screen.getByText("清除已完成记录"));await act(async()=>vi.advanceTimersByTimeAsync(1));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(native.ipc.mock.calls.map(([cmd])=>cmd)).toEqual(["file_drop_recover_interrupted","file_drop_recover_interrupted"]);
+});
+it("retains copy-only after leaving the target picker and rechecking an external move",async()=>{
+  setup();
+  inspect.mockResolvedValue({parentIdentity:"root",entries:[{...plainEntry("/source/new.md"),canMove:true,moveProof:"proof"}]});
+  const zone=screen.getByText("移入…");
+  enter(zone);fireEvent.drop(zone,{dataTransfer:transfer()});await settle();
+  fireEvent.click(screen.getByLabelText("改为仅复制，保留所有原件"));
+  fireEvent.click(screen.getByText("更改目录"));
+  fireEvent.click(screen.getByText("取消"));await settle();
+  fireEvent.click(screen.getByText("重新检查"));await settle();
+  fireEvent.click(screen.getByText("确认复制"));await settle();
+  expect(native.ipc.mock.calls[0][1].sourceDisposition).toBe("copy");
+  expect(native.ipc.mock.calls[0][1]).not.toHaveProperty("moveProof");
 });

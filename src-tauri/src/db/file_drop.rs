@@ -52,6 +52,16 @@ pub(crate) struct ReviewedLocation {
     pub file_stamp: String,
 }
 
+fn reviewed_move(payload: &PreparePayload) -> bool {
+    matches!(
+        &payload.target,
+        DropTarget::CopyTo { .. }
+            | DropTarget::Update {
+                reviewed_location: Some(_),
+                ..
+            }
+    ) || (matches!(&payload.target, DropTarget::Update { .. }) && payload.source_stamp.is_some())
+}
 fn check_reviewed_location(target: &DropTarget) -> AgentResult<()> {
     if let DropTarget::Update {
         managed_path,
@@ -120,6 +130,8 @@ pub(crate) struct DropResult {
     pub content_hash: String,
     pub no_change: bool,
     pub cleanup_warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recycle_name: Option<String>,
     pub old_sessions_closed: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +158,8 @@ struct PreparePayload {
     source_disposition: SourceDisposition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_stamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    move_proof: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Intent {
@@ -156,6 +170,35 @@ struct Intent {
     staged: String,
     update: Option<GuiFileVersionIntent>,
     quarantine: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecoveredMove {
+    intent_id: String,
+    source_path: String,
+    result: DropResult,
+}
+// System Trash receives the quarantine basename. Keep it visible and
+// searchable while never moving a replacement occupying the original path.
+fn recycle_path(source: &Path, id: &str) -> PathBuf {
+    let name = source.file_name().unwrap_or_default().to_string_lossy();
+    let visible = format!("移入-{id}-{name}");
+    source.with_file_name(if visible.len() <= 255 {
+        visible
+    } else {
+        format!("移入-{id}")
+    })
+}
+fn recycle_name(intent: &Intent, no_change: bool) -> Option<String> {
+    if intent.prepare.source_disposition != SourceDisposition::Move || no_change {
+        return None;
+    }
+    Some(
+        Path::new(&intent.quarantine)
+            .file_name()?
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 pub(crate) trait SourceTrash {
     fn trash(&self, path: &Path) -> anyhow::Result<()>;
@@ -278,7 +321,15 @@ impl Database {
         target: DropTarget,
         source_disposition: Option<SourceDisposition>,
     ) -> AgentResult<DropPrepared> {
-        self.file_drop_prepare_checked(request, binding, source, target, source_disposition, None)
+        self.file_drop_prepare_checked(
+            request,
+            binding,
+            source,
+            target,
+            source_disposition,
+            None,
+            None,
+        )
     }
     pub(crate) fn file_drop_prepare_checked(
         &mut self,
@@ -288,22 +339,9 @@ impl Database {
         target: DropTarget,
         source_disposition: Option<SourceDisposition>,
         source_stamp: Option<String>,
+        move_proof: Option<String>,
     ) -> AgentResult<DropPrepared> {
         self.drop_authorize(request, binding, &target)?;
-        if matches!(
-            target,
-            DropTarget::CopyTo { .. }
-                | DropTarget::Update {
-                    reviewed_location: Some(_),
-                    ..
-                }
-        ) && source_disposition == Some(SourceDisposition::Move)
-        {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "目录与同名预检仅支持复制。",
-            ));
-        }
         if !source.is_absolute() {
             return Err(error(
                 ErrorCode::InvalidArgument,
@@ -321,6 +359,7 @@ impl Database {
             target,
             source_disposition: source_disposition.unwrap_or_default(),
             source_stamp,
+            move_proof,
         };
         if let Some(previous) =
             self.agent_operation_replay("gui", &request.request_id, "file.drop.prepare", &payload)?
@@ -372,6 +411,28 @@ impl Database {
                     ));
                 }
             }
+            if payload.source_disposition == SourceDisposition::Move && reviewed_move(&payload) {
+                let stamp = match &payload.target {
+                    DropTarget::CopyTo { source_stamp, .. } => source_stamp.as_str(),
+                    _ => payload.source_stamp.as_deref().ok_or_else(|| {
+                        error(ErrorCode::InvalidArgument, "移入缺少源文件预检身份")
+                    })?,
+                };
+                let proof = payload.move_proof.as_deref().ok_or_else(|| {
+                    error(
+                        ErrorCode::InvalidArgument,
+                        "仅可移入独立选择并核对的外部普通文件",
+                    )
+                })?;
+                super::file_drop_plan::check_move_proof(self, binding, source, stamp, proof)
+                    .map_err(io)?;
+                if !super::file_drop_plan::independent_move_source(self, source).map_err(io)? {
+                    return Err(error(
+                        ErrorCode::ScopeDenied,
+                        "此来源不可安全移入，请使用复制",
+                    ));
+                }
+            }
             check_drop_source_stamp(source, &payload)?;
             files::regular(source).map_err(io)?;
             if fs::metadata(source).map_err(io)?.len() > crate::file_content::MAX_CONTENT {
@@ -403,6 +464,12 @@ impl Database {
                 )
                 .map_err(io)?;
                 check_drop_source_stamp(source, &payload)?;
+                if payload.source_disposition == SourceDisposition::Move
+                    && reviewed_move(&payload)
+                    && !super::file_drop_plan::independent_move_source(self, source).map_err(io)?
+                {
+                    return Err(error(ErrorCode::ScopeDenied, "源文件已变化，无法安全移入"));
+                }
                 files::sync_directory(&staging).map_err(io)?;
                 files::sync_directory(&base).map_err(io)?;
                 let baseline = if let DropTarget::Update {
@@ -437,12 +504,7 @@ impl Database {
                     hash,
                     staged: files::relative(&self.workspace_root, &staged).map_err(io)?,
                     update: None,
-                    quarantine: canonical
-                        .parent()
-                        .ok_or_else(|| error(ErrorCode::InvalidArgument, "Source has no parent"))?
-                        .join(format!(".pm-drop-{id}"))
-                        .to_string_lossy()
-                        .into(),
+                    quarantine: recycle_path(&canonical, &id).to_string_lossy().into(),
                 };
                 let mut value = serde_json::to_value(&intent).map_err(io)?;
                 value["canonical_source"] = serde_json::json!(canonical);
@@ -593,7 +655,7 @@ impl Database {
         result.map(|_| ())
     }
     /// No editor seal: observe only an existing immutable native destination receipt.
-    /// Source cleanup is never resumed through this entry point.
+    /// Trash is never repeated; an interrupted quarantine may be safely returned.
     pub(crate) fn file_drop_committed(
         &self,
         request: &RequestContext,
@@ -602,6 +664,9 @@ impl Database {
     ) -> AgentResult<Option<DropResult>> {
         self.file_flow_gui(request, binding)?;
         let target = self.file_drop_target(binding, &request.request_id, intent_id)?;
+        let _intent_lock = self
+            .file_storage_lock(&format!("file-drop-locks/{intent_id}"), 1, true)
+            .map_err(io)?;
         let (json, previous, cleanup, warning): (String, Option<String>, String, Option<String>) =
             self.conn
                 .query_row(
@@ -676,6 +741,7 @@ impl Database {
             content_hash: receipt.content_hash,
             no_change: receipt.no_change,
             cleanup_warning: None,
+            recycle_name: recycle_name(&intent, receipt.no_change),
             old_sessions_closed: matches!(target, DropTarget::Update { .. }) && !receipt.no_change,
         };
         if let Some(previous) = previous {
@@ -688,11 +754,14 @@ impl Database {
                 return Err(io("Drop result does not match native destination receipt"));
             }
         }
-        result.cleanup_warning = warning.or_else(|| {
-            (cleanup != "done").then(|| {
-                "Source cleanup is pending or interrupted; replay did not recycle source".into()
+        result.cleanup_warning = if cleanup == "attempted" {
+            Some(self.drop_restore_interrupted(intent_id, &intent))
+        } else {
+            warning.or_else(|| {
+                (cleanup != "done")
+                    .then(|| "来源回收尚未完成或已中断，本次未再次回收原文件。".into())
             })
-        });
+        };
         Ok(Some(result))
     }
     pub(crate) fn file_drop_commit(
@@ -824,6 +893,7 @@ impl Database {
                 content_hash: receipt.content_hash,
                 no_change: receipt.no_change,
                 cleanup_warning: None,
+                recycle_name: recycle_name(&intent, receipt.no_change),
                 old_sessions_closed: matches!(intent.prepare.target, DropTarget::Update { .. })
                     && !receipt.no_change,
             };
@@ -851,8 +921,12 @@ impl Database {
             result
         };
         if cleanup != "pending" {
-            result.cleanup_warning=warning.or_else(||if cleanup=="attempted"{Some("Source cleanup was interrupted; inspect retained source/quarantine before retrying".into())}else{None});
             let _permit = self.file_commit_permit()?;
+            result.cleanup_warning = if cleanup == "attempted" {
+                Some(self.drop_restore_interrupted(intent_id, &intent))
+            } else {
+                warning
+            };
             return Ok(result);
         }
         let cleanup_outcome =
@@ -903,10 +977,156 @@ impl Database {
             "UPDATE file_drop_intents SET cleanup=?2,warning=?3 WHERE id=?1",
             params![intent_id, state, result.cleanup_warning],
         ) {
-            result.cleanup_warning =
-                Some(format!("Source cleanup result could not be recorded: {e}"));
+            result.cleanup_warning = Some(format!(
+                "无法记录来源回收结果：{e}；请检查原位置 {} 和隔离位置 {}，本次不会再次回收",
+                source.display(),
+                intent.quarantine
+            ));
         }
         Ok(result)
+    }
+    // A new GUI opening no longer has the original request ID. Only reconcile
+    // an already persisted destination whose one-shot Trash marker was set.
+    pub(crate) fn file_drop_recover_interrupted(
+        &self,
+        request: &RequestContext,
+        binding: &WorkspaceBinding,
+        owner: Option<i64>,
+    ) -> AgentResult<Vec<RecoveredMove>> {
+        self.file_flow_gui(request, binding)?;
+        self.authorize_drop_location(request, binding, owner)?;
+        self.ensure_file_flow_schema().map_err(io)?;
+        let ids = self
+            .conn
+            .prepare(
+                "SELECT id FROM file_drop_intents WHERE cleanup='attempted' AND result IS NOT NULL",
+            )
+            .map_err(io)?
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(io)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(io)?;
+        let mut reports = vec![];
+        for id in ids {
+            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(io("移入记录标识无效"));
+            }
+            let _lock = self
+                .file_storage_lock(&format!("file-drop-locks/{id}"), 1, true)
+                .map_err(io)?;
+            let row:Option<(String,String)>=self.conn.query_row(
+                "SELECT payload,result FROM file_drop_intents WHERE id=?1 AND cleanup='attempted'",[&id],
+                |row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(io)?;
+            let Some((json, saved)) = row else { continue };
+            let intent: Intent = serde_json::from_str(&json).map_err(io)?;
+            if intent.prepare.binding.workspace_id != binding.workspace_id
+                || intent.prepare.source_disposition != SourceDisposition::Move
+                || intent.prepare.target.owner() != owner
+            {
+                continue;
+            }
+            let mut result: DropResult = serde_json::from_str(&saved).map_err(io)?;
+            if result.no_change || result.content_hash != intent.hash {
+                return Err(io("无法核对移入回执"));
+            }
+            let _owner = self.file_project_lock(owner, false).map_err(io)?;
+            let _file = self
+                .file_storage_lock("file-version-locks", result.document_id, false)
+                .map_err(io)?;
+            let _permit = self.file_commit_permit()?;
+            if self
+                .document_record(result.document_id)
+                .map_err(io)?
+                .project_id
+                != owner
+            {
+                continue;
+            }
+            self.drop_authorize(request, binding, &intent.prepare.target)?;
+            result.cleanup_warning = Some(self.drop_restore_interrupted(&id, &intent));
+            reports.push(RecoveredMove {
+                intent_id: id,
+                source_path: intent.prepare.source,
+                result,
+            });
+        }
+        Ok(reports)
+    }
+    fn drop_restore_interrupted(&self, id: &str, intent: &Intent) -> String {
+        let source_path: String = match self.conn.query_row(
+            "SELECT json_extract(payload,'$.canonical_source') FROM file_drop_intents WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        ) {
+            Ok(path) => path,
+            Err(e) => {
+                return format!(
+                    "无法核对中断回收的原位置，隔离副本未移动：{e}；隔离位置：{}",
+                    intent.quarantine
+                )
+            }
+        };
+        let source = Path::new(&source_path);
+        let quarantine = Path::new(&intent.quarantine);
+        let attempt =
+            (|| -> anyhow::Result<String> {
+                if recycle_path(source, id) != quarantine
+                    && source.with_file_name(format!(".pm-drop-{id}")) != quarantine
+                {
+                    anyhow::bail!("隔离位置与原位置不匹配");
+                }
+                match fs::symlink_metadata(quarantine) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(format!(
+                        "来源回收曾中断，本次未重复回收。请检查原位置 {}，或在系统回收站查找 {}。",
+                        source.display(),
+                        quarantine.file_name().unwrap_or_default().to_string_lossy()
+                    )),
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => (),
+                }
+                files::regular(quarantine)?;
+                if quarantine.canonicalize()? != quarantine
+                    || quarantine.starts_with(self.workspace_root.canonicalize()?)
+                {
+                    anyhow::bail!("隔离位置已变化，未移动");
+                }
+                if files::path_identity(quarantine)? != intent.source_identity
+                    || files::checksum(quarantine)? != intent.hash
+                {
+                    anyhow::bail!("隔离副本已变化，未移动");
+                }
+                match fs::symlink_metadata(source) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => {
+                        return Ok(format!(
+                            "来源回收曾中断；原位置已有文件，未覆盖。保存副本保留在隔离位置 {}。",
+                            quarantine.display()
+                        ))
+                    }
+                }
+                files::move_exclusive(quarantine, source)?;
+                files::sync_directory(
+                    source
+                        .parent()
+                        .ok_or_else(|| anyhow::anyhow!("原文件缺少父目录"))?,
+                )?;
+                Ok(format!(
+                    "来源回收曾中断；保存副本已安全归还原位置 {}，本次未再次回收。",
+                    source.display()
+                ))
+            })();
+        let warning = attempt.unwrap_or_else(|e| {
+            format!(
+                "来源回收曾中断，未再次回收：{e}。原位置：{}；隔离位置：{}",
+                source.display(),
+                quarantine.display()
+            )
+        });
+        match self.conn.execute("UPDATE file_drop_intents SET cleanup='warning',warning=?2 WHERE id=?1 AND cleanup='attempted'",params![id,warning]) {
+            Ok(_) => warning,
+            Err(e) => format!("{warning}；无法记录找回结果：{e}"),
+        }
     }
     fn drop_cleanup(
         &self,
@@ -932,16 +1152,95 @@ impl Database {
             if current.project_id != intent.prepare.target.owner() {
                 return Err(error(
                     ErrorCode::ScopeDenied,
-                    "Drop target owner changed before cleanup",
+                    "目标归属已变化，外部原文件保留",
+                ));
+            }
+            if current.current_version_number != result.version_number {
+                return Err(error(
+                    ErrorCode::RevisionConflict,
+                    "目标版本已变化，外部原文件保留",
+                ));
+            }
+            let expected_path = match &intent.prepare.target {
+                DropTarget::CopyTo {
+                    owner,
+                    name,
+                    parent_relative,
+                    parent_identity,
+                    ..
+                } => super::file_drop_plan::checked_parent(
+                    self,
+                    *owner,
+                    parent_relative,
+                    parent_identity,
+                )
+                .map_err(io)?
+                .join(name),
+                DropTarget::New { owner, name } => {
+                    self.file_scope_root(*owner).map_err(io)?.join(name)
+                }
+                DropTarget::Update {
+                    managed_path,
+                    reviewed_location,
+                    ..
+                } => {
+                    let path = PathBuf::from(managed_path);
+                    if let Some(location) = reviewed_location {
+                        let parent = path.parent().ok_or_else(|| io("目标缺少父目录"))?;
+                        if super::file_drop_plan::source_stamp(parent).map_err(io)?
+                            != location.parent_identity
+                        {
+                            return Err(error(
+                                ErrorCode::RevisionConflict,
+                                "目标目录已变化，外部原文件保留",
+                            ));
+                        }
+                    }
+                    path
+                }
+            };
+            if Path::new(&current.managed_path) != expected_path {
+                return Err(error(
+                    ErrorCode::RevisionConflict,
+                    "目标位置已变化，外部原文件保留",
+                ));
+            }
+            let registered: Option<String> = self.conn.query_row("SELECT h.content_hash FROM document_versions v JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE v.document_id=?1 AND v.version_number=?2",params![result.document_id,result.version_number],|r|r.get(0)).optional().map_err(io)?;
+            if registered.as_deref() != Some(result.content_hash.as_str()) {
+                return Err(error(
+                    ErrorCode::SourceChanged,
+                    "目标版本内容未核实，外部原文件保留",
+                ));
+            }
+            if reviewed_move(&intent.prepare)
+                && (intent.prepare.move_proof.is_none()
+                    || !super::file_drop_plan::independent_move_source(self, source).map_err(io)?)
+            {
+                return Err(error(
+                    ErrorCode::ScopeDenied,
+                    "来源不再满足独立外部文件移入条件，原文件保留",
                 ));
             }
             let target = PathBuf::from(&current.managed_path);
+            if reviewed_move(&intent.prepare) {
+                let physical:String=self.conn.query_row(
+                    "SELECT physical_identity FROM project_directory_files WHERE document_id=?1",
+                    [result.document_id],|r|r.get(0)).map_err(io)?;
+                if serde_json::to_string(&files::path_identity(&target).map_err(io)?).map_err(io)?
+                    != physical
+                {
+                    return Err(error(
+                        ErrorCode::SourceChanged,
+                        "目标文件已替换，外部原文件保留",
+                    ));
+                }
+            }
             if files::checksum(&target).map_err(io)? != result.content_hash
                 || result.content_hash != intent.hash
             {
                 return Err(error(
                     ErrorCode::SourceChanged,
-                    "Target no longer holds confirmed drop bytes",
+                    "目标内容已变化，外部原文件保留",
                 ));
             }
             files::regular(source).map_err(io)?;
@@ -950,7 +1249,7 @@ impl Database {
             if canonical != source || canonical.starts_with(&root) {
                 return Err(error(
                     ErrorCode::ScopeDenied,
-                    "Workspace-managed source cannot be recycled",
+                    "工作区受管来源不可回收，原文件保留",
                 ));
             }
             if files::path_identity(source).map_err(io)? != intent.source_identity
@@ -958,21 +1257,27 @@ impl Database {
             {
                 return Err(error(
                     ErrorCode::SourceChanged,
-                    "Source was replaced after prepare; retained",
+                    "源文件在准备后已替换，原文件保留",
                 ));
             }
-            let paths=self.conn.prepare("SELECT managed_path FROM documents UNION SELECT managed_path FROM document_versions").map_err(io)?.query_map([],|r|r.get::<_,String>(0)).map_err(io)?.collect::<rusqlite::Result<Vec<_>>>().map_err(io)?;
-            for path in paths {
-                let path = self.decode_path_ref(&path);
-                if path.exists()
+            // The live source is checked for a single link at each boundary.
+            // Scan registered physical aliases only at the destructive boundary.
+            let mut statement=self.conn.prepare("SELECT managed_path FROM documents UNION SELECT managed_path FROM document_versions").map_err(io)?;
+            for path in statement
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(io)?
+            {
+                let path = self.decode_path_ref(&path.map_err(io)?);
+                if path.try_exists().map_err(io)?
                     && files::path_identity(&path).map_err(io)? == intent.source_identity
                 {
                     return Err(error(
                         ErrorCode::ScopeDenied,
-                        "Source aliases managed File content",
+                        "来源与受管文件共用物理内容，原文件保留",
                     ));
                 }
             }
+            drop(statement);
             let quarantine = Path::new(&intent.quarantine);
             // A durable attempted marker prevents a process crash from repeating Trash.
             let synchronous: i64 = self
@@ -987,36 +1292,60 @@ impl Database {
                 .conn
                 .pragma_update(None, "synchronous", synchronous)
                 .map_err(io);
-            recorded?;
+            let recorded = recorded?;
             restored?;
-            files::move_exclusive(source, quarantine).map_err(io)?;
-            files::sync_directory(source.parent().unwrap()).map_err(io)?;
-            let verified = files::path_identity(quarantine).map_err(io)? == intent.source_identity
-                && files::checksum(quarantine).map_err(io)? == intent.hash;
-            if !verified {
-                let _ = files::move_exclusive(quarantine, source);
+            if recorded != 1 {
                 return Err(error(
-                    ErrorCode::SourceChanged,
-                    "Source changed at cleanup; quarantine retained if original path is occupied",
+                    ErrorCode::RevisionConflict,
+                    "来源回收已经处理，未再次回收",
                 ));
+            }
+            if let Err(error) = files::move_exclusive(source, quarantine) {
+                // Rename can succeed even when the subsequent directory sync failed.
+                if !source.try_exists().map_err(io)? {
+                    let restored = self.drop_restore_interrupted(id, intent);
+                    return Err(io(format!("{error}。{restored}")));
+                }
+                return Err(io(error));
+            }
+            let verify = (|| -> anyhow::Result<()> {
+                files::sync_directory(source.parent().unwrap())?;
+                if files::path_identity(quarantine)? != intent.source_identity
+                    || files::checksum(quarantine)? != intent.hash
+                {
+                    anyhow::bail!("回收时源文件已变化");
+                }
+                Ok(())
+            })();
+            if let Err(reason) = verify {
+                let restored = self.drop_restore_interrupted(id, intent);
+                return Err(io(format!("{reason}。{restored}")));
             }
             if let Err(e) = trash.trash(quarantine) {
                 let restored = files::move_exclusive(quarantine, source).map_err(io);
                 if let Err(restore) = restored {
                     return Err(io(format!(
-                        "{e}; source retained at {}: {}",
+                        "移入已保存，但回收失败：{e}；副本保留在隔离位置 {}：{}",
                         quarantine.display(),
                         restore.message
                     )));
                 }
                 return Err(io(format!(
-                    "Source Trash failed; original source retained: {e}"
+                    "移入已保存，但回收失败；原文件已保留在 {}：{e}",
+                    source.display()
                 )));
             }
             files::sync_directory(source.parent().unwrap()).map_err(io)?;
             Ok(())
         })();
-        perform.map_err(|e| e.message)
+        perform.map_err(|e| {
+            format!(
+                "{}。原文件位置：{}；隔离位置：{}",
+                e.message,
+                source.display(),
+                intent.quarantine
+            )
+        })
     }
 }
 #[cfg(test)]
@@ -1091,3 +1420,6 @@ mod copy_to_tests;
 #[cfg(test)]
 #[path = "file_drop_tests.rs"]
 mod integration_tests;
+#[cfg(test)]
+#[path = "file_drop_move_tests.rs"]
+mod move_tests;

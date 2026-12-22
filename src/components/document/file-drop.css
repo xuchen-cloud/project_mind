@@ -30,3 +30,18 @@
   background:var(--color-accent-ring);
   border-style:solid;
 }
+.file-drop-move { display: none; }
+[data-file-dragging] .file-drop-move {
+  display: block;
+  flex: none;
+  margin-top: 4px;
+  padding: 7px;
+  border-radius: 6px;
+  border: 1px dashed var(--color-border-strong);
+  text-align: center;
+  color: var(--color-text);
+  font-size: var(--type-caption-size);
+}
+[data-file-dragging] .file-drop-move:hover { border-style: solid; background: var(--color-bg-subtle); }
+.file-drop-preview__mode { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.file-drop-preview__mode button { color: var(--color-accent); }

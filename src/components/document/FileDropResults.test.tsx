@@ -43,3 +43,14 @@ it("does not automatically reopen the dialog for a new batch after clearing all 
   view.rerender(<FileDropResults batches={[]} onRetry={() => {}} onClear={() => {}} />); expect(screen.queryByRole("dialog")).toBeNull();
   view.rerender(<FileDropResults batches={[{ ...batch, id: "new" }]} onRetry={() => {}} onClear={() => {}} />); expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("identifies a recycled original and never claims a failed cleanup succeeded",()=>{
+  const rows:FileDropReport={...batch,action:"移入",outcomes:[
+    {sourcePath:"/source/a.md",status:"success",moveRequested:true,result:{...result,recycleName:"移入-id-a.md"}},
+    {sourcePath:"/source/b.md",status:"success",moveRequested:true,result:{...result,recycleName:"移入-id-b.md",cleanupWarning:"原件保留"}},
+  ]};
+  render(<FileDropResults batches={[rows]} onRetry={vi.fn()} onClear={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"查看拖入结果"}));
+  expect(screen.getByRole("dialog")).toHaveTextContent("回收站中查找 · 移入-id-a.md");
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("移入-id-b.md");
+});

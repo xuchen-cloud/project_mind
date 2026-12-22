@@ -50,7 +50,7 @@ enum DirectoryPublish {
     ConfirmLocation,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DirectoryFile {
     pub object: ObjectRef,
@@ -298,7 +298,7 @@ pub(crate) fn excluded_project_path(root: &Path, path: &Path) -> Result<bool> {
         crate::project_file_exclusions::is_temporary_file_name,
     ))
 }
-fn business_path(root: &Path, relative: &str) -> Result<PathBuf> {
+pub(super) fn business_path(root: &Path, relative: &str) -> Result<PathBuf> {
     if relative.is_empty()
         || relative.contains(['\\', ':', '\0'])
         || relative
@@ -380,6 +380,7 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_business_file_managed_path ON documents(managed_path COLLATE NOCASE) WHERE storage_mode!='managed_note_image';
             CREATE INDEX IF NOT EXISTS idx_business_file_unicode_path ON documents(id) WHERE storage_mode!='managed_note_image' AND managed_path GLOB '*[^ -~]*';
             CREATE INDEX IF NOT EXISTS idx_business_legacy_file_path ON documents(id) WHERE storage_mode NOT IN ('managed_note_image','project_directory');")?;
+        self.reviewed_move_schema()?;
         crate::source_search_index::SourceIndex::prepare(&self.conn)
             .map_err(|e| anyhow!(e.message))?;
         Ok(())
@@ -1425,6 +1426,7 @@ impl Database {
             [document.id],
         )?;
         self.directory_change(&tx, object, "file.directory.move", hash)?;
+        self.reviewed_finish_move(&tx, object)?;
         tx.commit()?;
         Ok(())
     }
@@ -1432,6 +1434,7 @@ impl Database {
         let (project, id) = file_id(object)?;
         let _project_lock = self.file_project_lock(project, false)?;
         let _file_lock = self.file_version_lock(id)?;
+        if self.reviewed_recover_move_locked(object)? { return Ok(()); }
         let pending: Option<(String,String,String,String,u32)>=self.conn.query_row("SELECT original_path,target_path,physical_identity,content_hash,version_number FROM project_directory_moves WHERE document_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
         let Some((old, next, physical, hash, version)) = pending else {
             return Ok(());
@@ -2322,3 +2325,7 @@ mod recovery;
 
 #[path = "project_directory_tracking.rs"]
 mod tracking;
+
+#[path = "project_directory_files_reviewed_move.rs"]
+mod reviewed_move;
+pub(crate) use reviewed_move::{ReviewedFileMove, RecoveredInternalMove};

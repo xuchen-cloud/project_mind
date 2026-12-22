@@ -224,9 +224,17 @@ fn checked_update_rejects_source_changed_since_plan_before_preparing() {
         expected_version_number: 1,
     };
     assert_eq!(
-        f.db.file_drop_prepare_checked(&f.request, &f.binding, &source, update, None, Some(stamp))
-            .unwrap_err()
-            .code,
+        f.db.file_drop_prepare_checked(
+            &f.request,
+            &f.binding,
+            &source,
+            update,
+            None,
+            Some(stamp),
+            None
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::SourceChanged
     );
     assert_eq!(
@@ -267,6 +275,7 @@ fn same_name_plan_updates_a_nested_import_only_with_its_current_version() {
             update.clone(),
             None,
             Some(entry.source_stamp.clone()),
+            None,
         )
         .unwrap();
     let next =
@@ -283,7 +292,8 @@ fn same_name_plan_updates_a_nested_import_only_with_its_current_version() {
             &source,
             update,
             None,
-            Some(entry.source_stamp.clone())
+            Some(entry.source_stamp.clone()),
+            None
         )
         .is_err());
     let destination = f.root.join("nested/offer.md");
@@ -328,7 +338,8 @@ fn replacing_the_reviewed_folder_while_keeping_the_same_file_blocks_update() {
             &source,
             update,
             None,
-            Some(entry.source_stamp)
+            Some(entry.source_stamp),
+            None
         )
         .is_err());
     assert_eq!(fs::read(dir.join("same.md")).unwrap(), b"old");

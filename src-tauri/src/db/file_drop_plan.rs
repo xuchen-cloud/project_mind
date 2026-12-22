@@ -28,6 +28,8 @@ pub(crate) struct DropPlanEntry {
     pub source_path: String,
     pub relative_path: String,
     pub directory: bool,
+    pub can_move: bool,
+    pub move_proof: Option<String>,
     pub source_stamp: String,
     pub size: u64,
     pub modified_ms: Option<u64>,
@@ -93,7 +95,7 @@ pub(crate) fn validate_drop_name(name: &str) -> Result<()> {
     }
     Ok(())
 }
-fn parent_path(db: &Database, owner: Option<i64>, relative: &str) -> Result<PathBuf> {
+pub(super) fn parent_path(db: &Database, owner: Option<i64>, relative: &str) -> Result<PathBuf> {
     if db.file_scope_archived(owner)? {
         bail!("项目已归档");
     }
@@ -146,10 +148,10 @@ pub(crate) fn checked_parent(
         _ => bail!("目标目录已变化，请重新预检"),
     }
 }
-fn key(name: &str) -> String {
+pub(super) fn key(name: &str) -> String {
     name.to_lowercase()
 }
-fn suggestion(
+pub(super) fn suggestion(
     parent: &Path,
     name: &str,
     reserved: &mut HashSet<String>,
@@ -184,6 +186,92 @@ fn suggestion(
         }
     }
     bail!("可用副本名称超过预检上限")
+}
+struct MoveReview {
+    proof: String,
+    workspace: String,
+    workspace_root: PathBuf,
+    binding: Option<crate::agent::models::WorkspaceBinding>,
+    source: PathBuf,
+    stamp: String,
+}
+static MOVE_REVIEWS: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<MoveReview>>> =
+    std::sync::OnceLock::new();
+fn reviews() -> &'static std::sync::Mutex<std::collections::VecDeque<MoveReview>> {
+    MOVE_REVIEWS.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+}
+pub(super) fn check_move_proof(
+    db: &Database,
+    binding: &crate::agent::models::WorkspaceBinding,
+    source: &Path,
+    stamp: &str,
+    proof: &str,
+) -> Result<()> {
+    let reviews = reviews()
+        .lock()
+        .map_err(|_| anyhow!("移入预检状态不可用，请重新检查"))?;
+    if !reviews.iter().any(|r| {
+        r.proof == proof
+            && r.source == source
+            && r.stamp == stamp
+            && r.workspace == binding.workspace_id
+            && r.workspace_root == db.workspace_root
+            && r.binding.as_ref() == Some(binding)
+    }) {
+        bail!("移入来源未作为独立文件核对，请重新检查");
+    }
+    Ok(())
+}
+pub(super) fn independent_move_source(db: &Database, source: &Path) -> Result<bool> {
+    let metadata = fs::symlink_metadata(source)?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > MAX_BYTES {
+        return Ok(false);
+    }
+    let canonical = source.canonicalize()?;
+    if canonical.starts_with(db.workspace_root.canonicalize()?) {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    if canonical != source {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        if source
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Ok(false);
+        }
+        let mut parent = source.parent();
+        while let Some(path) = parent {
+            if fs::symlink_metadata(path)?.file_type().is_symlink() {
+                return Ok(false);
+            }
+            parent = path.parent();
+        }
+        let file =
+            crate::source_file_snapshot::open_regular(source).map_err(|e| anyhow!(e.message))?;
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if information.nNumberOfLinks != 1 {
+            return Ok(false);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 impl Database {
     fn drop_plan_update(
@@ -246,6 +334,27 @@ impl Database {
     }
     pub(crate) fn file_drop_plan(
         &self,
+        owner: Option<i64>,
+        parent_relative: &str,
+        paths: Vec<String>,
+    ) -> Result<DropPlan> {
+        self.file_drop_plan_inner(None, owner, parent_relative, paths)
+    }
+    pub(crate) fn file_drop_plan_bound(
+        &self,
+        binding: &crate::agent::models::WorkspaceBinding,
+        owner: Option<i64>,
+        parent_relative: &str,
+        paths: Vec<String>,
+    ) -> Result<DropPlan> {
+        if self.native_workspace_id.as_deref() != Some(binding.workspace_id.as_str()) {
+            bail!("工作区已变化");
+        }
+        self.file_drop_plan_inner(Some(binding), owner, parent_relative, paths)
+    }
+    fn file_drop_plan_inner(
+        &self,
+        binding: Option<&crate::agent::models::WorkspaceBinding>,
         owner: Option<i64>,
         parent_relative: &str,
         paths: Vec<String>,
@@ -321,6 +430,7 @@ impl Database {
                         .ok_or_else(|| anyhow!("目标名称不可用"))?,
                 )
         };
+        let selected: HashSet<_> = paths.iter().map(PathBuf::from).collect();
         for input in paths {
             let source = PathBuf::from(&input);
             let name = source
@@ -452,10 +562,41 @@ impl Database {
                         Err(_) => problem = Some("无法读取源目录".into()),
                     }
                 }
+                let can_move = binding.is_some()
+                    && depth == 0
+                    && !directory
+                    && problem.is_none()
+                    && !path
+                        .ancestors()
+                        .skip(1)
+                        .any(|parent| selected.contains(parent))
+                    && independent_move_source(self, &path)?;
+                let move_proof = if can_move {
+                    let proof = file_versions::token();
+                    let mut reviews = reviews()
+                        .lock()
+                        .map_err(|_| anyhow!("移入预检状态不可用"))?;
+                    while reviews.len() >= 8192 {
+                        reviews.pop_front();
+                    }
+                    reviews.push_back(MoveReview {
+                        proof: proof.clone(),
+                        workspace: self.native_workspace_id.clone().unwrap_or_default(),
+                        workspace_root: self.workspace_root.clone(),
+                        binding: binding.cloned(),
+                        source: path.clone(),
+                        stamp: stamp.clone(),
+                    });
+                    Some(proof)
+                } else {
+                    None
+                };
                 plan.entries.push(DropPlanEntry {
                     source_path: path.to_string_lossy().into_owned(),
                     relative_path: relative,
                     directory,
+                    can_move,
+                    move_proof,
                     source_stamp: stamp,
                     size,
                     modified_ms,

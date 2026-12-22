@@ -171,7 +171,7 @@ function DirectoryBranch({ projectId, workspaceRoot, binding, rootPath, relative
         }}>
         {entry.kind === "directory" ? <ChevronRight size={12} strokeWidth={1.5} className="project-directory__chevron" aria-hidden="true" /> : <FileIcon name={entry.name} size={12} />}
         <span className="project-directory__name" title={entry.name}>{entry.name}</span>
-        {entry.kind === "directory" ? <span data-file-drop-directory={entry.relativePath}>复制到此目录</span> : null}
+        {entry.kind === "directory" ? <><span data-file-drop-directory={entry.relativePath}>复制到此目录</span><span data-file-internal-target={entry.relativePath}>移动到此目录</span></> : null}
         {canUpdate ? <span data-file-drop-update>更新版本</span> : null}
         {starred ? <ListPinIndicator label="标星" /> : null}
       </button>}

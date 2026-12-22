@@ -1,0 +1,9 @@
+.file-destination-picker__body { overflow: hidden; }
+.file-destination-picker { display: flex; flex-direction: column; gap: 12px; max-height: 65dvh; min-height: 0; }
+.file-destination-picker > p { overflow-wrap: anywhere; }
+.file-destination-picker nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.file-destination-picker__viewport { height: min(45dvh, 28rem); min-height: 0; display: flex; flex-direction: column; }
+.file-destination-picker__viewport .home-side__list-frame { min-height: 0; flex: 1; }
+.file-destination-picker__viewport .home-side__list { overflow-y: auto; max-height: 100%; }
+.file-destination-picker__viewport .home-side__list > div { display: grid; gap: 6px; }
+.file-destination-picker__viewport button { padding: 8px; text-align: left; overflow-wrap: anywhere; }

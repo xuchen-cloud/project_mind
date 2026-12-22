@@ -1069,7 +1069,7 @@ export function ProjectSidebar({
               </div>
             )}
             </HomeSidebarList>}
-            {activeTab === "files" ? <div data-file-drop-add className="file-drop-copy">复制到 {owner.name} 根目录</div> : null}
+            {activeTab === "files" ? <><div data-file-drop-add className="file-drop-copy">复制到 {owner.name} 根目录</div><div data-file-drop-add data-file-drop-move className="file-drop-move">移入…</div><div className="internal-file-drag__destinations"><div data-file-internal-target="">移动到根目录</div><div data-file-internal-choose>选择目录…</div></div></> : null}
         </div>
       </div>
 
