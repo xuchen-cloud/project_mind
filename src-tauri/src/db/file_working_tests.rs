@@ -1213,3 +1213,180 @@ fn moved_file_working_save_keeps_renames_on_live_volume_and_history_immutable() 
 
 #[path = "file_working_volume_tests.rs"]
 mod volume_tests;
+
+#[test]
+fn recovery_archive_preserves_saved_bytes_and_external_file_and_replays() {
+    let mut f = fixture();
+    let (session, initial) = session(&f);
+    let saved = save(
+        &f,
+        &session,
+        &initial,
+        "saved recovery",
+        "save-recovery",
+        1000,
+    )
+    .unwrap();
+    fs::write(&f.path, b"external replacement").unwrap();
+    let input = crate::file_working::WorkingRecoveryArchive {
+        object: f.object.clone(),
+        expected_revision: saved.revision,
+        expected_content_hash: saved.content_hash.clone(),
+        expected_version_number: 1,
+    };
+    let mut request = f.request.clone();
+    request.request_id = "recovery-archive".into();
+    let result =
+        f.db.file_working_recovery_archive(&request, &f.binding, &input)
+            .unwrap();
+    assert!(!result.pending_archive);
+    assert_eq!(result.archived_version_number, 2);
+    assert_eq!(fs::read(&f.path).unwrap(), b"external replacement");
+    let versions = history(&mut f);
+    assert_eq!(versions.len(), 2);
+    let snapshot = f.db.document_record(f.object.id.parse().unwrap()).unwrap();
+    let path: String = f
+        .db
+        .conn
+        .query_row(
+            "SELECT managed_path FROM document_versions WHERE document_id=?1 AND version_number=2",
+            [snapshot.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read(f.db.decode_path_ref(&path)).unwrap(),
+        b"saved recovery"
+    );
+    let replay =
+        f.db.file_working_recovery_archive(&request, &f.binding, &input)
+            .unwrap();
+    assert_eq!(replay.archived_version_number, 2);
+    assert_eq!(history(&mut f).len(), 2);
+}
+
+fn recovery_input(
+    f: &Fixture,
+    saved: &WorkingStatus,
+) -> crate::file_working::WorkingRecoveryArchive {
+    crate::file_working::WorkingRecoveryArchive {
+        object: f.object.clone(),
+        expected_revision: saved.revision,
+        expected_content_hash: saved.content_hash.clone(),
+        expected_version_number: 1,
+    }
+}
+#[test]
+fn recovery_archive_requires_pending_content_exact_cas_and_owner() {
+    let mut f = fixture();
+    let (session, initial) = session(&f);
+    let saved = save(&f, &session, &initial, "saved", "saved", 1000).unwrap();
+    let input = recovery_input(&f, &saved);
+    for field in 0..4 {
+        let mut invalid = input.clone();
+        match field {
+            0 => invalid.expected_revision += 1,
+            1 => invalid.expected_content_hash = "wrong".into(),
+            2 => invalid.expected_version_number += 1,
+            _ => invalid.object.workspace_id = "foreign".into(),
+        }
+        assert!(f
+            .db
+            .file_working_recovery_archive(&f.request, &f.binding, &invalid)
+            .is_err());
+    }
+    assert_eq!(history(&mut f).len(), 1);
+    fs::remove_file(&f.path).unwrap();
+    assert!(f
+        .db
+        .file_working_pending_match(&f.object)
+        .unwrap().is_some_and(|matched| !matched));
+    let result =
+        f.db.file_working_recovery_archive(&f.request, &f.binding, &input)
+            .unwrap();
+    assert!(!result.pending_archive);
+    assert!(!f.path.exists());
+    assert!(!f
+        .db
+        .file_working_pending_match(&f.object)
+        .unwrap().is_some_and(|matched| !matched));
+    let mut other = f.request.clone();
+    other.request_id = "second-recovery".into();
+    assert!(f
+        .db
+        .file_working_recovery_archive(&other, &f.binding, &input)
+        .is_err());
+    assert_eq!(history(&mut f).len(), 2);
+}
+#[test]
+fn recovery_archive_rejects_corrupt_saved_bytes_and_unresolved_journal() {
+    let mut f = fixture();
+    let (session, initial) = session(&f);
+    let saved = save(&f, &session, &initial, "saved", "saved", 1000).unwrap();
+    let input = recovery_input(&f, &saved);
+    let id: i64 = f.object.id.parse().unwrap();
+    assert_eq!(f.db.file_working_pending_match(&f.object).unwrap(), Some(true));
+    f.db.conn
+        .execute(
+            "UPDATE file_working_contents SET journal='{}' WHERE document_id=?1",
+            [id],
+        )
+        .unwrap();
+    assert!(f
+        .db
+        .file_working_recovery_archive(&f.request, &f.binding, &input)
+        .is_err());
+    f.db.conn
+        .execute(
+            "UPDATE file_working_contents SET journal=NULL,bytes=?1 WHERE document_id=?2",
+            params![b"corrupt".as_slice(), id],
+        )
+        .unwrap();
+    assert!(f
+        .db
+        .file_working_recovery_archive(&f.request, &f.binding, &input)
+        .is_err());
+    assert_eq!(f.db.file_working_pending_match(&f.object).unwrap(), Some(true));
+    let metadata =
+        f.db.file_working_recovery_read_options(&f.request, &f.binding, &f.object, true)
+            .unwrap();
+    assert!(metadata.base64.is_empty());
+    assert!(metadata.pending_archive);
+    assert_eq!(metadata.archived_version_number, 1);
+
+    assert!(f
+        .db
+        .file_working_recovery_read(&f.request, &f.binding, &f.object)
+        .is_err());
+    assert_eq!(history(&mut f).len(), 1);
+    assert_eq!(fs::read(&f.path).unwrap(), b"saved");
+}
+
+#[test]
+fn recovery_archive_outbox_failure_retains_pending_and_can_retry() {
+    let mut f = fixture();
+    let (session, initial) = session(&f);
+    let saved = save(&f, &session, &initial, "saved", "saved", 1000).unwrap();
+    let input = recovery_input(&f, &saved);
+    fs::remove_file(&f.path).unwrap();
+    f.db.conn.execute_batch("CREATE TRIGGER reject_recovery_outbox BEFORE INSERT ON agent_change_log BEGIN SELECT RAISE(ABORT,'test outbox failure'); END;").unwrap();
+    assert!(f
+        .db
+        .file_working_recovery_archive(&f.request, &f.binding, &input)
+        .is_err());
+    assert_eq!(history(&mut f).len(), 1);
+    let recovery =
+        f.db.file_working_recovery_read(&f.request, &f.binding, &f.object)
+            .unwrap();
+    assert!(recovery.pending_archive);
+    assert_eq!(recovery.archived_version_number, 1);
+    f.db.conn
+        .execute_batch("DROP TRIGGER reject_recovery_outbox;")
+        .unwrap();
+    let result =
+        f.db.file_working_recovery_archive(&f.request, &f.binding, &input)
+            .unwrap();
+    assert!(!result.pending_archive);
+    assert_eq!(result.archived_version_number, 2);
+    assert!(!f.path.exists());
+}

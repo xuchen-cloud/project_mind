@@ -16,6 +16,9 @@ async function command<T>(name: string, payload: Record<string, unknown>): Promi
 }
 
 export const projectFileApi = {
+  recoverMissing: (binding: AgentWorkspaceBinding, object: AgentObjectRef, expectedVersionNumber: number, expectedContentHash: string) =>
+    command<ProjectDirectoryFile>("project_file_recover_missing", { binding, object, expectedVersionNumber, expectedContentHash }),
+  rescan: (binding: AgentWorkspaceBinding, projectId: number | null) => command<void>("project_file_rescan", { binding, projectId }),
   register: (binding: AgentWorkspaceBinding, projectId: number | null, relativePath: string) =>
     command<ProjectDirectoryFile>("project_file_register", { binding, projectId, relativePath }),
   resolve: (binding: AgentWorkspaceBinding, object: AgentObjectRef) =>

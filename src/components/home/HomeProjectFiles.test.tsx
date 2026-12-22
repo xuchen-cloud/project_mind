@@ -12,9 +12,9 @@ const mutations = vi.hoisted(() => ({
   documentAddVersionMutation: { mutate: vi.fn(), isPending: false },
   documentDeleteMutation: { mutate: vi.fn(), isPending: false },
 }));
-const native = vi.hoisted(() => ({ bindingGet: vi.fn(), register: vi.fn(), projectPageGet: vi.fn() }));
+const native = vi.hoisted(() => ({ bindingGet: vi.fn(), register: vi.fn(), rescan: vi.fn(), projectPageGet: vi.fn() }));
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: native.bindingGet } }));
-vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { register: native.register } }));
+vi.mock("../../services/projectFileApi", () => ({ projectFileApi: { register: native.register, rescan: native.rescan } }));
 vi.mock("../../hooks/useWindowFileDrop", () => ({ useWindowFileDrop: () => ({ nativeWindowFileDrop: false }) }));
 vi.mock("../../hooks/useDocumentMutations", () => ({ useDocumentMutations: () => mutations }));
 vi.mock("../../services/projectMindApi", () => ({ projectMindApi: { projectPageGet: native.projectPageGet, projectTagSettingsGet: async () => ({ tags: [] }) } }));
@@ -378,4 +378,27 @@ it.each([7, null])("keeps file pin at the trailing edge in flat and directory vi
   expect(mutations.documentMetaMutation.mutate).toHaveBeenCalledWith({ documentId: 42, isStarred: false });
   view.rerender(component(files.map(item => ({ ...item, isStarred: false }))));
   expect(within(tree).queryByLabelText("标星")).toBeNull();
+});
+it("keeps filtered missing and changed files reachable in both layouts", async () => {
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: 7, rootPath: "/project", workspaceRoot: "/workspace", name: "Project" }} documents={[{ ...documents[0], health: "missing" }, { ...documents[1], health: "changed" }]} filter={{ query: "nothing", tagId: null }} /></QueryClientProvider>);
+  const entry = screen.getByRole("button", { name: "已移除与需要处理的文件（2）" }); expect(entry).toBeVisible();
+  fireEvent.click(entry); expect(screen.getByRole("button", { name: "result.txt · 已移除" })).toBeVisible(); expect(screen.getByRole("button", { name: "other.txt · 需要处理" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭异常处理" }));
+  fireEvent.click(screen.getByRole("button", { name: "文件树展示" })); expect(entry).toBeVisible();
+});
+it("requests a backend rescan only on explicit manual refresh in Tauri", async () => {
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+  const { wrap } = flatPanel(); render(wrap());
+  await waitFor(() => expect(native.bindingGet).toHaveBeenCalled()); expect(native.rescan).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "刷新文件列表" }));
+  await waitFor(() => expect(native.rescan).toHaveBeenCalledWith({ workspaceId: "workspace", generation: "open-1" }, 7));
+});
+it("dismisses discovery failures while preserving an explicit retry entry", async () => {
+  vi.mocked(projectDirectoryApi.list).mockRejectedValueOnce(new Error("directory offline"));
+  const { wrap } = flatPanel(); render(wrap());
+  expect(await screen.findByRole("alert")).toHaveTextContent("directory offline");
+  fireEvent.click(screen.getByRole("button", { name: "关闭发现错误" })); expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试发现文件" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "重试发现文件" })).toBeNull());
 });

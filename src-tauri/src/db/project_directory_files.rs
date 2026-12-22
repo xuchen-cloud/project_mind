@@ -147,11 +147,17 @@ struct ScanCursor {
     scan_id: String,
     sequence: u64,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum ScanMode { Explicit, NewOnly, Observe }
+
+const WORKING_CONFLICT: &str = "外部文件与尚未归档的工作副本不一致。请先保留副本，再核对当前文件。";
+
 struct ScanSession {
     root: PathBuf,
     workspace_id: String,
     project_id: Option<i64>,
-    only_new: bool,
+    mode: ScanMode,
+    missing_after: i64,
     start_relative: String,
     sequence: u64,
     stack: Vec<ScanFrame>,
@@ -184,9 +190,11 @@ pub(crate) struct ScanExcluded {
     pub relative_path: String,
     pub reason: String,
 }
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DirectoryScan {
+    #[serde(skip)]
+    pub observed: Vec<String>,
     pub files: Vec<DirectoryFile>,
     pub failures: Vec<ScanFailure>,
     pub excluded: Vec<ScanExcluded>,
@@ -695,7 +703,13 @@ impl Database {
     ) -> Result<DirectoryFile> {
         self.directory_require_no_pending(path, project)?;
         let replacement = mode != DirectoryPublish::Observe;
-        if !replacement && self.file_working_matches_live(existing)? { return self.directory_projection(existing); }
+        if !replacement {
+            match self.file_working_pending_match(existing)? {
+                Some(true) => return self.directory_projection(existing),
+                Some(false) => return Err(failure("revision_conflict", WORKING_CONFLICT)),
+                None => {}
+            }
+        }
         let _identity_lock = self.file_storage_lock("file-import-identities", 1, true)?;
         let root = self.directory_owner(workspace, project)?;
         let relative = file_versions::relative(&root, path)?.replace('\\', "/");
@@ -950,14 +964,12 @@ impl Database {
             if Path::new(&document.managed_path) != expected {
                 return Err(failure("revision_conflict", "文件位置已变化，请重新核对。"));
             }
-            if let Err(error) = self.file_working_require_archived(id) {
-                if error.code == crate::agent::errors::ErrorCode::RevisionConflict {
-                    return self.directory_projection(object);
-                }
-                return Err(anyhow!(error.message));
+            if self.directory_has_pending_write(id)? {
+                return Err(failure("revision_conflict", "文件尚有待恢复的操作，请先核对。"));
             }
             let current = self.directory_projection(object)?;
-            if current.state == "ambiguous" || current.state == "missing" { return Ok(current); }
+            if (current.state == "ambiguous" && current.reason.as_deref() != Some(WORKING_CONFLICT))
+                || current.state == "missing" { return Ok(current); }
         }
         let path = PathBuf::from(&document.managed_path);
         let relative = path
@@ -965,6 +977,25 @@ impl Database {
             .to_str()
             .ok_or_else(|| failure("invalid_path", "Path is not UTF-8"))?
             .replace('\\', "/");
+        if !fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
+            return Err(failure("source_not_ready", "文件根目录暂不可用，请检查挂载和访问权限后重试。"));
+        }
+        // A confirmed absence breaks same-path continuity. Even a failed
+        // probe (e.g. a symlink or a denied ancestor) must not replace this
+        // state with "unavailable" and let a future occupant inherit history.
+        if document.health == "missing" && document.storage_mode == "project_directory" {
+            let mut previous = self.directory_projection(object)?;
+            let candidate = business_path(&root, &relative)?;
+            match fs::symlink_metadata(candidate) {
+                Ok(_) => previous.reason = Some("原位置已有文件，请核对后再关联原有历史。".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            return Ok(previous);
+        }
+        if let Err(error) = business_path(&root, &relative) {
+            return self.directory_state(object, "unavailable", &error.to_string());
+        }
         if let Err(error) = fs::symlink_metadata(&path) {
             return self.directory_state(
                 object,
@@ -976,19 +1007,20 @@ impl Database {
                 &error.to_string(),
             );
         }
-        // A confirmed absence breaks same-path continuity. A later manual
-        // open must not bypass the watcher's identity guard.
-        if document.health == "missing" && document.storage_mode == "project_directory" {
-            let mut previous = self.directory_projection(object)?;
-            previous.reason = Some("原位置已有文件，请核对后再关联原有历史。".into());
-            return Ok(previous);
-        }
-        // A missing original (including a removed ancestor) is a navigation
-        // state. Do not read its physical identity before reporting missing:
-        // persisted working bytes and immutable versions remain available.
-        if self.file_working_matches_live(object)? { return self.directory_projection(object); }
-        if let Err(error) = business_path(&root, &relative) {
-            return self.directory_state(object, "unavailable", &error.to_string());
+        if let Some(matches) = self.file_working_pending_match(object)? {
+            if !matches {
+                return self.directory_state(object, "ambiguous", WORKING_CONFLICT);
+            }
+            let current = self.directory_projection(object)?;
+            if current.reason.as_deref() == Some(WORKING_CONFLICT) {
+                let tx = self.conn.unchecked_transaction()?;
+                tx.execute("UPDATE project_directory_files SET state='ready',reason=NULL WHERE document_id=?1", [id])?;
+                tx.execute("UPDATE documents SET health='normal' WHERE id=?1", [id])?;
+                self.directory_change(&tx, object, "file.directory.state", "ready")?;
+                tx.commit()?;
+                return self.directory_projection(object);
+            }
+            return Ok(current);
         }
         let identity = serde_json::to_string(&file_versions::path_identity(&path)?)?;
         let known: Option<String> = self
@@ -1686,8 +1718,8 @@ impl Database {
         }
         self.document_record(document.id)
     }
-    /// Discovery only: already registered paths retain their identity and head.
-    /// Explicit reads/resolves remain responsible for external content changes.
+    /// Legacy discovery-only mode used by bounded enumeration tests.
+    #[cfg(test)]
     pub(crate) fn project_file_scan_new(
         &self,
         workspace: &str,
@@ -1696,7 +1728,7 @@ impl Database {
         limit: u32,
     ) -> Result<DirectoryScan> {
         let project = project.into();
-        self.project_file_scan_page(workspace, project, cursor, limit, false, true, "")
+        self.project_file_scan_page(workspace, project, cursor, limit, false, ScanMode::NewOnly, "")
     }
     pub(crate) fn project_file_scan(
         &self,
@@ -1707,20 +1739,28 @@ impl Database {
         cancelled: bool,
     ) -> Result<DirectoryScan> {
         let project = project.into();
-        self.project_file_scan_page(workspace, project, cursor, limit, cancelled, false, "")
+        self.project_file_scan_page(workspace, project, cursor, limit, cancelled, ScanMode::Explicit, "")
+    }
+    /// The worker only enumerates names here. Its next step validates each
+    /// stable observation through the exact same path as a native file event.
+    pub(crate) fn project_file_observe_page(
+        &self, workspace: &str, project: Option<i64>, cursor: Option<&str>, relative: &str,
+    ) -> Result<DirectoryScan> {
+        self.project_file_scan_page(workspace, project, cursor, 64, false, ScanMode::Observe, relative)
     }
     /// Native event paths are revalidated at the business boundary. A File
     /// event does no directory enumeration; directory copies scan that subtree.
     pub(crate) fn project_file_scan_new_at(
         &self, workspace: &str, project: Option<i64>, relative: &str,
-        cursor: Option<&str>, limit: u32,
+        cursor: Option<&str>,
     ) -> Result<DirectoryScan> {
         self.directory_schema()?;
         let root = self.directory_owner(workspace, project)?;
         if cursor.is_some() {
-            return self.project_file_scan_page(workspace, project, cursor, limit, false, true, relative);
+            return self.project_file_observe_page(workspace, project, cursor, relative);
         }
         let mut result = DirectoryScan {
+            observed: vec![],
             files: vec![], failures: vec![], excluded: vec![], next_cursor: None,
             complete: true, cancelled: false,
             #[cfg(test)]
@@ -1734,6 +1774,21 @@ impl Database {
         let candidate = root.join(relative);
         file_versions::relative(&root, &candidate)?;
         if fs::symlink_metadata(&candidate).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+            // An offline root or an unreadable parent is not proof of removal.
+            if !fs::symlink_metadata(&root)?.is_dir() { return Err(failure("invalid_path", "文件根目录暂不可用")); }
+            let id: Option<i64> = self.conn.query_row(
+                "SELECT id FROM agent_visible_files WHERE project_id IS ?1 AND managed_path=?2 AND storage_mode='project_directory'",
+                params![project, self.encode_path_ref(&candidate)], |row| row.get(0),
+            ).optional()?;
+            if let Some(id) = id {
+                business_path(&root, relative)?;
+                let object = ObjectRef { workspace_id: workspace.into(), scope: super::file_scope::scope(project), kind: ObjectKind::File, id: id.to_string() };
+                let previous = self.directory_projection(&object)?;
+                let next = self.directory_refresh_at(&object, Some(&candidate))?;
+                if next != previous { result.files.push(next); }
+            } else if self.has_registered_descendant(project, &candidate)? {
+                return self.project_file_observe_page(workspace, project, None, relative);
+            }
             return Ok(result);
         }
         let path = match business_path(&root, relative) {
@@ -1750,7 +1805,7 @@ impl Database {
             Err(error) => return Err(error.into()),
         };
         if metadata.is_dir() {
-            return self.project_file_scan_page(workspace, project, None, limit, false, true, relative);
+            return self.project_file_observe_page(workspace, project, None, relative);
         }
         if !metadata.is_file() { return Ok(result); }
         let known: Option<i64> = self.conn.query_row(
@@ -1770,7 +1825,11 @@ impl Database {
                 }
             }
         } else {
-            match self.project_file_register(workspace, project, relative) {
+            let refreshed = self.follow_external_move(workspace, project, &path).and_then(|moved| match moved {
+                Some(file) => Ok(file),
+                None => self.project_file_register(workspace, project, relative),
+            });
+            match refreshed {
                 Ok(file) => result.files.push(file),
                 Err(error) => {
                     result.failures.push(ScanFailure { relative_path: relative.into(), reason: format!("{error:#}") });
@@ -1787,7 +1846,7 @@ impl Database {
         cursor: Option<&str>,
         limit: u32,
         cancelled: bool,
-        only_new: bool,
+        mode: ScanMode,
         start_relative: &str,
     ) -> Result<DirectoryScan> {
         use base64::{engine::general_purpose::STANDARD, Engine};
@@ -1813,6 +1872,7 @@ impl Database {
             ScanCursor { workspace_id: workspace.into(), project_id: project, scan_id: file_versions::token(), sequence: 0 }
         };
         let mut result = DirectoryScan {
+            observed: vec![],
             files: vec![], failures: vec![], excluded: vec![], next_cursor: None,
             complete: false, cancelled,
             #[cfg(test)]
@@ -1834,14 +1894,18 @@ impl Database {
                     return Err(failure("scan_capacity", "Too many active directory scans; finish an existing scan first"));
                 }
                 sessions.insert(position.scan_id.clone(), std::sync::Arc::new(std::sync::Mutex::new(ScanSession {
-                    root: root.clone(), workspace_id: workspace.into(), project_id: project, only_new, start_relative: start_relative.into(), sequence: 0,
-                    stack: vec![ScanFrame::new(start_relative.into())], touched: std::time::Instant::now(),
+                    root: root.clone(), workspace_id: workspace.into(), project_id: project, mode, missing_after: 0,
+                    start_relative: start_relative.into(), sequence: 0,
+                    stack: if mode == ScanMode::Observe && !start_relative.is_empty()
+                        && fs::symlink_metadata(root.join(start_relative)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        { vec![] } else { vec![ScanFrame::new(start_relative.into())] },
+                    touched: std::time::Instant::now(),
                 })));
             }
             sessions.get(&position.scan_id).cloned().ok_or_else(|| failure("scan_expired", "Directory scan expired; start again"))?
         };
         let mut progress = session.lock().unwrap();
-        if progress.root != root || progress.workspace_id != workspace || progress.project_id != project || progress.only_new != only_new || progress.start_relative != start_relative {
+        if progress.root != root || progress.workspace_id != workspace || progress.project_id != project || progress.mode != mode || progress.start_relative != start_relative {
             return Err(failure("ownership_mismatch", "Scan cursor belongs to another scope or mode"));
         }
         if progress.sequence != position.sequence {
@@ -1967,13 +2031,18 @@ impl Database {
                 });
                 continue;
             }
-            if only_new && self.conn.query_row(
+            if mode == ScanMode::Observe {
+                result.observed.push(relative);
+                processed += 1;
+                continue;
+            }
+            if mode == ScanMode::NewOnly && self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM documents WHERE project_id IS ?1 AND managed_path=?2 AND storage_mode='project_directory')",
                 params![project, self.encode_path_ref(&root.join(&relative))], |r| r.get::<_, bool>(0),
             )? {
                 continue;
             }
-            if only_new {
+            if mode == ScanMode::NewOnly {
                 // Five small Files may share a page; large snapshots yield once
                 // the existing per-File byte budget has been charged. Oversized
                 // Files cost no snapshot bytes and still become visible failures.
@@ -1999,10 +2068,19 @@ impl Database {
             }
         }
         if terminal_error.is_some() { progress.stack.clear(); }
-        result.complete = progress.stack.is_empty() && result.failures.is_empty() && terminal_error.is_none();
+        let mut finished = progress.stack.is_empty();
+        if finished && mode == ScanMode::Observe && terminal_error.is_none() {
+            // The tree contains no entries for deleted files. Examine a bounded
+            // page of registered paths, also after overflow and while reopening.
+            let checked = self.observe_missing_page(&root, project, start_relative, &mut progress.missing_after, &mut result);
+            match checked {
+                Ok(done) => finished = done,
+                Err(error) => terminal_error = Some(error),
+            }
+        }
+        result.complete = finished && result.failures.is_empty() && terminal_error.is_none();
         #[cfg(test)]
         { result.entries_read = entries_read; }
-        let finished = progress.stack.is_empty();
         if !finished {
             progress.sequence += 1;
             let next = ScanCursor { workspace_id: workspace.into(), project_id: project, scan_id: position.scan_id.clone(), sequence: progress.sequence };
@@ -2238,3 +2316,9 @@ mod tests;
 
 #[path = "project_directory_files_restore.rs"]
 mod restore;
+
+#[path = "project_directory_files_recovery.rs"]
+mod recovery;
+
+#[path = "project_directory_tracking.rs"]
+mod tracking;

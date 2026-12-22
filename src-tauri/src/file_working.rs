@@ -482,9 +482,28 @@ pub(crate) async fn recalculate<
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorkingRecovery {
+    pub pending_archive: bool,
+    pub archived_version_number: i64,
     pub object: ObjectRef,
     pub revision: i64,
     pub content_hash: String,
     pub name: String,
     pub base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorkingRecoveryArchive {
+    pub object: ObjectRef,
+    pub expected_revision: i64,
+    pub expected_content_hash: String,
+    pub expected_version_number: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorkingRecoveryRead {
+    pub object: ObjectRef,
+    #[serde(default)]
+    pub metadata_only: bool,
 }

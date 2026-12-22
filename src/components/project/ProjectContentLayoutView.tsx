@@ -19,6 +19,7 @@ export interface ContentPageProps {
   tab: ContentTab;
   visible: boolean;
   focused: boolean;
+  requestClose?: (confirmDiscard: () => void) => Promise<void>;
   registerCloseGuard: (close: () => Promise<void>, strictSave?: () => Promise<void>) => () => void;
 }
 
@@ -266,7 +267,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
   renderOverview?: (visible: boolean) => ReactNode;
   onSelect: (paneId: PaneId, tabId: string) => void;
   onOverview: () => void;
-  onClose: (tabId: string, guard?: () => Promise<void>) => Promise<void>;
+  onClose: (tabId: string, guard?: () => Promise<void>, confirmDiscard?: () => void) => Promise<void>;
   registerLeaveGuard?: (guard: (object?: MovingContentObject) => Promise<void>, lockObject: (object: MovingContentObject) => () => void, moved: (object: MovingContentObject, nativeSessionsClosed: boolean) => void) => () => void;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -330,7 +331,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
   }, [scope.workspaceId, scope.projectId, active]);
   const narrow = contentWidth > 0 && contentWidth < 720;
   const [error, setError] = useState<string | null>(null);
-  const [closing, setClosing] = useState<string | null>(null);
+  const closing = useRef(new Set<string>());
   const guards = useRef(new Map<string, { close: () => Promise<void>; strictSave?: () => Promise<void> }>());
   const movingIds = useRef(new Map<string, number>());
   const moveStates = useRef(new Map<string, { committed: boolean; nativeSessionsClosed?: boolean }>());
@@ -413,12 +414,12 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
     if (root.current) observer.observe(root.current);
     return () => observer.disconnect();
   }, []);
-  async function close(id: string) {
-    if (closing || movingIds.current.has(id)) return;
-    setClosing(id); setError(null);
-    try { await onClose(id, guards.current.get(id)?.close); }
+  async function close(id: string, confirmDiscard?: () => void) {
+    if (closing.current.has(id) || movingIds.current.has(id)) return;
+    closing.current.add(id); setError(null);
+    try { await onClose(id, guards.current.get(id)?.close, confirmDiscard); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setClosing(null); }
+    finally { closing.current.delete(id); }
   }
   function registrar(id: string) {
     let value = registrars.current.get(id);
@@ -502,7 +503,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
         return <div key={tab.id} id={`content-page-${tab.id}`} role="tabpanel" aria-labelledby={`content-tab-${tab.id}`} className="project-content__page"
           hidden={!visible} inert={!visible || moving.has(tab.id)} aria-busy={moving.has(tab.id) || undefined} style={{ gridColumn: singlePane ? 1 : index + 1, gridRow: 2 }} data-content-object={`${tab.object.kind}:${tab.object.id}`}
           onPointerDownCapture={() => useProjectContentStore.getState().focus(scope, pane.id)} onFocusCapture={() => useProjectContentStore.getState().focus(scope, pane.id)}>
-          <ProjectContentMoveContext.Provider value={moveState}>{renderPage({ tab, visible, focused, registerCloseGuard: registrar(tab.id) })}</ProjectContentMoveContext.Provider>
+          <ProjectContentMoveContext.Provider value={moveState}>{renderPage({ tab, visible, focused, requestClose: check => close(tab.id, check), registerCloseGuard: registrar(tab.id) })}</ProjectContentMoveContext.Provider>
         </div>;
       })}
       {layout.panes.filter(pane => pane.id === "right" && pane.selectedTabId === null).map(pane => <div key={`empty-${pane.id}`} className="project-content__empty" style={{ gridColumn: singlePane ? 1 : layout.panes.indexOf(pane) + 1, gridRow: 2 }} hidden={!active || (singlePane && split && pane.id !== layout.focusedPaneId)}

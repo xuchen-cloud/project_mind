@@ -1,3 +1,4 @@
+import {FileEditError} from "./FileEditError";
 import { EditorLoading } from "./EditorLoading";
 import {lazy, Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -41,6 +42,7 @@ export function MarkdownFileContent({toolbar, menuToolbar, binding, baseline, wo
   const key = JSON.stringify([binding.workspaceId,binding.generation,baseline.object,working?.sessionId ?? baseline.versionNumber,working ? undefined : baseline.expectedContentHash]);
   const [snapshot, setSnapshot] = useState<FileEditSession<string, string>['snapshot']>();
   const [error, setError] = useState<string>();
+  const [saveAttempt, setSaveAttempt] = useState(0);
   const beforeSave = useRef<(() => Promise<void>) | null>(null);
   const currentReadOnly = useRef(readOnly); currentReadOnly.current = readOnly;
   const pending = useRef(false);
@@ -110,6 +112,7 @@ export function MarkdownFileContent({toolbar, menuToolbar, binding, baseline, wo
   async function performSave(current: FileEditSession<string, string>) {
     const epoch = identity.current;
     setError(undefined);
+    setSaveAttempt(attempt => attempt + 1);
     try {
       if (beforeSave.current && !current.snapshot.saving) await beforeSave.current();
       if (identity.current !== epoch) return;
@@ -156,7 +159,7 @@ export function MarkdownFileContent({toolbar, menuToolbar, binding, baseline, wo
       <span className="office-file-content__status" role="status">{status}</span>
       {!readOnly ? <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!snapshot || snapshot.saving || (!snapshot.dirty && !isPending)} aria-label="保存" title="立即保存（默认自动保存）" leadingIcon={<Save size={14} aria-hidden="true" />} onClick={() => void save().catch(() => {})}/> : null}
     </>, toolbar) : null}
-    {error ? <p role="alert">{error}。修改已保留，请解决后重试保存。</p> : null}
+    {error ? <FileEditError key={JSON.stringify([key, saveAttempt, error])} message={`${error}。修改已保留，请解决后重试保存。`} onRetry={!readOnly ? () => void save().catch(() => {}) : undefined} retryDisabled={snapshot?.saving}/> : null}
     <div className="office-file-content__editor">
       <Suspense fallback={<EditorLoading format="markdown" stage="runtime" />}>
         {snapshot ? <MarkdownEditor

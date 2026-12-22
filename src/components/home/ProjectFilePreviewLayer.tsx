@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useProjectFileNavigation } from "../../lib/project-file-navigation";
 import { getErrorMessage } from "../../lib/errors";
 import { projectDirectoryApi } from "../../services/projectDirectoryApi";
+import { FileRecoveryWorking } from "./FileRecoveryWorking";
 import { Dialog } from "../../ui/components";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { projectFileApi } from "../../services/projectFileApi";
@@ -19,6 +20,8 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
   const request = useProjectFileNavigation(state => state.request);
   const close = useProjectFileNavigation(state => state.close);
   const [candidate, setCandidate] = useState<{ file: ProjectDirectoryFile; path: string; binding: AgentWorkspaceBinding; request: typeof request }>();
+  const [showWorking, setShowWorking] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     if (request && (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) close();
@@ -26,7 +29,7 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    setCandidate(undefined);
+    setCandidate(undefined); setShowWorking(false);
     if (!request || (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) return;
     void (async () => {
       if (!workspaceRoot) throw new Error("请先打开工作区");
@@ -48,10 +51,12 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
         controller.signal.throwIfAborted();
         const relocation = registered.state === "ambiguous" && registered.relativePath !== path;
         const reusedPath = registered.state === "missing" && registered.relativePath === path && !!registered.contentHash;
-        if ((relocation || reusedPath)
+        const conflicted = registered.state === "ambiguous" && registered.relativePath === path && !!registered.contentHash;
+        if ((relocation || reusedPath || conflicted)
           && registered.object.workspaceId === binding.workspaceId && registered.object.kind === "file"
           && sameFileOwner(registered.object.scope, fileOwnerScope(request.projectId))) {
           setCandidate({ file: registered, path, binding, request });
+          if (conflicted) setError(registered.reason ?? "文件需要核对");
           return null;
         }
         return registered;
@@ -70,10 +75,10 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
       close();
     })().catch(cause => { if (!controller.signal.aborted) setError(getErrorMessage(cause, "无法打开文件")); });
     return () => controller.abort();
-  }, [request, currentProjectId, workspaceRoot, close]);
+  }, [request, currentProjectId, workspaceRoot, close, attempt]);
   if (!request || (request.projectId !== currentProjectId || request.workspaceRoot !== workspaceRoot)) return null;
   return <Dialog open title={request.projectId === null ? "工作区文件" : "项目文件"} onClose={close}>
-    {candidate?.request === request && workspaceRoot ? <>
+    {candidate?.request === request && workspaceRoot && !error ? <>
       <p>{candidate.file.state === "missing"
         ? "原路径再次出现文件。请确认它是否属于原文件，取消会保留原有历史。"
         : "检测到文件可能已在外部改名或移动，请核对原路径与新位置。"}</p>
@@ -85,6 +90,12 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
             ...(request.line ? { view: { line: request.line } } : {}) });
           if (!signal.aborted) close();
         }} />
-    </> : error ? <p role="alert">{error}</p> : <p role="status">正在定位文件…</p>}
+    </> : error ? <>
+      <p role="alert" className="break-words">{error}</p>
+      {candidate?.request === request ? showWorking
+        ? <FileRecoveryWorking binding={candidate.binding} object={candidate.file.object} onRecovered={() => setAttempt(value => value + 1)} />
+        : <button type="button" onClick={() => setShowWorking(true)}>查看已保存的工作副本</button> : null}
+      <button type="button" onClick={() => setAttempt(value => value + 1)}>重试打开</button>
+    </> : <p role="status">正在定位文件…</p>}
   </Dialog>;
 }

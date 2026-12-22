@@ -123,14 +123,15 @@ async function editedOffice(format: 'docx' | 'xlsx' = 'docx', moveState?: { comm
   vi.mocked(officeFileApi.inspectView).mockResolvedValue({ model: { format, nodes: [{ id: "p0", text: "原文" }] } } as never);
   let guard!: () => Promise<void>;
   const registerCloseGuard = (next: () => Promise<void>) => { guard = next; return () => {}; };
-  const rendered = view({ ...input, registerCloseGuard } as typeof input, moveState);
+  const requestClose = vi.fn(async (check: () => void) => check());
+  const rendered = view({ ...input, registerCloseGuard, requestClose } as typeof input, moveState);
   const edit = await screen.findByRole("button", { name: "编辑", exact: true });
   await waitFor(() => expect(edit).not.toBeDisabled());
   fireEvent.click(edit);
   const editor = await screen.findByRole("textbox", { name: "Office 正文" });
   await waitFor(() => expect(editor).not.toBeDisabled());
   fireEvent.change(editor, { target: { value: "未保存草稿" } });
-  return { ...rendered, editor, close: () => guard(), hide: () => rendered.rerender(rendered.wrap({ ...input, visible: false, registerCloseGuard } as typeof input)) };
+  return { ...rendered, editor, requestClose, close: () => guard(), hide: () => rendered.rerender(rendered.wrap({ ...input, visible: false, registerCloseGuard } as typeof input)) };
 }
 it.each([true, false])('releases the old File session only when the confirmed move has not ended it natively (%s)', async nativeSessionsClosed => {
   const moved = { committed: false, nativeSessionsClosed: false };
@@ -447,9 +448,11 @@ it('keeps the selected immutable history renderer after replacement and only ref
   const rendered=await editedOffice();
   vi.mocked(fileWorkingApi.saveOffice).mockResolvedValue({...workingStatus(),revision:3,contentHash:'saved'});
   await chooseVersion(1);
-  await screen.findByLabelText('Office 正文');
   await waitFor(()=>expect(officeFileApi.inspectView).toHaveBeenCalled());
+  // The retained editable renderer can still be present while history loads.
+  await waitFor(()=>expect(screen.getByLabelText('Office 正文')).toBeDisabled());
   const historical=screen.getByLabelText('Office 正文');
+  expect(historical).toHaveValue('原文');
   const sourceReadCount=vi.mocked(officeFileApi.inspectView).mock.calls.length;
   vi.mocked(fileWorkingApi.close).mockClear();vi.mocked(fileWorkingApi.saveOffice).mockClear();vi.mocked(fileWorkingApi.open).mockClear();
   vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({object,currentVersionNumber:3,currentContentHash:'replacement-hash',versions:[{...version(3),name:'sample.docx',contentHash:'replacement-hash'},{...version(1),name:'sample.docx',displayName:'保留历史',isImportant:true,metadataRevision:1}],nextCursor:null});
@@ -1493,4 +1496,39 @@ it('renders embedded Markdown data images without external resource requests', a
   await screen.findByRole('heading', { name: 'Embedded', exact: true }, { timeout: 5000 });
   expect(rendered.container.querySelector('img[alt="inline"]')).toHaveAttribute('src', `data:image/png;base64,${pngBase64}`);
   expect(projectFileApi.resolveRelated).not.toHaveBeenCalled();
+});
+
+it("dismisses a failed read without abandoning the tab and can retry", async () => {
+  vi.mocked(projectFileApi.resolve).mockRejectedValueOnce(new Error("临时锁定"));
+  view();
+  expect(await screen.findByRole("alert")).toHaveTextContent("临时锁定");
+  fireEvent.click(screen.getByRole("button", { name: "关闭文件错误提示" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取文件" }));
+  await waitFor(() => expect(projectFileApi.resolve).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("allows a separate explicit exit after save failure and protects edits made during consent", async () => {
+  const failure = new Error("磁盘已满");
+  vi.mocked(fileWorkingApi.saveOffice).mockRejectedValue(failure);
+  const rendered = await editedOffice();
+  await act(async () => { await expect(rendered.close()).rejects.toBe(failure); });
+  expect(desktopApi.confirm).not.toHaveBeenCalled();
+  const abandon = () => fireEvent.click(screen.getByRole("button", { name: "放弃未保存修改并关闭" }));
+  vi.mocked(desktopApi.confirm).mockResolvedValueOnce(false);
+  await act(async () => { abandon(); });
+  expect(rendered.requestClose).not.toHaveBeenCalled();
+  expect(rendered.editor).toHaveValue("未保存草稿");
+  let confirm!: (value:boolean) => void;
+  vi.mocked(desktopApi.confirm).mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+  abandon();
+  fireEvent.change(rendered.editor, { target: { value: "更新后的输入" } });
+  await act(async () => confirm(true));
+  expect(rendered.requestClose).not.toHaveBeenCalled();
+  await act(async () => { await expect(rendered.close()).rejects.toBe(failure); });
+  vi.mocked(desktopApi.confirm).mockResolvedValueOnce(true);
+  await act(async () => { abandon(); });
+  expect(rendered.requestClose).toHaveBeenCalledOnce();
+  await act(async () => { await expect(rendered.close()).rejects.toBe(failure); });
 });

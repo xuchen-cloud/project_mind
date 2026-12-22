@@ -13,7 +13,7 @@ use notify::{
     Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -27,12 +27,14 @@ const PAGE_FILES: u32 = 5;
 struct Demand {
     binding: Option<WorkspaceBinding>,
     scopes: HashSet<Option<i64>>,
+    rescans: HashSet<Option<i64>>,
 }
 impl Demand {
     fn activate(&mut self, binding: &WorkspaceBinding, scope: Option<i64>) {
         if self.binding.as_ref() != Some(binding) {
             self.binding = Some(binding.clone());
             self.scopes.clear();
+            self.rescans.clear();
         }
         self.scopes.insert(scope);
     }
@@ -49,6 +51,13 @@ fn demand_wake() -> &'static Arc<tokio::sync::Notify> {
 /// Merely loading the workspace or reading the project catalogue is not demand.
 pub(crate) fn activate(binding: &WorkspaceBinding, project_id: Option<i64>) {
     demand().lock().unwrap().activate(binding, project_id);
+    demand_wake().notify_one();
+}
+
+pub(crate) fn rescan(binding: &WorkspaceBinding, project: Option<i64>) {
+    let mut current = demand().lock().unwrap();
+    current.activate(binding, project);
+    current.rescans.insert(project);
     demand_wake().notify_one();
 }
 
@@ -191,8 +200,10 @@ struct ProjectProgress {
     watcher: Option<RecommendedWatcher>,
     pending: Arc<Mutex<Pending>>,
     watch_error: Option<String>,
+    reported_issue: Option<String>,
     cursor: Option<String>,
     scan_path: Option<String>,
+    observed: VecDeque<(String, Observation)>,
     errors: HashSet<DiscoveryFailure>,
     scan_errors: HashSet<DiscoveryFailure>,
 }
@@ -204,11 +215,68 @@ impl Default for ProjectProgress {
             watcher: None,
             pending: Arc::new(Mutex::new(Pending::default())),
             watch_error: None,
+            reported_issue: None,
             cursor: None,
             scan_path: None,
+            observed: VecDeque::new(),
             errors: HashSet::new(),
             scan_errors: HashSet::new(),
         }
+    }
+}
+impl ProjectProgress {
+    // Registered Files already have their own actionable recovery list.
+    // Notify only for subscription and scan failures without a File state.
+    fn issue_change(&mut self) -> Option<Option<String>> {
+        let issue = if self.watch_error.is_some() {
+            Some("文件夹监听中断。请检查目录和访问权限，可手动刷新，恢复连接后会自动补查。".to_owned())
+        } else {
+            self.errors.iter().filter(|e| e.state.is_empty() || e.state == "scan")
+                .min_by_key(|e| &e.path).map(|e| format!("部分文件未能核对，请检查后刷新。{}", e.message()))
+        };
+        if self.reported_issue == issue { return None; }
+        self.reported_issue = issue.clone();
+        Some(issue)
+    }
+
+    fn busy(&self) -> bool {
+        self.cursor.is_some() || !self.observed.is_empty() || self.pending.lock().unwrap().dirty
+    }
+
+    // Keep only one bounded page per active scope. A slow writer moves to
+    // the ordinary event queue so unrelated files can keep making progress.
+    fn stable_batch(&mut self, now: Instant) -> Vec<String> {
+        let root = self.root.as_ref().unwrap();
+        let mut paths = Vec::new();
+        let limit = crate::file_text_patch::MAX_FILE_BYTES as u64;
+        let mut remaining = limit;
+        while let Some((path, observed)) = self.observed.front() {
+            if now.saturating_duration_since(observed.since) < WRITE_QUIET || paths.len() >= PAGE_FILES as usize {
+                break;
+            }
+            let full = root.join(path);
+            let next = Observation::read(&full, now);
+            if next.stamp != observed.stamp {
+                let mut pending = self.pending.lock().unwrap();
+                pending.dirty = true;
+                if !pending.full_scan {
+                    pending.paths.insert(path.clone(), next);
+                    if pending.paths.len() > 256 {
+                        pending.paths.clear();
+                        pending.full_scan = true;
+                    }
+                }
+                self.observed.pop_front();
+                continue;
+            }
+            let bytes = std::fs::symlink_metadata(&full).map(|m| m.len()).unwrap_or_default();
+            if bytes <= limit {
+                if bytes > remaining { break; }
+                remaining -= bytes;
+            }
+            paths.push(self.observed.pop_front().unwrap().0);
+        }
+        paths
     }
 }
 impl Drop for ProjectProgress {
@@ -262,13 +330,6 @@ fn business_event(root: &Path, event: &Event) -> bool {
                 .to_str()
                 .is_some_and(|name| name.starts_with('.') || name.ends_with(".pm-versions"))
         }) {
-            return false;
-        }
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(crate::project_file_exclusions::is_temporary_file_name)
-        {
             return false;
         }
         match crate::db::project_directory_files::excluded_project_path(root, path) {
@@ -472,15 +533,15 @@ impl Driver {
                     ..Self::default()
                 };
             }
-            let activated = {
-                let demand = self.demand.lock().unwrap();
+            let (activated, rescans) = {
+                let mut demand = self.demand.lock().unwrap();
                 if demand.binding.as_ref() == Some(binding) {
-                    demand.scopes.clone()
+                    (demand.scopes.clone(), std::mem::take(&mut demand.rescans))
                 } else {
-                    HashSet::new()
+                    (HashSet::new(), HashSet::new())
                 }
             };
-            if activated != self.activated {
+            if activated != self.activated || !rescans.is_empty() {
                 self.activated = activated;
                 self.next_catalogue = None;
             }
@@ -505,9 +566,10 @@ impl Driver {
                         progress.watch_error = Some(error);
                     }
                 }
-                if invalidated {
-                    crate::project_directory::invalidate_scope(progress.cache_key.as_ref().unwrap(), None, true);
-                    progress.watcher = None;
+                if invalidated || rescans.contains(&scope) {
+                    crate::project_directory::invalidate_scope(progress.cache_key.as_ref().unwrap(), None, invalidated);
+                    if invalidated { progress.watcher = None; }
+                    progress.observed.clear();
                     if let Some(cursor) = progress.cursor.take() {
                         crate::db::project_directory_files::discard_scan_cursor(&cursor);
                     }
@@ -525,7 +587,10 @@ impl Driver {
                 let index = (self.next_scope + offset) % self.scopes.len();
                 let project = self.scopes[index];
                 let progress = self.projects.get_mut(&project).unwrap();
-                {
+                let draining = !progress.observed.is_empty();
+                let batch = progress.stable_batch(now);
+                if draining && batch.is_empty() && !progress.observed.is_empty() { continue; }
+                if !draining {
                     let mut pending = progress.pending.lock().unwrap();
                     if progress.cursor.is_none() {
                         if !pending.dirty {
@@ -552,10 +617,34 @@ impl Driver {
                     *self.scanned_pages.entry(project).or_default() += 1;
                 }
                 let captured = capture_committed(binding, db, "project-file-discovery", || {
-                    let scan = if let Some(path) = &progress.scan_path {
-                        db.project_file_scan_new_at(&binding.workspace_id, project, path, progress.cursor.as_deref(), PAGE_FILES)
+                    let scan = if draining {
+                        use crate::db::project_directory_files::{DirectoryScan, ScanFailure};
+                        let mut result = DirectoryScan { next_cursor: progress.cursor.clone(), ..Default::default() };
+                        for path in batch {
+                            // Never consume another directory cursor as a file if
+                            // the path was replaced with a folder during I/O.
+                            match db.project_file_scan_new_at(&binding.workspace_id, project, &path, None) {
+                                Ok(mut entry) => {
+                                    result.files.append(&mut entry.files);
+                                    result.failures.append(&mut entry.failures);
+                                    if entry.next_cursor.is_some() || !entry.observed.is_empty() {
+                                        if let Some(cursor) = entry.next_cursor {
+                                            crate::db::project_directory_files::discard_scan_cursor(&cursor);
+                                        }
+                                        let mut pending = progress.pending.lock().unwrap();
+                                        pending.dirty = true;
+                                        pending.full_scan = true;
+                                        pending.paths.clear();
+                                    }
+                                }
+                                Err(error) => result.failures.push(ScanFailure { relative_path: path, reason: error.to_string() }),
+                            }
+                        }
+                        Ok(result)
+                    } else if let Some(path) = &progress.scan_path {
+                        db.project_file_scan_new_at(&binding.workspace_id, project, path, progress.cursor.as_deref())
                     } else {
-                        db.project_file_scan_new(&binding.workspace_id, project, progress.cursor.as_deref(), PAGE_FILES)
+                        db.project_file_observe_page(&binding.workspace_id, project, progress.cursor.as_deref(), "")
                     };
                     scan.map_err(|error| {
                         let error = crate::db::project_directory_files::FileServiceError::from_error(error);
@@ -577,6 +666,11 @@ impl Driver {
                 let mut errors = vec![];
                 progress.cursor = match result {
                     Ok(scan) => {
+                        let root = progress.root.as_ref().unwrap();
+                        progress.observed.extend(scan.observed.into_iter().map(|path| {
+                            let observation = Observation::read(&root.join(&path), now);
+                            (path, observation)
+                        }));
                         for failure in scan.failures {
                             errors.push(DiscoveryFailure {
                                 path: failure.relative_path,
@@ -608,7 +702,7 @@ impl Driver {
                     }
                     progress.scan_errors.insert(error);
                 }
-                if progress.cursor.is_none() {
+                if progress.cursor.is_none() && progress.observed.is_empty() {
                     // Keep only this complete scan's failures, so recovery
                     // rearms reporting without retaining an unbounded history.
                     if let Some(path) = &progress.scan_path {
@@ -622,11 +716,11 @@ impl Driver {
                 let busy = self
                     .projects
                     .values()
-                    .any(|p| p.cursor.is_some() || p.pending.lock().unwrap().dirty);
+                    .any(ProjectProgress::busy);
                 return Ok((busy, changes));
             }
             // All remaining paths are waiting for the next observation.
-            Ok((self.projects.values().any(|p| p.pending.lock().unwrap().dirty), None))
+            Ok((self.projects.values().any(ProjectProgress::busy), None))
         });
         let (busy, changes) = match outcome {
             Ok(outcome) => outcome,
@@ -681,6 +775,15 @@ pub(crate) fn start(app: &tauri::AppHandle) {
             // A notification is a UI invalidation hint, including empty-dir
             // edits. Emit after with_current released DB/workspace locks.
             if let Some(binding) = driver.binding.as_ref() {
+                for (project, progress) in &mut driver.projects {
+                    if let Some(issue) = progress.issue_change() {
+                        let payload = serde_json::json!({"binding": binding, "projectId": project,
+                            "relativePaths": [], "discoveryError": issue});
+                        if let Err(error) = app.emit("mind:project-directory-dirty", payload) {
+                            eprintln!("Cannot publish File discovery status: {error}");
+                        }
+                    }
+                }
                 for (project, paths) in std::mem::take(&mut driver.directory_notices) {
                     let mut payload = serde_json::json!({"binding": binding, "projectId": project});
                     if let Some(paths) = paths {
@@ -900,9 +1003,9 @@ mod tests {
             .get(&Some(project))
             .copied()
             .unwrap_or(0);
-        for _ in 0..512 {
+        for tick in 0..512 {
             driver
-                .step_with_report(store, now, |_, owner, error| {
+                .step_with_report(store, now + WRITE_QUIET * tick, |_, owner, error| {
                     if owner == Some(project) {
                         reports.push(error.to_owned());
                     }
@@ -917,13 +1020,44 @@ mod tests {
                 && driver
                     .projects
                     .get(&Some(project))
-                    .is_some_and(|p| p.cursor.is_none() && !p.pending.lock().unwrap().dirty)
+                    .is_some_and(|p| !p.busy())
             {
                 return;
             }
         }
         panic!("Project discovery did not finish its bounded pages");
     }
+    #[test]
+    fn discovery_notices_only_change_on_failure_and_recovery() {
+        let mut progress = ProjectProgress::default();
+        assert_eq!(progress.issue_change(), None);
+        progress.watch_error = Some("offline".into());
+        assert!(progress.issue_change().unwrap().is_some());
+        assert_eq!(progress.issue_change(), None);
+        progress.watch_error = None;
+        progress.errors.insert(DiscoveryFailure { path: "removed".into(), state:"missing".into(), reason: "gone".into() });
+        assert_eq!(progress.issue_change(), Some(None));
+        progress.errors.insert(DiscoveryFailure { path:"private".into(), state:String::new(), reason:"denied".into() });
+        assert!(progress.issue_change().unwrap().unwrap().contains("private"));
+        progress.errors.clear();
+        assert_eq!(progress.issue_change(), Some(None));
+    }
+
+    #[test]
+    fn initial_discovery_observes_each_file_before_archiving() {
+        let (_root, store, projects) = fixture();
+        let path = Path::new(&projects[0].root_path).join("slow.md");
+        fs::write(&path, "part").unwrap();
+        let mut driver = activated_driver(&store);
+        let now = Instant::now();
+        driver.step(&store, now).unwrap();
+        assert!(store.events.lock().unwrap().is_empty(), "no partial v1");
+        fs::write(&path, "complete").unwrap();
+        drain(&mut driver, &store, now + WRITE_QUIET);
+        let first = store.current.lock().unwrap().1.project_file_register("w", projects[0].id, "slow.md").unwrap();
+        assert_eq!(first.version_number, 1);
+    }
+
     #[test]
     fn targeted_copy_waits_for_stable_bytes_before_first_version() {
         let (_root, store, projects) = fixture();
@@ -1296,7 +1430,8 @@ mod tests {
         for i in [0, 130, 259] {
             fs::remove_dir(path.join(format!("{i:03}\\invalid"))).unwrap();
         }
-        wait_for_native_dirty(&driver, Some(project));
+        driver.projects[&Some(project)].pending.lock().unwrap().record_event(path,
+            &Event::new(EventKind::Remove(notify::event::RemoveKind::Folder)).add_path(path.join("000\\invalid")).add_path(path.join("130\\invalid")).add_path(path.join("259\\invalid")));
         finish_project_scan(
             &mut driver,
             &store,
@@ -1308,7 +1443,8 @@ mod tests {
         for i in [0, 130, 259] {
             fs::create_dir(path.join(format!("{i:03}\\invalid"))).unwrap();
         }
-        wait_for_native_dirty(&driver, Some(project));
+        driver.projects[&Some(project)].pending.lock().unwrap().record_event(path,
+            &Event::new(EventKind::Create(notify::event::CreateKind::Folder)).add_path(path.join("000\\invalid")).add_path(path.join("130\\invalid")).add_path(path.join("259\\invalid")));
         finish_project_scan(
             &mut driver,
             &store,
@@ -1322,6 +1458,46 @@ mod tests {
             "resolved failures must be reported if they recur"
         );
     }
+    #[test]
+    fn explicit_rescan_recovers_known_update_and_missing_after_lost_events() {
+        let (_root, store, projects) = fixture();
+        let project = projects[0].id;
+        let root = Path::new(&projects[0].root_path);
+        fs::write(root.join("update.txt"), b"before").unwrap();
+        fs::write(root.join("remove.txt"), b"retained").unwrap();
+        let mut driver = activated_driver(&store);
+        drain(&mut driver, &store, Instant::now());
+        // Detach the native watch and discard queued hints to model a lost event.
+        driver.projects.get_mut(&Some(project)).unwrap().watcher = None;
+        fs::write(root.join("update.txt"), b"after").unwrap();
+        fs::remove_file(root.join("remove.txt")).unwrap();
+        *driver.projects[&Some(project)].pending.lock().unwrap() = Pending::default();
+        driver.next_catalogue = Some(Instant::now() + Duration::from_secs(3600));
+        driver.demand.lock().unwrap().rescans.insert(Some(project));
+        drain(&mut driver, &store, Instant::now());
+        let mut current = store.current.lock().unwrap();
+        let documents = current.1.project_page_get(crate::models::ProjectIdInput { project_id: project }).unwrap().project_documents;
+        let updated = documents.iter().find(|file| file.name == "update.txt").unwrap();
+        assert_eq!(updated.current_version_number, 2);
+        let removed = documents.iter().find(|file| file.name == "remove.txt").unwrap();
+        assert_eq!(removed.health, "missing");
+        assert_eq!(removed.current_version_number, 1);
+    }
+
+    #[test]
+    fn business_event_preserves_real_temporary_named_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("draft.tmp");
+        fs::create_dir(&directory).unwrap();
+        assert!(business_event(root.path(), &Event::new(EventKind::Create(notify::event::CreateKind::Folder)).add_path(directory.clone())));
+        let child = directory.join("document.md");
+        fs::write(&child, b"business content").unwrap();
+        assert!(business_event(root.path(), &Event::new(EventKind::Create(notify::event::CreateKind::File)).add_path(child)));
+        let temporary = root.path().join("scratch.tmp");
+        fs::write(&temporary, b"temporary bytes").unwrap();
+        assert!(!business_event(root.path(), &Event::new(EventKind::Create(notify::event::CreateKind::File)).add_path(temporary)));
+    }
+
     #[tokio::test]
     async fn workspace_discovery_uses_only_files_root_and_shared_source_catalogue() {
         use crate::agent::{
@@ -1337,9 +1513,7 @@ mod tests {
         .unwrap();
         fs::write(root.path().join("never-register.md"), b"private root bytes").unwrap();
         let mut driver = activated_driver(&store);
-        for _ in 0..8 {
-            driver.step(&store, Instant::now()).unwrap();
-        }
+        drain(&mut driver, &store, Instant::now());
         let mut current = store.current.lock().unwrap();
         let binding = current.0.clone();
         let page = current.1.workspace_page_get().unwrap();
@@ -1423,8 +1597,9 @@ mod tests {
         .unwrap();
         let mut driver = activated_driver(&store);
         let now = Instant::now();
-        driver.step(&store, now).unwrap();
-        driver.step(&store, now).unwrap();
+        for tick in 0..5 {
+            driver.step(&store, now + WRITE_QUIET * tick).unwrap();
+        }
         let events = store.events.lock().unwrap();
         assert!(
             events.iter().flat_map(|e| &e.changed_refs).any(|r| r.scope
@@ -1434,9 +1609,7 @@ mod tests {
             "second Project must progress before first finishes"
         );
         drop(events);
-        for _ in 0..16 {
-            driver.step(&store, now).unwrap();
-        }
+        drain(&mut driver, &store, now + WRITE_QUIET * 5);
         let events = store.events.lock().unwrap();
         let refs: std::collections::HashSet<_> = events
             .iter()
@@ -1450,9 +1623,8 @@ mod tests {
         let before: i64 = observer
             .query_row("PRAGMA data_version", [], |r| r.get(0))
             .unwrap();
-        // Known paths are not rehashed: an external modification stays on its
-        // existing head until the ordinary explicit resolve checks its identity.
-        fs::write(first.join("00.txt"), b"externally changed").unwrap();
+        // Reads on an idle scope must not write to either history or SQLite.
+        fs::read(first.join("00.txt")).unwrap();
         for _ in 0..16 {
             driver.step(&store, now + Duration::from_secs(10)).unwrap();
         }
@@ -1476,7 +1648,7 @@ mod tests {
         let now = Instant::now();
         let mut driver = activated_driver(&store);
         driver.step(&store, now).unwrap();
-        assert!(!store.events.lock().unwrap().is_empty());
+        assert!(!driver.projects[&Some(projects[0].id)].observed.is_empty());
         fs::write(path.join("0.txt"), b"new generation").unwrap();
         store.current.lock().unwrap().0.generation = "g2".into();
         driver
@@ -1485,11 +1657,10 @@ mod tests {
             .unwrap()
             .activate(&store.current.lock().unwrap().0, Some(projects[0].id));
         store.events.lock().unwrap().clear();
-        driver.step(&store, now).unwrap();
+        drain(&mut driver, &store, now);
         let events = store.events.lock().unwrap();
-        let change = events.last().unwrap();
-        assert_eq!(change.binding.generation, "g2");
-        let id: i64 = change.changed_refs[0].id.parse().unwrap();
+        assert!(events.iter().all(|event| event.binding.generation == "g2"));
+        let ids: HashSet<i64> = events.iter().flat_map(|e| &e.changed_refs).map(|r| r.id.parse().unwrap()).collect();
         assert_eq!(
             store
                 .current
@@ -1502,7 +1673,7 @@ mod tests {
                 .unwrap()
                 .project_documents
                 .into_iter()
-                .find(|file| file.id == id)
+                .find(|file| file.name == "0.txt" && ids.contains(&file.id))
                 .unwrap()
                 .name,
             "0.txt"
@@ -1523,8 +1694,9 @@ mod tests {
         .unwrap();
         let now = Instant::now();
         let mut driver = activated_driver(&store);
-        driver.step(&store, now).unwrap();
-        driver.step(&store, now).unwrap();
+        for tick in 0..5 {
+            driver.step(&store, now + WRITE_QUIET * tick).unwrap();
+        }
         let events = store.events.lock().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(
