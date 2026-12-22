@@ -28,18 +28,20 @@ export interface FileVersionMenuProps {
   onRetry?: () => void;
   onSelect: (versionNumber: number | undefined) => void | Promise<void>;
   onHistory?: () => void;
+  onArchive?: (signal: AbortSignal) => Promise<void>;
   visible?: boolean;
   onOpenChange?: (open: boolean) => void;
   variant?: "toolbar" | "badge";
 }
 
 /** Menu name is `${label}列表`; use a parent key for file identity changes. */
-export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion, includeLatest = false, latestVersion, latestLabel, loading = false, error, onRetry, onSelect, onHistory, visible = true, onOpenChange, variant = "toolbar" }: FileVersionMenuProps) {
+export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion, includeLatest = false, latestVersion, latestLabel, loading = false, error, onRetry, onSelect, onHistory, onArchive, visible = true, onOpenChange, variant = "toolbar" }: FileVersionMenuProps) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const session = useRef(0);
   const selecting = useRef(false);
+  const archiveRequest = useRef<AbortController | null>(null);
   const notify = useRef(onOpenChange);
   notify.current = onOpenChange;
   const isOpen = useRef(false);
@@ -55,10 +57,14 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
       displayName: updated.displayName, isImportant: updated.isImportant, metadataRevision: updated.metadataRevision } : version;
   });
   const editing = displayVersions.find(version => editable(version) && fileVersionMetadataIdentity(version) === editingKey);
-  const menuWidth = displayVersions.some(version => version.displayName || version.isImportant || editable(version)) ? 264 : 128;
+  const menuWidth = onArchive || displayVersions.some(version => version.displayName || version.isImportant || editable(version)) ? 264 : 128;
   const [position, setPosition] = useState({ top: 12, left: 12, maxHeight: 240, above: false });
   const changeOpen = useCallback((value: boolean, restoreFocus = true) => {
     if (isOpen.current === value) return;
+    if (!value) {
+      archiveRequest.current?.abort();
+      archiveRequest.current = null;
+    }
     isOpen.current = value;
     session.current += 1;
     selecting.current = false;
@@ -74,7 +80,7 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
   useEffect(() => {
     changeOpen(false, false);
   }, [label, changeOpen]);
-  useEffect(() => () => { session.current += 1; }, []);
+  useEffect(() => () => { session.current += 1; archiveRequest.current?.abort(); }, []);
   useLayoutEffect(() => {
     if (!open || !visible) return;
     const place = () => {
@@ -110,20 +116,26 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, [open, visible, changeOpen]);
-  async function choose(version: number | undefined) {
+  async function perform(action: () => void | Promise<void>, fallback = "无法切换版本") {
     if (selecting.current) return;
     selecting.current = true;
     setPending(true);
     setSelectionError(undefined);
     const currentSession = session.current;
     try {
-      await onSelect(version);
+      await action();
       if (session.current === currentSession) changeOpen(false);
     } catch (cause) {
-      if (session.current === currentSession) setSelectionError(getErrorMessage(cause, "无法切换版本"));
+      if (session.current === currentSession) setSelectionError(getErrorMessage(cause, fallback));
     } finally {
-      if (session.current === currentSession) { selecting.current = false; setPending(false); }
+      if (session.current === currentSession) { archiveRequest.current = null; selecting.current = false; setPending(false); }
     }
+  }
+  function archive() {
+    if (!onArchive || selecting.current) return;
+    const request = new AbortController();
+    archiveRequest.current = request;
+    void perform(() => onArchive(request.signal), "无法保留版本，请重试。");
   }
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -135,7 +147,7 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
     const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : index < 0 ? (event.key === "ArrowDown" ? 0 : items.length - 1) : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
     items[next].focus();
   }
-  const row = (name: string, version: number | undefined, createdAt?: string, current?: boolean, item?: MenuVersion) => <button type="button" className="file-version-menu__row" role="menuitemradio" aria-label={`${name}${item?.isImportant ? "，重要版本" : ""}`} aria-checked={selectedVersion === version} disabled={pending || loading} onClick={() => void choose(version)}
+  const row = (name: string, version: number | undefined, createdAt?: string, current?: boolean, item?: MenuVersion) => <button type="button" className="file-version-menu__row" role="menuitemradio" aria-label={`${name}${item?.isImportant ? "，重要版本" : ""}`} aria-checked={selectedVersion === version} disabled={pending || loading} onClick={() => void perform(() => onSelect(version))}
     style={item && editable(item) ? { flex: 1, minWidth: 0, width: "auto" } : undefined} title={name}>
     <span className="file-version-menu__text"><span>{item ? `V${item.versionNumber}${item.displayName ? `（${item.displayName}）` : ""}` : name}{current ? <small>（最新归档）</small> : null}</span>{createdAt ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : null}</span>
     {item?.isImportant ? <Star size={13} aria-hidden="true" fill="currentColor" className="shrink-0" /> : null}
@@ -146,6 +158,9 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
     </span>
     {open && visible ? createPortal(<PopoverPanel ref={panel} id={id} role="menu" aria-label={`${label}列表`} tabIndex={-1} className="file-version-menu" style={{ top: position.top, left: position.left, maxHeight: position.maxHeight, width: menuWidth }} motion="trigger" motionOrigin={position.above ? "bottom right" : "top right"} onKeyDown={navigate} onClick={event => event.stopPropagation()}>
       <HomeSidebarList label={`${label}选项`}>
+        {onArchive ? <button type="button" role="menuitem" className="file-version-menu__row" disabled={pending || loading}
+          onClick={archive}>{pending && archiveRequest.current ? "正在保留版本…" : "立即保留版本"}</button> : null}
+        {error || selectionError ? <p role="alert">{error || selectionError}</p> : null}
         {includeLatest ? row(latestLabel ?? (latestVersion ? `v${latestVersion}（当前）` : "当前版本"), undefined) : null}
         {displayVersions.map(version => <span className="file-version-menu__entry" key={version.id} style={editable(version) ? { display: "flex", alignItems: "center" } : undefined}>
           {row(`v${version.versionNumber}${version.displayName ? `（${version.displayName}）` : ""}`, version.versionNumber, version.createdAt, !includeLatest && version.isCurrent, version)}
@@ -154,7 +169,6 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
         </span>)}
         {loading ? <p role="status">正在读取版本…</p> : null}
         {!loading && !error && !versions.length && !includeLatest ? <p role="status">暂无版本</p> : null}
-        {error || selectionError ? <p role="alert">{error || selectionError}</p> : null}
         {error && onRetry ? <button type="button" role="menuitem" className="file-version-menu__row" disabled={pending || loading} onClick={onRetry}>重试</button> : null}
       </HomeSidebarList>
       {onHistory ? <button type="button" role="menuitem" className="file-version-menu__history" disabled={pending} onClick={() => { flushSync(() => changeOpen(false)); onHistory(); }}>查看历史与比较</button> : null}

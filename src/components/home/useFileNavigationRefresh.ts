@@ -20,7 +20,9 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
   const generation = useRef(0);
   const documentsRef = useRef(documents);
   documentsRef.current = documents;
-  const [presence, setPresence] = useState<{ scope: string; binding?: string; paths: Map<string, { present: boolean; health: ProjectSidebarDocumentItem["health"] }> }>({ scope, paths: new Map() });
+  const [presence, setPresence] = useState<{ scope: string; binding?: string; paths: Map<string, { present: boolean; missingParentHint?: string; health: ProjectSidebarDocumentItem["health"] }> }>({ scope, paths: new Map() });
+  const presenceRef = useRef(presence);
+  presenceRef.current = presence;
   const [error, setError] = useState("");
   const [discoveryError, setDiscoveryError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -101,28 +103,44 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
             const relative = path.slice(root.length);
             const parent = relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "";
             if (dirty !== null && ![...dirty].some(hint => hint === "" || hint === parent || parent.startsWith(`${hint}/`))) return [];
-            return [{ id: item.id, relative, health: item.health }];
+            return [{ id: item.id, relative, parent, health: item.health }];
           });
-          const paths = checked.map(item => item.relative);
           // Read ancestors of registered Files and expanded branches. A failed
           // enumeration is never evidence that descendants have been deleted.
           const listings = new Map<string, Awaited<ReturnType<typeof projectDirectoryApi.list>>>();
+          const childDirectories = new Set<string>();
+          const childFiles = new Set<string>();
           const directories = new Set([""]);
           const addDirectory = (path: string) => {
             const parts = path ? path.split("/") : [];
             while (parts.length) { directories.add(parts.join("/")); parts.pop(); }
           };
-          for (const path of paths) addDirectory(path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+          if (dirty === null) {
+            for (const entry of checked) addDirectory(entry.parent);
+          } else {
+            for (const path of dirty) addDirectory(path);
+            // A parent reappearing needs local verification only for descendants
+            // previously hidden by a successful membership read.
+            const previous = presenceRef.current;
+            for (const entry of checked) {
+              const known = previous.scope === scope && previous.binding === bindingKey
+                ? previous.paths.get(`${entry.id}:${root}${entry.relative}`) : undefined;
+              if (known?.missingParentHint !== undefined && dirty.has(known.missingParentHint)) {
+                addDirectory(entry.parent);
+              }
+            }
+          }
           for (const query of expanded) addDirectory(directoryQueryRelativePath(query.queryKey));
           for (const directory of [...directories].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))) {
             if (!current()) return;
-            if (directory) {
-              const parent = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
-              if (!listings.get(parent)?.some(entry => entry.relativePath === directory && entry.kind === "directory")) continue;
-            }
+            if (directory && !childDirectories.has(directory)) continue;
             const entries = await projectDirectoryApi.list(projectId, directory);
             if (!current()) return;
             listings.set(directory, entries);
+            for (const entry of entries) {
+              if (entry.kind === "directory") childDirectories.add(entry.relativePath);
+              else if (entry.kind === "file") childFiles.add(entry.relativePath);
+            }
           }
           if (binding && workspaceRoot) {
             const after = await recordDocumentApi.bindingGet(workspaceRoot);
@@ -144,14 +162,32 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
               if (directories.has(path)) client.setQueryData(query.queryKey, listings.get(path) ?? []);
             }
           }
-          setPresence(previous => {
+          {
+            const previous = presenceRef.current;
             const next = new Map(previous.scope === scope && previous.binding === bindingKey ? previous.paths : []);
-            for (const { id, relative, health } of checked) {
-              const parent = relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : "";
-              next.set(`${id}:${root}${relative}`, { health, present: !!listings.get(parent)?.some(entry => entry.relativePath === relative && entry.kind === "file") });
+            for (const { id, relative, parent, health } of checked) {
+              const key = `${id}:${root}${relative}`;
+              if (listings.has(parent)) {
+                next.set(key, { health, present: childFiles.has(relative) });
+                continue;
+              }
+              // Only a proven missing ancestor can hide an unread descendant.
+              // Remember which listing could later prove its reappearance.
+              let ancestor = "";
+              for (const segment of parent.split("/")) {
+                if (!listings.has(ancestor)) break;
+                const child = ancestor ? `${ancestor}/${segment}` : segment;
+                if (!childDirectories.has(child)) {
+                  next.set(key, { health, present: false, missingParentHint: ancestor });
+                  break;
+                }
+                ancestor = child;
+              }
             }
-            return { scope, binding: bindingKey, paths: next };
-          });
+            const snapshot = { scope, binding: bindingKey, paths: next };
+            presenceRef.current = snapshot;
+            setPresence(snapshot);
+          }
         } catch (reason) {
           if (current()) setError(getErrorMessage(reason, "无法刷新文件列表"));
         }
