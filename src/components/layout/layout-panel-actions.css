@@ -8,14 +8,6 @@
   gap: var(--space-7);
   padding-inline: var(--space-8);
 }
-.layout-panel-history.mind-modern {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--spacing) * 3);
-}
-.layout-panel-history.mind-modern .home-side__list {
-  max-height: 50dvh;
-}
 @media (max-width: 510px) {
   .mind-modern .layout-panel-actions__button span {
     display: none;
@@ -79,7 +71,7 @@
 }
 
 .mind-modern .workspace-right-sidebar .todo-rail .todo-rail__header {
-  padding: var(--space-12) 18px var(--space-4);
+  padding: var(--space-12) var(--space-18) var(--space-4);
   min-height: 44px;
   border-bottom: 0;
 }
@@ -175,7 +167,7 @@
   stroke-width: 2.8;
 }
 
-.mind-modern .workspace-right-sidebar .todo-rail > .flex.flex-col { padding-inline: 18px; }
+.mind-modern .workspace-right-sidebar .todo-rail > .flex.flex-col { padding-inline: var(--space-18); }
 .mind-modern .workspace-right-sidebar .todo-rail .todo-inline-content { min-height: var(--control-sm); }
 .mind-modern .workspace-right-sidebar .todo-rail .todo-task-meta { min-height: 22px; }
 

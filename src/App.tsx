@@ -1692,7 +1692,7 @@ export function WorkspaceLayout({
         ) : null}
 
         <div className={`workspace-content-shell${agentPanelVisible ? " workspace-content-shell--agent" : ""}${agentPanelVisible && agentPanelExpanded ? " workspace-content-shell--expanded" : ""}`}>
-          <main className="workspace-content-main" inert={agentPanelVisible && agentPanelExpanded}>
+          <main className="workspace-content-main" inert={!modern && agentPanelVisible && agentPanelExpanded}>
             <div className="h-full min-h-0 overflow-hidden">
               {cachedWorkspaceResidentShell}
               {cachedProjectResidentShells}

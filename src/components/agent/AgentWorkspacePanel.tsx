@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { useModernLayout } from "../../state/layout-mode";
 import { canDiscussObject, useAgentPanelStore } from "../../state/agent-panel-store";
 import { openProjectContent } from "../../services/projectContentApi";
 import { useFeedbackStore } from "../../state/feedback-store";
@@ -6,10 +7,11 @@ import { useFeedbackStore } from "../../state/feedback-store";
 const DshAssistantPanel = lazy(() => import("./DshAssistantPanel").then(module => ({ default: module.DshAssistantPanel })));
 
 export function AgentWorkspacePanel({ workspaceRoot, currentProjectId }: { workspaceRoot?: string; workspaceName?: string; currentProjectId: number | null }) {
+  const modern = useModernLayout();
   const { binding, open, expanded, discussionTarget, closePanel, toggleExpanded, clearWorkspace, openPanel, clearDiscussionTarget } = useAgentPanelStore();
   const current = !!binding && binding.workspaceRoot === workspaceRoot;
   const sessionOpen = useRef<AbortController | null>(null);
-  useEffect(() => () => { sessionOpen.current?.abort(); }, [workspaceRoot, currentProjectId, open]);
+  useEffect(() => () => { sessionOpen.current?.abort(); }, [workspaceRoot, currentProjectId, open, modern]);
   useEffect(() => { if (binding && !current) clearWorkspace(); }, [binding, current, clearWorkspace]);
   useEffect(() => {
     if (!binding || !current) return;
@@ -24,8 +26,8 @@ export function AgentWorkspacePanel({ workspaceRoot, currentProjectId }: { works
   const visible = open && projectId === currentProjectId;
   return <aside className="agent-workspace-panel" hidden={!visible} aria-label="对话助手">
     <Suspense fallback={<p role="status">正在加载 对话助手…</p>}>
-    <DshAssistantPanel key={`${binding.workspaceRoot}:${projectId}`} projectId={projectId} open={visible} expanded={expanded} workspaceRoot={workspaceRoot}
-      onToggleExpanded={toggleExpanded} onClose={closePanel} onOpenSession={(sessionId, title) => {
+    <DshAssistantPanel modern={modern} key={`${binding.workspaceRoot}:${projectId}:${modern}`} projectId={projectId} open={visible} expanded={expanded} workspaceRoot={workspaceRoot}
+      onToggleExpanded={toggleExpanded} onClose={closePanel} onOpenSession={modern ? undefined : (sessionId, title) => {
         sessionOpen.current?.abort();
         const controller = new AbortController(); sessionOpen.current = controller;
         void openProjectContent({ workspaceRoot: binding.workspaceRoot, projectId, object: { kind: "session", id: sessionId, title }, signal: controller.signal })

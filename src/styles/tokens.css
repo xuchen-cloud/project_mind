@@ -31,6 +31,8 @@
   --font-sans: var(--font-ui);
   --shadow-sm: 0 1px 4px #13294912;
   --shadow-finder: 0 1px 3px #13294912, 0 4px 15px #1329490b;
+  --space-18: 18px;
+  --layout-conversation-width: 400px;
   --control-search: 52px;
   --type-search-size: 14px;
   --control-finder: 50px;

@@ -1,12 +1,10 @@
-import { useState } from "react";
-import { Clock, SquareCheckBig, MessagesSquare } from "lucide-react";
+import { SquareCheckBig, MessagesSquare } from "lucide-react";
 import {
   sameAgentScope,
   useAgentPanelStore,
 } from "../../state/agent-panel-store";
 import { useUiStore } from "../../state/ui-store";
-import { Dialog, SearchField, ToolbarButton } from "../../ui/components";
-import { LazySidebarSessions } from "../home/LazySidebarSessions";
+import { ToolbarButton } from "../../ui/components";
 import "./layout-panel-actions.css";
 
 export function LayoutPanelActions({
@@ -21,8 +19,6 @@ export function LayoutPanelActions({
   const binding = useAgentPanelStore((state) => state.binding);
   const open = useAgentPanelStore((state) => state.open);
   const collapsed = useUiStore((state) => state.todoRailCollapsed);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const scope =
     projectId === null
       ? { kind: "workspace" as const }
@@ -38,9 +34,6 @@ export function LayoutPanelActions({
       panel.closePanel();
       return;
     }
-    const sameScope =
-      panel.binding?.workspaceRoot === workspaceRoot &&
-      sameAgentScope(panel.binding.scope, scope);
     panel.openPanel(workspaceRoot, scope);
     const next = useAgentPanelStore.getState();
     if (
@@ -49,7 +42,7 @@ export function LayoutPanelActions({
       !sameAgentScope(next.binding.scope, scope)
     )
       return;
-    if (!sameScope && next.expanded) next.toggleExpanded();
+    if (next.expanded) next.toggleExpanded();
     useUiStore.getState().setTodoRailCollapsed(true);
   }
 
@@ -67,6 +60,7 @@ export function LayoutPanelActions({
         active={conversationOpen}
         aria-pressed={conversationOpen}
         data-right-sidebar-toggle
+        data-conversation-toggle
         onClick={toggleConversation}
       >
         <MessagesSquare size={16} aria-hidden="true" />
@@ -85,34 +79,6 @@ export function LayoutPanelActions({
         <SquareCheckBig size={16} aria-hidden="true" />
         <span>待办{todoCount !== undefined && <span className="layout-panel-actions__count"> {todoCount}</span>}</span>
       </ToolbarButton>
-      {(conversationOpen || historyOpen) && <ToolbarButton
-        aria-label="会话历史"
-        title="会话历史"
-        aria-haspopup="dialog"
-        aria-expanded={historyOpen}
-        onClick={() => setHistoryOpen(true)}
-      >
-        <Clock size={16} aria-hidden="true" />
-      </ToolbarButton>}
-      <Dialog
-        open={historyOpen}
-        title="会话历史"
-        onClose={() => setHistoryOpen(false)}
-        bodyClassName="layout-panel-history mind-modern"
-      >
-        <SearchField
-          aria-label="查找会话"
-          placeholder="查找会话"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <LazySidebarSessions
-          workspaceRoot={workspaceRoot}
-          projectId={projectId}
-          query={query}
-          enabled={historyOpen}
-        />
-      </Dialog>
     </div>
   );
 }

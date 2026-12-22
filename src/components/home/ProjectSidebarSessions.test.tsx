@@ -522,3 +522,45 @@ it("refreshes creation begun before Workspace binding finished even if the initi
   await act(async () => opening.resolve());
   await screen.findByRole("button", { name: "新会话" });
 });
+
+
+it("delegates history selection and creation without opening content tabs", async () => {
+  const choose = vi.fn();
+  render(component({ onChooseSession: choose }));
+  const row = await screen.findByRole("button", { name: "Alpha 方案" });
+  expect(row.querySelector("svg")).toBeNull();
+  expect(screen.queryByText("会话")).toBeNull();
+  fireEvent.click(row);
+  await waitFor(() => expect(choose).toHaveBeenCalledWith({ id: "alpha", title: "Alpha 方案" }));
+  expect(api.selectSession).toHaveBeenCalledExactlyOnceWith("alpha", 7);
+  fireEvent.click(screen.getByRole("button", { name: "新增会话" }));
+  await waitFor(() => expect(choose).toHaveBeenCalledWith({ id: "new-id", title: "新会话" }));
+  expect(api.selectSession).toHaveBeenLastCalledWith(null, 7);
+  expect(api.open).not.toHaveBeenCalled();
+});
+
+it("delegates a fork and reports archived history sessions", async () => {
+  const choose = vi.fn();
+  const removed = vi.fn();
+  api.manage.mockResolvedValueOnce("child");
+  render(component({ onChooseSession: choose, onSessionRemoved: removed }));
+  const row = await screen.findByRole("button", { name: "Alpha 方案" });
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: "分叉会话" }));
+  await waitFor(() => expect(choose).toHaveBeenCalledWith({ id: "child", title: "Alpha 方案" }));
+  expect(api.open).not.toHaveBeenCalled();
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: "归档" }));
+  await waitFor(() => expect(removed).toHaveBeenCalledWith("alpha"));
+});
+
+it("refreshes a reopened history page even while its previous result is cached", async () => {
+  const history = component({ onChooseSession: vi.fn() });
+  const view = render(history);
+  await screen.findByTitle("Alpha 方案");
+  view.rerender(<div />);
+  api.summaries.mockResolvedValueOnce([{ id: "next", title: "刚创建的会话", running: false }]);
+  view.rerender(history);
+  expect(await screen.findByTitle("刚创建的会话")).toBeVisible();
+  expect(screen.queryByTitle("Alpha 方案")).toBeNull();
+});
