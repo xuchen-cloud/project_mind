@@ -9,7 +9,7 @@ import { registerFileEditor } from "../../lib/file-editor-registration";
 import { subscribeFileReplaced, type FileReplaced } from "../../lib/content-owner-move-events";
 import { hasPendingContentOwnerMove, registerContentOwnerMoveParticipant } from "../../lib/project-content-lifecycle";
 import { Code2, Eye, RefreshCw } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "../../lib/queryKeys";
 import type { AgentObjectRef, AgentSourceRef, AgentWorkspaceBinding } from "../../lib/agent-types";
 import type { FileVersionMetadata, ProjectDirectoryFile } from "../../lib/file-types";
@@ -86,7 +86,6 @@ export function ProjectFileContent(props: ProjectFileContentProps) {
 }
 function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber, line, page, sourceLocator, initialView, initialSourceMode, visible, focused, onViewChange, onSourceReady, toolbarActions, identityRecovery, requestClose, registerCloseGuard }: ProjectFileContentProps) {
   const contentMove = useContext(ProjectContentMoveContext);
-  const queryClient = useQueryClient();
   const [OfficeFileContent, setOfficeFileContent] = useState<typeof import('../office/OfficeFileContent').OfficeFileContent>();
   const [officeHostError, setOfficeHostError] = useState<string>();
   const [hostErrorDismissed, setHostErrorDismissed] = useState(false);
@@ -253,7 +252,6 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     } catch (failure) { setError(message(failure)); }
   }
   const views = useRef(new Map<number, ProjectFileView>());
-  const dependentIds = useRef(new Set<number>());
   const [selection, setSelection] = useState(versionNumber);
   const [reload, setReload] = useState(0);
   const [availableVersions, setAvailableVersions] = useState<FileVersionMetadata[]>([]);
@@ -386,18 +384,12 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
   useEffect(() => {
     if (!visible && source) setLoaded(previous => previous?.kind === "office" || previous?.kind === "markdown" ? previous : undefined);
   }, [visible, source]);
-  useEffect(() => queryClient.getQueryCache().subscribe(event => {
-    const key = event.query.queryKey;
-    if (event.type !== "updated" || event.action.type !== "invalidate" || key[0] !== queryKeys.documentVersions(fileId)[0] || (key[1] !== fileId && !dependentIds.current.has(Number(key[1])))) return;
-    if(key[1]!==fileId && selection===undefined && !editorDirty.current)setReload(value=>value+1);
-  }), [queryClient, selection, fileId]);
   // Invalidate older save continuations before passive effects can run. The
   // editor still renders the accepted selection until this barrier succeeds.
   useLayoutEffect(() => {
     void requestSelection(versionNumber, false).catch(() => {});
   }, [versionNumber]);
   useEffect(() => {
-    dependentIds.current.clear();
     sourceCallback.current?.(null);
     const retainEditorOrHtml = (previous: Loaded | undefined) => (previous?.kind === "office" || previous?.kind === "markdown" || (previous?.kind === "html" && !sourceMode.current)) && (selection === undefined || (!previous.working && previous.version === selection)) ? previous : undefined;
     if (editorDirty.current && selection === undefined) { setReading(false); return; }
@@ -502,7 +494,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       signal.throwIfAborted();
       const resources: Record<string,string> = {}; const warnings: string[] = [];
       let assetCount = 0; let totalBytes = bytes.byteLength;
-      const resourceCache = new Map<string, Promise<Awaited<ReturnType<typeof projectFileApi.readBytes>>>>();
+      const resourceCache = new Map<string, Promise<Awaited<ReturnType<typeof projectFileApi.resolveRelated>>>>();
       const readRelated = (relativePath: string, resourceSignal: AbortSignal) => {
         const retained = resourceCache.get(relativePath);
         if (retained) return retained;
@@ -510,13 +502,9 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
           resourceSignal.throwIfAborted();
           if (selection !== undefined) throw new Error("此历史版本未保留关联资源快照");
           if (++assetCount > 64) throw new Error("关联资源超过 64 项上限");
-          const resolved = await projectFileApi.resolveRelated(binding, object, relativePath);
+          const related = await projectFileApi.resolveRelated(binding, object, relativePath);
           resourceSignal.throwIfAborted();
-          if (resolved.state !== "ready" || !resolved.contentHash) throw new Error(resolved.reason ?? "关联资源尚无完整已登记版本");
-          const related = await projectFileApi.readBytes(binding, { object: resolved.object, versionNumber: resolved.versionNumber, expectedContentHash: resolved.contentHash });
-          resourceSignal.throwIfAborted();
-          if (!sameFileOwner(related.object.scope, object.scope) || related.object.workspaceId !== binding.workspaceId || related.versionNumber !== resolved.versionNumber || related.contentHash !== resolved.contentHash || !sameObject(related.object, resolved.object)) throw new Error("关联资源所属项目或版本不符");
-          dependentIds.current.add(Number(related.object.id));
+          if (!sameObject(related.parent, object)) throw new Error("关联资源不属于当前文档");
           const actual = fileBytes(related);
           if (actual.byteLength !== related.byteLength) throw new Error("关联资源字节不完整");
           if (related.byteLength > 4 * 1024 * 1024 || (totalBytes += related.byteLength) > 32 * 1024 * 1024) throw new Error("关联资源超过预览字节预算");
@@ -574,7 +562,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         return { working,binding, object: result.object, name: live?.name ?? result.name, renderName: result.name, kind, text, resources, resolveResource, resourceController, warnings, bytes: kind === "image" || kind === "pdf" ? bytes : undefined, version, contentHash: result.contentHash, rendererId: sameHtml ? previous.rendererId : rendererId, reload, versions, signal };
       });
     })().catch(failure => { if (!signal.aborted) { if (!editorDirty.current) setLoaded(undefined); setError(message(failure)); sourceCallback.current?.(null); } }).finally(() => { if (!signal.aborted) setReading(false); });
-    return () => { lifetime.abort(); dependentIds.current.clear(); sourceCallback.current?.(null); };
+    return () => { lifetime.abort(); sourceCallback.current?.(null); };
   }, [workspaceRoot, projectId, fileId, selection, reload, visible]);
   const valid = loaded && (!(loaded.kind==="office"||loaded.kind==="markdown")||(selection===undefined?!!loaded.working:!loaded.working)) && (!loaded.signal.aborted || ((loaded.kind === "html" && !source) || loaded.kind === "office" || loaded.kind === "markdown")) && (selection === undefined || loaded.version === selection) ? loaded : undefined;
   moveContext.current = valid;
@@ -661,7 +649,12 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         const status=await fileWorkingApi.tick(current.binding,current.object);
         const retained=latestLoaded.current;
         if(retained?.working?.sessionId!==current.working.sessionId)return;
-        if(status.revision===retained.working.revision&&status.contentHash===retained.working.contentHash){acknowledgeWorkingStatus(current,status);return;}
+        if(status.revision===retained.working.revision&&status.contentHash===retained.working.contentHash){
+          acknowledgeWorkingStatus(current,status);
+          // Linked images no longer have their own version events. A manual
+          // refresh must read them again even if the Markdown text is unchanged.
+          if (current.kind !== "markdown" || !current.resolveResource || editorDirty.current) return;
+        }
       }
       sourceCallback.current?.(null);setReload(value=>value+1);
     }catch(failure){setError(message(failure));}

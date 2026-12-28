@@ -291,7 +291,7 @@ mod tests {
     }
     #[test]
     fn markdown_save_handles_empty_files_and_rejects_non_markdown() {
-        let f = fixture("empty.mdown", b"");
+        let f = fixture("empty.markdown", b"");
         let first = save(&f.store, &request(&f, "empty"), &f.input).unwrap();
         let blank = FileTextSaveInput {
             version_number: 2,

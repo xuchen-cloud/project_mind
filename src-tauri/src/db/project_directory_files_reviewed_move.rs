@@ -104,8 +104,8 @@ impl Database {
     fn reviewed_paths(&self, input: &ReviewedFileMove) -> Result<(PathBuf, PathBuf)> {
         let (owner, _) = file_id(&input.object)?;
         let (_, root) = self.directory_target(&input.object)?;
-        let source = business_path(&root, &input.source_relative)?;
-        let target = business_path(&root, &input.target_relative)?;
+        let source = visible_path(&root, &input.source_relative)?;
+        let target = visible_path(&root, &input.target_relative)?;
         if input.source_parent_identity.is_empty() || input.target_parent_identity.is_empty() {
             return Err(failure("invalid_path", "移动目录必须已存在，请重新预检。"));
         }
@@ -385,6 +385,8 @@ impl Database {
                 "请先保存并关闭该文件的编辑器，再移动文件。",
             ));
         }
+        require_document(&input.source_relative)?;
+        require_document(&input.target_relative)?;
         let (source, target) = self.reviewed_paths(input)?;
         if source == target || Path::new(&document.managed_path) != source {
             return Err(failure("revision_conflict", "文件位置已变化，请重新预检。"));

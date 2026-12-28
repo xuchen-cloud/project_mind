@@ -83,10 +83,14 @@ impl DirectoryCache {
             scope.watched = false;
         }
         if let Some(paths) = paths {
+            // Descendant membership controls whether ancestors are visible.
             // A folder removal/rename also retires cached descendants.
             scope.branches.retain(|path, _| {
                 !paths.iter().any(|dirty| {
-                    path == dirty || (!dirty.is_empty() && path.starts_with(&format!("{dirty}/")))
+                    path.is_empty()
+                        || path == dirty
+                        || (!dirty.is_empty() && path.starts_with(&format!("{dirty}/")))
+                        || (!path.is_empty() && dirty.starts_with(&format!("{path}/")))
                 })
             });
         } else {
@@ -95,7 +99,8 @@ impl DirectoryCache {
     }
     fn list(&self, key: &DirectoryScope, relative: &str) -> Result<Vec<DirectoryEntry>> {
         // A single directory stat catches membership changes even before the
-        // native notification arrives. It never enumerates unopened children.
+        // native notification arrives. The watcher invalidates ancestors when
+        // descendant membership changes the visible document tree.
         let resolved = resolve(&key.root, relative)?;
         let stamp = FileStamp::from_metadata(&fs::metadata(&resolved.canonical)?);
         let revision = {
@@ -248,6 +253,49 @@ impl ResolvedPath {
     }
 }
 
+/// Read only enough descendant entries to prove that a directory leads to a
+/// supported document. Resolve each branch without following symlinks, and use
+/// an explicit stack so deep project folders do not consume the call stack.
+fn contains_project_document(root: &Path, relative: &str) -> Result<bool> {
+    let mut pending = vec![relative.to_owned()];
+    while let Some(relative) = pending.pop() {
+        let resolved = resolve(root, &relative)?;
+        for entry in fs::read_dir(&resolved.canonical).context("无法读取项目目录")? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if !kind.is_dir() && !kind.is_file() {
+                continue;
+            }
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("项目目录包含无法显示的非 UTF-8 文件名"))?;
+            if crate::db::project_directory_files::excluded_component(&name)
+                || (kind.is_file() && !crate::project_file_exclusions::is_project_document(&name))
+            {
+                continue;
+            }
+            if crate::db::project_directory_files::hidden_metadata(&entry.metadata()?) {
+                continue;
+            }
+            let relative_path = format!("{relative}/{name}");
+            let child = resolve(&resolved.root, &relative_path)?;
+            let metadata = fs::metadata(&child.canonical)?;
+            child.verify()?;
+            if kind.is_file() && metadata.is_file() {
+                resolved.verify()?;
+                return Ok(true);
+            }
+            if kind.is_dir() && metadata.is_dir() {
+                pending.push(relative_path);
+            } else {
+                bail!("目录子项在读取期间发生变化，请刷新后重试");
+            }
+        }
+        resolved.verify()?;
+    }
+    Ok(false)
+}
 fn list(root: &Path, relative: &str) -> Result<Vec<DirectoryEntry>> {
     let resolved = resolve(root, relative)?;
     let mut entries = Vec::new();
@@ -265,7 +313,7 @@ fn list(root: &Path, relative: &str) -> Result<Vec<DirectoryEntry>> {
         if crate::db::project_directory_files::excluded_component(&name) {
             continue;
         }
-        if kind.is_file() && crate::project_file_exclusions::is_temporary_file_name(&name) {
+        if kind.is_file() && !crate::project_file_exclusions::is_project_document(&name) {
             continue;
         }
         if crate::db::project_directory_files::hidden_metadata(&entry.metadata()?) {
@@ -280,6 +328,17 @@ fn list(root: &Path, relative: &str) -> Result<Vec<DirectoryEntry>> {
         let metadata = fs::metadata(&child.canonical)?;
         if !metadata.is_dir() && !metadata.is_file() {
             bail!("目录子项在读取期间发生变化，请刷新后重试");
+        }
+        if metadata.is_dir() {
+            // An unreadable or disappearing descendant does not prove that its
+            // branch is empty. Keep the directory navigable so opening that
+            // branch exposes the existing actionable read error locally.
+            let contains_document = contains_project_document(&resolved.root, &relative_path)
+                .unwrap_or(true);
+            if !contains_document {
+                child.verify()?;
+                continue;
+            }
         }
         entries.push(DirectoryEntry {
             name,
@@ -678,6 +737,98 @@ mod tests {
         );
     }
 
+    #[test]
+    fn document_tree_omits_resources_and_folders_without_supported_descendants() {
+        let root = tempdir().unwrap();
+        for directory in ["assets/deep", "docs/nested", "only-temporary", "empty"] {
+            fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        for relative in [
+            "assets/deep/photo.png",
+            "assets/style.css",
+            "archive.zip",
+            "recovery.asd",
+            "only-temporary/~$draft.docx",
+        ] {
+            fs::write(root.path().join(relative), b"not a project document").unwrap();
+        }
+        fs::write(root.path().join("docs/nested/REPORT.DOCX"), b"document").unwrap();
+        fs::write(
+            root.path().join("index.HTML"),
+            b"<img src='assets/deep/photo.png'>",
+        )
+        .unwrap();
+        let entries = list(root.path(), "").unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["docs", "index.HTML"]
+        );
+        assert_eq!(list(root.path(), "docs").unwrap()[0].name, "nested");
+        assert_eq!(
+            list(root.path(), "docs/nested").unwrap()[0].name,
+            "REPORT.DOCX"
+        );
+        assert!(resolve(root.path(), "assets/deep/photo.png").is_ok());
+        assert!(matches!(
+            preview(root.path(), "assets/style.css").unwrap(),
+            DirectoryPreview::Text { .. }
+        ));
+        assert!(root.path().join("archive.zip").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inaccessible_descendant_keeps_its_branch_without_blocking_sibling_documents() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempdir().unwrap();
+        let private = root.path().join("private/deep");
+        fs::create_dir_all(&private).unwrap();
+        fs::write(root.path().join("visible.txt"), b"visible").unwrap();
+        let original = fs::metadata(&private).unwrap().permissions();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0)).unwrap();
+        if fs::read_dir(&private).is_ok() {
+            fs::set_permissions(&private, original).unwrap();
+            return; // Privileged environments cannot represent unreadable directories.
+        }
+        let root_entries = list(root.path(), "");
+        let branch_entries = list(root.path(), "private");
+        let inaccessible = list(root.path(), "private/deep");
+        fs::set_permissions(&private, original).unwrap();
+        let names = root_entries
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["private", "visible.txt"]);
+        assert_eq!(branch_entries.unwrap()[0].name, "deep");
+        assert!(inaccessible.is_err());
+    }
+    #[test]
+    fn nested_document_event_retires_cached_ancestor_membership() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("parent/nested")).unwrap();
+        let cache = DirectoryCache::default();
+        let scope = cached_scope(root.path());
+        cache.watch(&scope);
+        assert!(cache.list(&scope, "").unwrap().is_empty());
+        fs::write(root.path().join("parent/nested/new.md"), b"new").unwrap();
+        cache.invalidate(
+            &scope,
+            Some(&HashSet::from(["parent/nested".into()])),
+            false,
+        );
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "parent");
+        fs::remove_file(root.path().join("parent/nested/new.md")).unwrap();
+        cache.invalidate(
+            &scope,
+            Some(&HashSet::from(["parent/nested".into()])),
+            false,
+        );
+        assert!(cache.list(&scope, "").unwrap().is_empty());
+    }
     fn ds_store_directory_fixture() -> tempfile::TempDir {
         let root = tempdir().unwrap();
         fs::create_dir(root.path().join("sub")).unwrap();
@@ -731,8 +882,6 @@ mod tests {
             "sub",
             "data.tmp",
             "~$资料",
-            "diagram.svg",
-            "_diagram.svg",
         ];
         for relative in ["diagram.svg", "_diagram.svg"] {
             fs::write(root.path().join(relative), b"business material").unwrap();
@@ -899,14 +1048,14 @@ mod tests {
         let root = tempdir().unwrap();
         fs::create_dir(root.path().join(".project-mind")).unwrap();
         fs::write(root.path().join(".project-mind/private"), b"secret").unwrap();
-        fs::write(root.path().join("visible"), b"safe").unwrap();
+        fs::write(root.path().join("visible.txt"), b"safe").unwrap();
         assert_eq!(list(root.path(), "").unwrap().len(), 1);
         assert!(preview(root.path(), ".project-mind/private").is_err());
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(root.path().join("visible"), root.path().join("alias"))
+            std::os::unix::fs::symlink(root.path().join("visible.txt"), root.path().join("alias.txt"))
                 .unwrap();
-            assert!(preview(root.path(), "alias").is_err());
+            assert!(preview(root.path(), "alias.txt").is_err());
         }
     }
 
@@ -965,6 +1114,7 @@ mod tests {
         let root = tempdir().unwrap();
         fs::create_dir(root.path().join("sub")).unwrap();
         fs::write(root.path().join("new.txt"), "new").unwrap();
+        fs::write(root.path().join("sub/nested.md"), "nested").unwrap();
         let entries = list(root.path(), "").unwrap();
         assert_eq!(entries[0].kind, "directory");
         assert_eq!(entries[1].relative_path, "new.txt");
@@ -1331,7 +1481,7 @@ pub(crate) async fn project_file_resolve_related(
     binding: WorkspaceBinding,
     object: ObjectRef,
     relative_reference: String,
-) -> Result<DirectoryFile, FileServiceError> {
+) -> Result<crate::db::project_directory_files::RelatedResource, FileServiceError> {
     file_caller(&caller, object_project(&object)?)?;
     file_task(state, binding, move |db, _binding| {
         db.project_file_resolve_related(&object, &relative_reference)
@@ -1634,7 +1784,7 @@ mod bound_tests {
                 status: None,
             })
             .unwrap();
-        fs::write(Path::new(&project.root_path).join("data.bin"), [0, 255]).unwrap();
+        fs::write(Path::new(&project.root_path).join("data.pdf"), [0, 255]).unwrap();
         let current = WorkspaceBinding {
             workspace_id: "workspace".into(),
             generation: "reopened".into(),
@@ -1648,12 +1798,12 @@ mod bound_tests {
             binding: current.clone(),
         };
         let rejected = bound_file_command(&store, &stale, |db| {
-            db.project_file_register("workspace", project.id, "data.bin")
+            db.project_file_register("workspace", project.id, "data.pdf")
         })
         .unwrap_err();
         assert_eq!(rejected.code, "workspace_changed");
         let allowed = bound_file_command(&store, &current, |db| {
-            db.project_file_register("workspace", project.id, "data.bin")
+            db.project_file_register("workspace", project.id, "data.pdf")
         })
         .unwrap();
         assert_eq!(allowed.version_number, 1);

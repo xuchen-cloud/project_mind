@@ -396,6 +396,33 @@ impl Database {
             }
             (id, value)
         } else {
+            if !crate::project_file_exclusions::is_project_document(
+                source.file_name().and_then(|name| name.to_str()).unwrap_or(""),
+            ) {
+                // Stored snapshots use opaque filenames. Preserve copying a supported
+                // historical document while keeping its original snapshot untouched.
+                let archived_name: Option<String> = self.conn.query_row(
+                    "SELECT name FROM document_versions WHERE managed_path=?1",
+                    [self.encode_path_ref(source)], |row| row.get(0),
+                ).optional().map_err(io)?;
+                if !archived_name.as_deref().is_some_and(crate::project_file_exclusions::is_project_document) {
+                    return Err(error(
+                        ErrorCode::InvalidArgument,
+                        "仅支持 Word、Excel、PowerPoint、PDF、HTML、Markdown 和 TXT 文档",
+                    ));
+                }
+            }
+            let target_name = match &payload.target {
+                DropTarget::New { name, .. } | DropTarget::CopyTo { name, .. } => name.as_str(),
+                DropTarget::Update { managed_path, .. } => Path::new(managed_path)
+                    .file_name().and_then(|name| name.to_str()).unwrap_or(""),
+            };
+            if !crate::project_file_exclusions::is_project_document(target_name) {
+                return Err(error(
+                    ErrorCode::InvalidArgument,
+                    "仅支持 Word、Excel、PowerPoint、PDF、HTML、Markdown 和 TXT 文档",
+                ));
+            }
             if let DropTarget::CopyTo {
                 name,
                 parent_identity,

@@ -1,4 +1,5 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { isProjectDocument } from "../../lib/project-document";
 import { fileRelativePath, matchesFileFilter, fileViewPreferences } from "./file-view-state";
 import { directoryQueryRelativePath, matchesDirectoryQueryBinding, projectDirectoryQueryKey } from "../../lib/project-directory-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -79,7 +80,7 @@ export function useProjectDirectoryListing({ projectId, workspaceRoot, binding, 
       await verifyBinding();
       const entries = await projectDirectoryApi.list(projectId, relativePath);
       await verifyBinding();
-      return entries;
+      return entries.filter(entry => entry.kind === "directory" || isProjectDocument(entry.relativePath));
     },
     retry: false,
     enabled,
@@ -217,13 +218,13 @@ export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, bi
   currentBinding.current = directoryBinding;
   const autoExpanded = new Set<string>();
   const filtering = !!filter?.query.trim() || filter?.tagId != null;
-  const matchingPaths = new Set((filtering ? documents : []).filter(document => matchesFileFilter(document.name, fileRelativePath(document.managedPath, rootPath), document.tags, filter)).map(document => fileRelativePath(document.managedPath, rootPath)).filter(Boolean));
+  const matchingPaths = new Set((filtering ? documents : []).filter(document => isProjectDocument(document.name)).filter(document => matchesFileFilter(document.name, fileRelativePath(document.managedPath, rootPath), document.tags, filter)).map(document => fileRelativePath(document.managedPath, rootPath)).filter(Boolean));
   if (filtering && filter?.tagId == null && (!bindingRequired || !!directoryBinding)) {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: ["project-directory", rootPath, projectId],
       predicate: query => matchesDirectoryQueryBinding(query.queryKey, activeWorkspaceRoot, directoryBinding)
         && (!!directoryBinding || query.queryKey[6] === undefined) })) {
       for (const entry of (query.state.data as ProjectDirectoryEntry[] | undefined) ?? []) {
-        if (entry.kind === "file" && !fileIndex.findByRelativePath(entry.relativePath) && matchesFileFilter(entry.name, entry.relativePath, [], filter)) matchingPaths.add(entry.relativePath);
+        if (entry.kind === "file" && isProjectDocument(entry.relativePath) && !fileIndex.findByRelativePath(entry.relativePath) && matchesFileFilter(entry.name, entry.relativePath, [], filter)) matchingPaths.add(entry.relativePath);
       }
     }
   }
@@ -260,9 +261,13 @@ export function ProjectDirectoryBrowser({ projectId, workspaceRoot, rootPath, bi
         return { scope, paths };
       });
     },
-    accepts: entry => !filtering || (entry.kind === "directory"
-      ? autoExpanded.has(entry.relativePath) || (filter?.tagId == null && matchesFileFilter(entry.name, entry.relativePath, [], filter))
-      : matchingPaths.has(entry.relativePath) || (!fileIndex.findByRelativePath(entry.relativePath) && matchesFileFilter(entry.name, entry.relativePath, [], filter))),
+    accepts: entry => {
+      if (entry.kind === "file" && !isProjectDocument(entry.relativePath)) return false;
+      if (!filtering) return true;
+      return entry.kind === "directory"
+        ? autoExpanded.has(entry.relativePath) || (filter?.tagId == null && matchesFileFilter(entry.name, entry.relativePath, [], filter))
+        : matchingPaths.has(entry.relativePath) || (!fileIndex.findByRelativePath(entry.relativePath) && matchesFileFilter(entry.name, entry.relativePath, [], filter));
+    },
   };
   const [, setDirectoryRevision] = useState(0);
   useEffect(() => queryClient.getQueryCache().subscribe(event => {

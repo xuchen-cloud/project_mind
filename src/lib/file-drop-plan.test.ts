@@ -21,15 +21,13 @@ describe("file drop intent", () => {
     });
   });
 
-  it.each(["/inbox/report.xlsx", "/inbox/README", "/inbox/.docx"])("rejects an incompatible or unknown format: %s", sourcePath => {
+  it.each(["/inbox/report.xlsx"])("rejects an incompatible or unknown format: %s", sourcePath => {
     expect(planFileDrop([sourcePath], { id: 42, name: "draft.docx" })).toEqual({
       kind: "reject", message: "文件格式不兼容。请拖到空白处新增文件。",
     });
   });
 
   it.each([
-    ["C:\\inbox\\photo.JPEG", "photo.jpg"],
-    ["/inbox/scan.tiff", "scan.tif"],
     ["/inbox/review.markdown", "draft.md"],
   ])("accepts a spelling of the same format: %s → %s", (sourcePath, name) => {
     const target = { id: 42, name };
@@ -51,4 +49,8 @@ describe("file drop intent", () => {
       kind: "reject", message: "无法读取本地文件路径，请使用“选择文件”导入。",
     });
   });
+});
+
+it.each([["/inbox/README", "draft.docx"], ["/inbox/.docx", "draft.docx"], ["C:\\inbox\\photo.JPEG", "photo.jpg"], ["/inbox/scan.tiff", "scan.tif"], ["/inbox/~$file.docx", "file.docx"]])("rejects unsupported updates %s", (source, name) => {
+  expect(planFileDrop([source], {id:42,name})).toMatchObject({kind:"reject",message:expect.stringContaining("仅支持")});
 });

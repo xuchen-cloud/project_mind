@@ -247,10 +247,10 @@ mod tests {
                 status: None,
             })
             .unwrap();
-        let live = std::path::Path::new(&project.root_path).join("live.bin");
+        let live = std::path::Path::new(&project.root_path).join("live.pdf");
         std::fs::write(&live, [0, 255, 1]).unwrap();
         let first = db
-            .project_file_register(&metadata.workspace_id, project.id, "live.bin")
+            .project_file_register(&metadata.workspace_id, project.id, "live.pdf")
             .unwrap();
         std::fs::write(&live, [2, 128, 0]).unwrap();
         let second = db.project_file_resolve(&first.object).unwrap();

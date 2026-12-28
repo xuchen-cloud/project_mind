@@ -1078,7 +1078,11 @@ impl Database {
         binding: &WorkspaceBinding,
         object: &ObjectRef,
     ) -> AgentResult<DocumentRecord> {
-        self.file_version_target_for(request, binding, object, "file.update")
+        let target = self.file_version_target_for(request, binding, object, "file.update")?;
+        if !crate::project_file_exclusions::is_project_document(&target.name) {
+            return Err(AgentError::new(ErrorCode::InvalidArgument, "此文件类型不支持新增版本。"));
+        }
+        Ok(target)
     }
     pub(crate) fn file_version_recovery_target(
         &self,
@@ -1643,6 +1647,9 @@ impl Database {
         }
         if current.storage_mode == "managed_note_image" {
             bail!("Inline assets are not File Versions");
+        }
+        if !crate::project_file_exclusions::is_project_document(&current.name) {
+            return Err(conflict(ErrorCode::InvalidArgument, "此文件类型不支持新增版本。"));
         }
         if current.storage_mode == "project_directory" && gui.is_none() {
             return Err(conflict(ErrorCode::ScopeDenied,"Directory File updates must use the directory service; managed-copy commits cannot relocate its live path or immutable snapshots"));

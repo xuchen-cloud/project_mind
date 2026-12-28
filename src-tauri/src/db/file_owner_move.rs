@@ -197,6 +197,9 @@ impl Database {
     }
     pub(super) fn move_baseline_locked(&self, id: i64) -> AgentResult<FileMoveBaseline> {
         let doc = self.document_record(id).map_err(io)?;
+        if !crate::project_file_exclusions::is_project_document(&doc.name) {
+            return Err(denied("仅支持移动项目文档。"));
+        }
         let state: Option<(String, Option<String>)> = self
             .conn
             .query_row(

@@ -3,6 +3,7 @@
 #[cfg(test)]
 use crate::agent::models::Scope;
 use super::{file_versions, Database};
+use crate::project_file_exclusions::is_project_document;
 use crate::agent::models::{ObjectKind, ObjectRef};
 use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension};
@@ -230,6 +231,17 @@ pub(crate) struct FileBytesResult {
     pub base64: String,
 }
 
+/// Current-page assets are bounded reads, never Files or version targets.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RelatedResource {
+    pub parent: ObjectRef,
+    pub relative_path: String,
+    pub mime: String,
+    pub byte_length: usize,
+    pub base64: String,
+}
+
 fn file_id(object: &ObjectRef) -> Result<(Option<i64>, i64)> {
     let project_id = super::file_scope::owner(&object.scope);
     let id = object
@@ -303,7 +315,26 @@ pub(crate) fn excluded_project_path(root: &Path, path: &Path) -> Result<bool> {
         crate::project_file_exclusions::is_temporary_file_name,
     ))
 }
+fn document_name(relative: &str) -> bool {
+    relative.rsplit('/').next().is_some_and(is_project_document)
+}
+
+fn require_document(relative: &str) -> Result<()> {
+    if !document_name(relative) {
+        return Err(failure("unsupported_file", "仅支持 Word、Excel、PowerPoint、PDF、HTML、Markdown 和 TXT 文档。"));
+    }
+    Ok(())
+}
+
+/// Only document leaves are managed. Directory traversal and preview assets
+/// share the containment checks without acquiring a document identity.
 pub(super) fn business_path(root: &Path, relative: &str) -> Result<PathBuf> {
+    let path = visible_path(root, relative)?;
+    require_document(relative)?;
+    Ok(path)
+}
+
+fn visible_path(root: &Path, relative: &str) -> Result<PathBuf> {
     if relative.is_empty()
         || relative.contains(['\\', ':', '\0'])
         || relative
@@ -1018,6 +1049,9 @@ impl Database {
         let _project_lock = self.file_project_lock(project, false)?;
         let _file_lock = self.file_version_lock(id)?;
         let (document, root) = self.directory_target(object)?;
+        if !is_project_document(&document.name) {
+            return Err(failure("unsupported_file", "此文件不再管理新版本，已有历史版本仍会保留。"));
+        }
         if let Some(expected) = event_path {
             if Path::new(&document.managed_path) != expected {
                 return Err(failure("revision_conflict", "文件位置已变化，请重新核对。"));
@@ -1371,6 +1405,7 @@ impl Database {
         self.working_recover_locked(object).map_err(|e| anyhow!(e.message))?;
         self.file_working_require_archived(id).map_err(|e| anyhow!(e.message))?;
         let document = self.directory_baseline(object, version, hash.unwrap_or(""))?;
+        require_document(&document.name)?;
         let root = self.directory_owner(&object.workspace_id, project)?;
         let path = business_path(&root, relative)?;
         if confirmation == "registration" {
@@ -1461,7 +1496,9 @@ impl Database {
             ));
         }
         let relative = file_versions::relative(&root, target)?.replace('\\', "/");
-        business_path(&root, &relative)?;
+        // Previously authorized moves must settle even if the document
+        // policy changed after the on-disk rename.
+        visible_path(&root, &relative)?;
         if serde_json::to_string(&file_versions::path_identity(target)?)? != physical
             || file_versions::checksum(target)? != hash
         {
@@ -1524,7 +1561,7 @@ impl Database {
         let next = self.decode_path_ref(&next);
         for path in [&old, &next] {
             let relative = file_versions::relative(&root, path)?.replace('\\', "/");
-            business_path(&root, &relative)?;
+            visible_path(&root, &relative)?;
         }
         self.directory_baseline(object, version, &hash)?;
         let old_exists = fs::symlink_metadata(&old).is_ok();
@@ -1866,6 +1903,7 @@ impl Database {
                 params![project, self.encode_path_ref(&candidate)], |row| row.get(0),
             ).optional()?;
             if let Some(id) = id {
+                if !document_name(relative) { return Ok(result); }
                 business_path(&root, relative)?;
                 let object = ObjectRef { workspace_id: workspace.into(), scope: super::file_scope::scope(project), kind: ObjectKind::File, id: id.to_string() };
                 let previous = self.directory_projection(&object)?;
@@ -1876,7 +1914,7 @@ impl Database {
             }
             return Ok(result);
         }
-        let path = match business_path(&root, relative) {
+        let path = match visible_path(&root, relative) {
             Ok(path) => path,
             Err(error) => {
                 result.failures.push(ScanFailure { relative_path: relative.into(), reason: error.to_string() });
@@ -1892,7 +1930,7 @@ impl Database {
         if metadata.is_dir() {
             return self.project_file_observe_page(workspace, project, None, relative);
         }
-        if !metadata.is_file() { return Ok(result); }
+        if !metadata.is_file() || !document_name(relative) { return Ok(result); }
         let known: Option<i64> = self.conn.query_row(
             "SELECT id FROM documents WHERE project_id IS ?1 AND managed_path=?2 AND storage_mode='project_directory'",
             params![project, self.encode_path_ref(&path)], |r| r.get(0),
@@ -2008,7 +2046,7 @@ impl Database {
             let open_in_scan = progress.stack.iter().filter(|frame| frame.entries.is_some()).count();
             let Some(frame) = progress.stack.last_mut() else { break; };
             let frame_relative = frame.relative_path.clone();
-            let directory = if frame_relative.is_empty() { Ok(root.clone()) } else { business_path(&root, &frame_relative) };
+            let directory = if frame_relative.is_empty() { Ok(root.clone()) } else { visible_path(&root, &frame_relative) };
             let directory = match directory {
                 Ok(directory) => directory,
                 Err(error) => {
@@ -2060,10 +2098,15 @@ impl Database {
                 });
                 continue;
             }
-            if kind.is_file() && crate::project_file_exclusions::is_temporary_file_name(&name) {
+            if kind.is_file() && !is_project_document(&name) {
+                let reason = if crate::project_file_exclusions::is_temporary_file_name(&name) {
+                    "temporary"
+                } else {
+                    "unsupported"
+                };
                 result.excluded.push(ScanExcluded {
                     relative_path: relative,
-                    reason: "temporary".into(),
+                    reason: reason.into(),
                 });
                 continue;
             }
@@ -2092,7 +2135,7 @@ impl Database {
                 }
             }
             if kind.is_dir() {
-                if let Err(error) = business_path(&root, &relative) {
+                if let Err(error) = visible_path(&root, &relative) {
                     result.failures.push(ScanFailure {
                         relative_path: relative,
                         reason: error.to_string(),
@@ -2182,7 +2225,9 @@ impl Database {
         &self,
         object: &ObjectRef,
         reference: &str,
-    ) -> Result<DirectoryFile> {
+    ) -> Result<RelatedResource> {
+        use crate::source_file_snapshot::{open_regular, FileStamp};
+        use base64::{engine::general_purpose::STANDARD, Engine};
         let current = self.project_file_resolve(object)?;
         if current.state != "ready" {
             return Err(failure(
@@ -2205,6 +2250,9 @@ impl Database {
             .parent()
             .unwrap()
             .strip_prefix(&root)?;
+        let name = document.name.to_ascii_lowercase();
+        let html = name.ends_with(".htm") || name.ends_with(".html");
+        let markdown = name.ends_with(".md") || name.ends_with(".markdown");
         let mut components: Vec<String> = base
             .components()
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -2213,7 +2261,7 @@ impl Database {
             match part {
                 "" | "." => (),
                 ".." => {
-                    if components.pop().is_none() {
+                    if html || components.pop().is_none() {
                         return Err(failure(
                             "ownership_mismatch",
                             "Related resource escapes the Project",
@@ -2224,9 +2272,44 @@ impl Database {
             }
         }
         let relative = components.join("/");
-        business_path(&root, &relative)?;
-        let (project, _) = file_id(object)?;
-        self.project_file_register(&object.workspace_id, project, &relative)
+        let path = visible_path(&root, &relative)?;
+        let mime = mime_guess::from_path(&path).first_or_octet_stream().essence_str().to_owned();
+        let limit = if html {
+            byte_limit(&relative)
+        } else if markdown && mime.starts_with("image/") {
+            4 * 1024 * 1024
+        } else {
+            return Err(failure("invalid_path", "文档只能引用项目内的图片。"));
+        };
+        self.directory_require_no_pending(&path, document.project_id)?;
+        if physical_alias_possible(&path)? || self.directory_claimants(&path, None)?
+            .iter().any(|(_, owner, _)| *owner != document.project_id)
+        {
+            return Err(failure("ownership_mismatch", "关联资源的归属不明确。"));
+        }
+        let file = open_regular(&path).map_err(|e| failure("io_failed", &e.message))?;
+        let identity = file_versions::identity(&file)?;
+        let before = file.metadata()?;
+        if before.len() > limit as u64 {
+            return Err(failure("budget_exceeded", "关联资源超过预览大小限制。"));
+        }
+        let mut bytes = Vec::with_capacity(before.len() as usize);
+        (&file).take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        visible_path(&root, &relative)?;
+        if bytes.len() as u64 != before.len()
+            || FileStamp::from_metadata(&file.metadata()?) != FileStamp::from_metadata(&before)
+            || file_versions::path_identity(&path)? != identity
+            || self.directory_target(object)?.0.managed_path != document.managed_path
+        {
+            return Err(failure("source_changed", "文档或关联资源已变化，请刷新。"));
+        }
+        Ok(RelatedResource {
+            parent: object.clone(),
+            relative_path: relative,
+            mime,
+            byte_length: bytes.len(),
+            base64: STANDARD.encode(bytes),
+        })
     }
     /// WP5's model read seam: authorize with the existing AI source policy and
     /// return a SourceRef describing the exact bytes delivered in this call.

@@ -15,6 +15,14 @@ async function command<T>(name: string, payload: Record<string, unknown>): Promi
   }
 }
 
+export interface RelatedResource {
+  parent: AgentObjectRef;
+  relativePath: string;
+  mime: string;
+  byteLength: number;
+  base64: string;
+}
+
 export interface FileLocationCandidate {
   relativePath: string;
   bytes: number;
@@ -51,7 +59,7 @@ export const projectFileApi = {
   openWith: (binding: AgentWorkspaceBinding, object: AgentObjectRef, applicationId: string) =>
     command<void>("project_file_open_with", { binding, object, applicationId }),
   resolveRelated: (binding: AgentWorkspaceBinding, object: AgentObjectRef, relativeReference: string) =>
-    command<ProjectDirectoryFile>("project_file_resolve_related", { binding, object, relativeReference }),
+    command<RelatedResource>("project_file_resolve_related", { binding, object, relativeReference }),
   readBytes: (binding: AgentWorkspaceBinding, input: FileBytesInput) =>
     command<FileBytesResult>("project_file_read_bytes", { binding, input }),
   move: (binding: AgentWorkspaceBinding, object: AgentObjectRef, relativePath: string, expectedVersionNumber: number, expectedContentHash: string) =>
@@ -66,6 +74,6 @@ export const projectFileApi = {
     command<ProjectDirectoryScanResult>("project_file_scan", { binding, projectId, cursor, limit, cancelled }),
 };
 
-export function fileBytes(result: FileBytesResult): Uint8Array {
+export function fileBytes(result: Pick<FileBytesResult, "base64">): Uint8Array {
   return Uint8Array.from(atob(result.base64), (character) => character.charCodeAt(0));
 }

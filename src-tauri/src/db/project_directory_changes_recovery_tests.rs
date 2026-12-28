@@ -652,8 +652,9 @@ fn navigation_file_journal_guards_replacement_folder_file_and_ancestor_entry_poi
         fs::read(root.join("fixture-trash")).unwrap(),
         b"retained history"
     );
+    fs::write(folder.join("unrelated.txt"), b"ordinary contents").unwrap();
     assert!(db
-        .project_file_register(&binding.workspace_id, owner, "source/unmanaged.bin")
+        .project_file_register(&binding.workspace_id, owner, "source/unrelated.txt")
         .is_ok());
 }
 

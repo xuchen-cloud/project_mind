@@ -272,3 +272,22 @@ fn reopen_settles_prior_generation_only_and_reports_independent_failures() {
         }
     }
 }
+
+#[test]
+fn reviewed_move_old_placed_asset_can_finish_but_new_asset_move_is_rejected() {
+    let (_temp, db, root, mut input) = fixture();
+    input.target_relative = "to/legacy.png".into();
+    assert!(db.project_file_move_reviewed(&input, "new").is_err());
+    assert!(root.join(&input.source_relative).exists());
+    pending(&db, &root, &input, "prior");
+    file_versions::move_exclusive(
+        &root.join(&input.source_relative),
+        &root.join(&input.target_relative),
+    )
+    .unwrap();
+    db.directory_recover_move(&input.object).unwrap();
+    let result = db.project_file_move_reviewed(&input, "prior").unwrap();
+    assert_eq!(result.relative_path, input.target_relative);
+    assert_eq!(result.version_number, input.expected_version_number);
+    assert_eq!(fs::read(root.join(&input.target_relative)).unwrap(), b"retained history");
+}

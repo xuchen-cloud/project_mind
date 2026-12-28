@@ -34,6 +34,7 @@ pub(crate) struct DropPlanEntry {
     pub size: u64,
     pub modified_ms: Option<u64>,
     pub problem: Option<String>,
+    pub no_documents: bool,
     pub conflict: Option<DropConflict>,
 }
 #[derive(Debug, Serialize)]
@@ -281,7 +282,10 @@ impl Database {
         target: &Path,
         parent_identity: &str,
     ) -> Result<Option<DropTarget>> {
-        if !super::file_drop::equivalent_extension(source, target)
+        if !crate::project_file_exclusions::is_project_document(
+                source.file_name().and_then(|name| name.to_str()).unwrap_or(""),
+            )
+            || !super::file_drop::equivalent_extension(source, target)
             || !fs::symlink_metadata(target)
                 .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && m.len() <= MAX_BYTES)
         {
@@ -432,6 +436,7 @@ impl Database {
         };
         let selected: HashSet<_> = paths.iter().map(PathBuf::from).collect();
         for input in paths {
+            let first_entry = plan.entries.len();
             let source = PathBuf::from(&input);
             let name = source
                 .file_name()
@@ -484,6 +489,7 @@ impl Database {
                 }
                 let metadata = fs::symlink_metadata(&path);
                 let mut problem = None;
+                let mut no_documents = false;
                 let mut directory = false;
                 let mut size = 0;
                 let mut modified_ms = None;
@@ -508,6 +514,13 @@ impl Database {
                             )
                         {
                             problem = Some("临时文件不可导入".into());
+                        } else if !directory
+                            && !crate::project_file_exclusions::is_project_document(
+                                path.file_name().and_then(|v| v.to_str()).unwrap_or(""),
+                            )
+                        {
+                            no_documents = true;
+                            problem = Some("不支持此文档格式".into());
                         } else if size > MAX_BYTES {
                             problem = Some("文件超过 100 MiB 上限".into());
                         } else if canonical.as_ref().is_some_and(|root| {
@@ -601,8 +614,26 @@ impl Database {
                     size,
                     modified_ms,
                     problem,
+                    no_documents,
                     conflict: if depth == 0 { conflict.take() } else { None },
                 });
+            }
+            // A directory is useful only when at least one descendant can be imported.
+            // Keep skipped entries in the preview so users can see what remains at source.
+            let mut document_parents = HashSet::new();
+            for entry in plan.entries[first_entry..].iter().filter(|entry| !entry.directory && entry.problem.is_none()) {
+                let mut relative = entry.relative_path.as_str();
+                while let Some((parent, _)) = relative.rsplit_once('/') {
+                    document_parents.insert(parent.to_owned());
+                    relative = parent;
+                }
+            }
+            for entry in &mut plan.entries[first_entry..] {
+                if entry.directory && entry.problem.is_none() && !document_parents.contains(&entry.relative_path) {
+                    entry.no_documents = true;
+                    entry.problem = Some("目录内没有可导入的文档".into());
+                    entry.source_stamp.clear();
+                }
             }
         }
         Ok(plan)

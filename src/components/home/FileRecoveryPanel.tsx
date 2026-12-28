@@ -1,4 +1,5 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { isProjectDocument } from "../../lib/project-document";
 import { CircleAlert, ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
@@ -35,6 +36,7 @@ export function FileRecoveryPanel({
   navigationBinding?: AgentWorkspaceBinding;
   onChanged: () => void;
 }) {
+  documents = documents.filter(item => isProjectDocument(item.name));
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<number>();
   const item = documents.find((document) => document.id === selected);

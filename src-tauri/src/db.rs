@@ -4736,7 +4736,8 @@ impl Database {
                 updated_at: row.get(7)?,
             })
         })?;
-        candidates.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+        candidates.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter()
+            .filter(|item| crate::project_file_exclusions::is_project_document(&item.result.title)));
 
         if let Some(project_id) = input.project_id {
             candidates.retain(|candidate| {
@@ -4946,8 +4947,10 @@ impl Database {
             );
             let mut stmt = self.conn.prepare(&document_sql)?;
             let rows = stmt.query_map(params![project_id], |row| {
+                let name: String = row.get(2)?;
+                if !crate::project_file_exclusions::is_project_document(&name) { return Ok(None); }
                 let project_name: String = row.get(4)?;
-                Ok(InternalReferenceSearchCandidate {
+                Ok(Some(InternalReferenceSearchCandidate {
                     result: InternalReferenceSearchResult {
                         kind: "document".to_string(),
                         id: row.get(0)?,
@@ -4956,7 +4959,7 @@ impl Database {
                         label: truncate_text(
                             &normalize_internal_reference_label(
                                 "document",
-                                &row.get::<_, String>(2)?,
+                                &name,
                             ),
                             72,
                         ),
@@ -4967,9 +4970,9 @@ impl Database {
                         INTERNAL_REFERENCE_PRIORITY_DOCUMENT_NAME,
                         row.get::<_, String>(3)?,
                     )]),
-                })
+                }))
             })?;
-            candidates.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+            candidates.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten());
         }
 
         let mut results = if query_is_empty {
@@ -5790,7 +5793,8 @@ impl Database {
         let mut documents = Vec::new();
         for id in ids {
             let document = self.document_record(id)?;
-            if !project_directory_files::excluded_project_path(
+            if crate::project_file_exclusions::is_project_document(&document.name)
+                && !project_directory_files::excluded_project_path(
                 &root,
                 Path::new(&document.managed_path),
             )? {

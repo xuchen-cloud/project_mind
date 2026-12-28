@@ -108,6 +108,7 @@ impl Database {
             .map_err(io_error)?;
         let mut items = vec![];
         for (id, title, mime, version, created, updated, health) in rows {
+            if !crate::project_file_exclusions::is_project_document(&title) { continue; }
             let object = ObjectRef {
                 workspace_id: binding.workspace_id.clone(),
                 scope: input.scope.clone(),

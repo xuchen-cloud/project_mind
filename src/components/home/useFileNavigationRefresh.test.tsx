@@ -12,7 +12,7 @@ vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindin
 vi.mock("../../services/desktopApi", () => ({ desktopApi: { listenEvent: native.listen } }));
 const directory = (path: string) => ({ name: path.split("/").pop(), relativePath: path, kind: "directory", bytes: 0 });
 const file = (path: string) => ({ ...directory(path), kind: "file" });
-const item = (id: number, path: string, health = "normal") => ({ id, managedPath: `/root/${path}`, health }) as ProjectSidebarDocumentItem;
+const item = (id: number, path: string, health = "normal") => ({ id, name: path.split("/").pop(), managedPath: `/root/${path}`, health }) as ProjectSidebarDocumentItem;
 beforeEach(() => {
   vi.resetAllMocks();
   native.binding.mockResolvedValue({ workspaceId: "w", generation: "g" });
@@ -443,4 +443,15 @@ it("does not reopen unrelated folders just because some files inside are missing
   await act(async () => { await hook.result.current.refresh([""]); });
   expect(native.list.mock.calls).toEqual([[7, ""]]);
   expect(hook.result.current.visibleDocuments).toEqual([]);
+});
+
+it("excludes legacy non-documents before presence checks and never offers their recovery", async () => {
+  const hidden = item(1, "picture.png"), recovery = item(2, "Word.asd", "missing"), supported = item(3, "report.DOCX");
+  native.list.mockResolvedValue([file("report.DOCX")]);
+  const hook = setup(7, [hidden, recovery, supported]);
+  hook.client.setQueryData(["documentVersions", hidden.id], ["existing image history"]);
+  await act(async () => { await hook.result.current.refresh(); });
+  expect(hook.result.current.visibleDocuments).toEqual([supported]);
+  expect(hook.result.current.recoveryDocuments).toEqual([]);
+  expect(hook.client.getQueryData(["documentVersions", hidden.id])).toEqual(["existing image history"]);
 });

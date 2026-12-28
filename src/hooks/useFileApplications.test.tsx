@@ -17,3 +17,13 @@ it("prefetches each file type once before opening content and keeps extensionles
   expect(fileApplicationOptions("/workspace", 2, 1, "README").queryKey).not.toEqual(fileApplicationOptions("/workspace", 2, 2, "LICENSE").queryKey);
   expect(fileApplicationOptions("/other", 2, 1, "first.txt").queryKey).not.toEqual(fileApplicationOptions("/workspace", 2, 1, "first.txt").queryKey);
 });
+
+it("does not prefetch applications for legacy images or recovery files", async () => {
+  vi.mocked(projectFileApi.applications).mockClear();
+  const client = new QueryClient();
+  const documents = [{ id: 1, name: "report.docx" }, { id: 2, name: "image.png" }, { id: 3, name: "saved.asd" }];
+  function Sidebar() { usePrefetchFileApplications("/workspace", 2, documents); return null; }
+  render(<QueryClientProvider client={client}><Sidebar /></QueryClientProvider>);
+  await waitFor(() => expect(projectFileApi.applications).toHaveBeenCalledOnce());
+  expect(projectFileApi.applications).toHaveBeenCalledWith({workspaceId:"w",generation:"g"},expect.objectContaining({id:"1"}));
+});

@@ -1,5 +1,6 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { Input as LayoutInput } from "../../ui/shadcn/input";
+import { isProjectDocument, PROJECT_DOCUMENT_FILTER } from "../../lib/project-document";
 import { fileRelativePath, matchesFileFilter } from "../home/file-view-state";
 import type { FileBrowserScope } from "../../lib/file-types";
 import { projectFilePathMatches } from "../../lib/project-file-navigation";
@@ -318,7 +319,7 @@ export function ProjectSidebar({
   const documentTagOptions = useMemo(() => {
     const map = new Map<number, { id: number; label: string; colorKey: TagColorKey; count: number }>();
 
-    for (const document of documents) {
+    for (const document of documents.filter(document => isProjectDocument(document.name))) {
       for (const tag of document.tags) {
         const current = map.get(tag.id);
         map.set(tag.id, { ...tag, count: (current?.count ?? 0) + 1 });
@@ -333,7 +334,7 @@ export function ProjectSidebar({
   // Sort documents: starred first, then by updated date
   const sortedDocuments = useMemo(
     () =>
-      [...documents].sort((left, right) => {
+      documents.filter(document => isProjectDocument(document.name)).sort((left, right) => {
         if (left.isStarred !== right.isStarred) {
           return Number(right.isStarred) - Number(left.isStarred);
         }
@@ -368,7 +369,7 @@ export function ProjectSidebar({
   }), pinnedIds);
 
   async function pickAndImportFiles() {
-    const sourcePaths = await desktopApi.pickFiles({ title: `选择文件 · ${owner.rootPath}` });
+    const sourcePaths = await desktopApi.pickFiles({ title: `选择文件 · ${owner.rootPath}`, filters: [PROJECT_DOCUMENT_FILTER] });
     if (sourcePaths.length > 0) await handleImportPaths(sourcePaths);
   }
 

@@ -33,13 +33,13 @@ onSourceReady 在读取开始、刷新、切版本、隐藏/卸载先 null；完
 
 ```ts
 projectFileApi.resolve(binding, object): Promise<ProjectDirectoryFile>
-projectFileApi.resolveRelated(binding, object, relativeReference: string): Promise<ProjectDirectoryFile>
+projectFileApi.resolveRelated(binding, object, relativeReference: string): Promise<RelatedResource>
 projectFileApi.readBytes(binding, {
   object, versionNumber, expectedContentHash
 }): Promise<{object,versionNumber,contentHash,name,mime,byteLength,base64}>
 ```
 
-ProjectDirectoryFile 为 `{object,relativePath,name,versionNumber,contentHash,state,reason}`。每个命令 binding first，复用已有 native generation 校验。latest 打开/刷新先 resolve，对账 actual current version/hash；ambiguous/missing/unavailable 显示 reason 并保留历史选择。history 不依赖 live ready。resolveRelated 仅 current，从主 File 的真实 parent 映射同 Project 资源，ready/hash 后按返回身份/version/hash readBytes；固定历史禁止用 current resolver。资源读完再次对账主版本和路径；依赖 documentVersions invalidation 刷新 latest。
+ProjectDirectoryFile 为 `{object,relativePath,name,versionNumber,contentHash,state,reason}`。每个命令 binding first，复用已有 native generation 校验。latest 打开/刷新先 resolve，对账 actual current version/hash；ambiguous/missing/unavailable 显示 reason 并保留历史选择。history 不依赖 live ready。resolveRelated 仅供当前文档使用。原生端按主文件实际位置和归属校验资源，直接返回 RelatedResource `{parent,relativePath,mime,byteLength,base64}`，不单独登记资源。固定历史禁止用 current resolver。手动刷新 Markdown 时重新读取关联图片。
 
 WP1 已落实这三个接口，无当前调用所缺 DTO。历史关联资源快照仍无原生 seam，明确限制；若要解锁历史资源，需要主版本绑定的依赖身份/版本快照解析，不能沿用 current resolver。
 

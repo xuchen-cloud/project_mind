@@ -115,7 +115,7 @@ it("finishes every initial prepare before one confirmation, then every reprepare
   await act(async () => initial.resolve(plan(second)));
   await waitFor(() => expect(native.prepare).toHaveBeenCalledTimes(4));
   expect(native.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("所选的 2 项"), "删除所选项目");
-  expect(native.confirm.mock.calls[0][0]).toContain("包括尚未纳管的文件");
+  expect(native.confirm.mock.calls[0][0]).toContain("包括未显示的图片、样式等文件");
   expect(native.trash).not.toHaveBeenCalled();
   await act(async () => recheck.resolve(plan(second)));
   let outcome;
@@ -433,4 +433,12 @@ it("does not let an old commit completion clear the new scope's busy state or co
   expect(view.result.current.busy).toBe(false);
   expect(toasts()).toHaveLength(1);
   expect(native.trash.mock.calls[1][0]).toMatchObject({ binding: otherScope.binding, projectId: 8 });
+});
+
+it("does not warn about folder contents when deleting only documents", async () => {
+  const selected = item("note.txt");
+  const view = setup();
+  await act(async () => { await start(view, [selected]); });
+  expect(native.confirm).toHaveBeenCalledWith(expect.not.stringContaining("未显示"), "删除所选项目");
+  expect(native.trash).toHaveBeenCalledOnce();
 });

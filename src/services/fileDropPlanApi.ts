@@ -15,6 +15,7 @@ export interface FileDropPlan {
     size: number;
     modifiedMs: number | null;
     problem: string | null;
+    noDocuments?: boolean;
     conflict: null | {
       suggestedName: string;
       reason: string;

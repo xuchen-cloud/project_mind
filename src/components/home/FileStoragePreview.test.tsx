@@ -1,14 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { useFeedbackStore } from "../../state/feedback-store";
 import { FileStoragePreview } from "./FileStoragePreview";
 import { desktopApi } from "../../services/desktopApi";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
-vi.mock("../../services/desktopApi", () => ({ desktopApi: { fileCommand: vi.fn() } }));
+vi.mock("../../services/desktopApi", () => ({ desktopApi: { fileCommand: vi.fn(), openFolder: vi.fn() } }));
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: vi.fn() } }));
 const binding = { workspaceId: "w", generation: "g" };
 const report = { documentCount: 3, versionCount: 8, originalBytes: 1024, historyBytes: 2048, workingBytes: 512, missingCount: 1, unavailableCount: 2, sharedCount: 1, currentCount: 3, importantCount: 2, namedCount: 2, referencedCount: 4, recoveryCount: 1, otherCount: 1 };
 const props = { workspaceRoot: "/workspace", projectId: 7, navigationBinding: binding };
-beforeEach(() => { vi.resetAllMocks(); vi.mocked(recordDocumentApi.bindingGet).mockResolvedValue(binding); vi.mocked(desktopApi.fileCommand).mockResolvedValue(report); });
+beforeEach(() => { useFeedbackStore.setState({ toasts: [] }); vi.resetAllMocks(); vi.mocked(recordDocumentApi.bindingGet).mockResolvedValue(binding); vi.mocked(desktopApi.fileCommand).mockResolvedValue(report); });
 it("loads only after opening and explains bounded byte accounting and overlapping retention", async () => {
   render(<FileStoragePreview {...props} />);
   expect(desktopApi.fileCommand).not.toHaveBeenCalled(); expect(recordDocumentApi.bindingGet).not.toHaveBeenCalled();
@@ -87,4 +88,31 @@ it("escapes the heading's icon-only button styles and restores keyboard focus", 
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   expect(trigger).toHaveFocus();
+});
+
+it.each(["/project", "C:\\工作区\\项目"])("opens the current file folder itself and allows retrying a dismissible error (%s)", async rootPath => {
+  vi.mocked(desktopApi.openFolder).mockRejectedValueOnce(new Error("ENOENT")).mockResolvedValueOnce(undefined);
+  render(<FileStoragePreview {...props} rootPath={rootPath} />);
+  fireEvent.click(screen.getByRole("button", {name:"更多文件操作"}));
+  fireEvent.click(screen.getByRole("menuitem", {name:"打开文件夹"}));
+  await waitFor(() => expect(useFeedbackStore.getState().toasts).toHaveLength(1));
+  expect(desktopApi.openFolder).toHaveBeenCalledWith(rootPath);
+  const toast = useFeedbackStore.getState().toasts[0];
+  expect(toast).toMatchObject({title:"无法打开文件夹", detail:expect.stringContaining("检查文件夹"), action:{label:"重试"}});
+  await act(async () => toast.action!.onClick());
+  expect(desktopApi.openFolder).toHaveBeenCalledTimes(2);
+  act(() => useFeedbackStore.getState().dismissToast(toast.id));
+  expect(useFeedbackStore.getState().toasts).toHaveLength(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+it("does not open a retired scope through an old retry action", async () => {
+  vi.mocked(desktopApi.openFolder).mockRejectedValueOnce(new Error("ENOENT"));
+  const view = render(<FileStoragePreview {...props} rootPath="/old" />);
+  fireEvent.click(screen.getByRole("button", {name:"更多文件操作"}));
+  fireEvent.click(screen.getByRole("menuitem", {name:"打开文件夹"}));
+  await waitFor(() => expect(useFeedbackStore.getState().toasts).toHaveLength(1));
+  const toast = useFeedbackStore.getState().toasts[0];
+  view.rerender(<FileStoragePreview {...props} rootPath="/new" />);
+  await act(async () => toast.action!.onClick());
+  expect(desktopApi.openFolder).toHaveBeenCalledTimes(1);
 });

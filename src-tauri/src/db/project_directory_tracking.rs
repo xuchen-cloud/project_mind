@@ -217,7 +217,7 @@ impl Database {
             count += 1;
             *after = id;
             let path = self.decode_path_ref(&stored);
-            if !path.starts_with(&prefix) {
+            if !path.starts_with(&prefix) || !path.file_name().and_then(|n| n.to_str()).is_some_and(is_project_document) {
                 continue;
             }
             let Ok(relative) = path.strip_prefix(root) else {

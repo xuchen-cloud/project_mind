@@ -1,3 +1,4 @@
+import { isProjectDocument } from "../lib/project-document";
 import { fileOwnerScope } from "../lib/file-types";
 import { useEffect } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
@@ -23,7 +24,7 @@ export function usePrefetchFileApplications(workspaceRoot: string, projectId: nu
   const client = useQueryClient();
   useEffect(() => {
     const types = new Set<string>();
-    for (const document of documents) {
+    for (const document of documents.filter(document => isProjectDocument(document.name))) {
       const options = fileApplicationOptions(workspaceRoot, projectId, document.id, document.name);
       const type = options.queryKey[2];
       if (types.has(type)) continue;
