@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { ChevronDown, Pencil, Star } from "lucide-react";
@@ -147,31 +148,31 @@ export function FileVersionMenu({ label, triggerLabel, versions, selectedVersion
     const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : index < 0 ? (event.key === "ArrowDown" ? 0 : items.length - 1) : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
     items[next].focus();
   }
-  const row = (name: string, version: number | undefined, createdAt?: string, current?: boolean, item?: MenuVersion) => <button type="button" className="file-version-menu__row" role="menuitemradio" aria-label={`${name}${item?.isImportant ? "，重要版本" : ""}`} aria-checked={selectedVersion === version} disabled={pending || loading} onClick={() => void perform(() => onSelect(version))}
+  const row = (name: string, version: number | undefined, createdAt?: string, current?: boolean, item?: MenuVersion) => <ChromeButton variant="layout" size="layout" type="button" className="file-version-menu__row" role="menuitemradio" aria-label={`${name}${item?.isImportant ? "，重要版本" : ""}`} aria-checked={selectedVersion === version} disabled={pending || loading} onClick={() => void perform(() => onSelect(version))}
     style={item && editable(item) ? { flex: 1, minWidth: 0, width: "auto" } : undefined} title={name}>
     <span className="file-version-menu__text"><span>{item ? `V${item.versionNumber}${item.displayName ? `（${item.displayName}）` : ""}` : name}{current ? <small>（最新归档）</small> : null}</span>{createdAt ? <time dateTime={createdAt}>{formatDateTime(createdAt)}</time> : null}</span>
     {item?.isImportant ? <Star size={13} aria-hidden="true" fill="currentColor" className="shrink-0" /> : null}
-  </button>;
+  </ChromeButton>;
   return <>
     <span data-document-interactive="true" className={`file-version-control file-version-control--${variant}`}>
-      <button ref={trigger} data-document-interactive="true" type="button" className="file-version-control__trigger" aria-label={label} aria-haspopup="menu" aria-expanded={open && visible} aria-controls={open && visible ? id : undefined} disabled={!visible} onClick={event => { event.stopPropagation(); changeOpen(!open); }}>{triggerLabel}<ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></button>
+      <ChromeButton variant="layout" size="layout" ref={trigger} data-document-interactive="true" type="button" className="file-version-control__trigger" aria-label={label} aria-haspopup="menu" aria-expanded={open && visible} aria-controls={open && visible ? id : undefined} disabled={!visible} onClick={event => { event.stopPropagation(); changeOpen(!open); }}>{triggerLabel}<ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></ChromeButton>
     </span>
     {open && visible ? createPortal(<PopoverPanel ref={panel} id={id} role="menu" aria-label={`${label}列表`} tabIndex={-1} className="file-version-menu" style={{ top: position.top, left: position.left, maxHeight: position.maxHeight, width: menuWidth }} motion="trigger" motionOrigin={position.above ? "bottom right" : "top right"} onKeyDown={navigate} onClick={event => event.stopPropagation()}>
       <HomeSidebarList label={`${label}选项`}>
-        {onArchive ? <button type="button" role="menuitem" className="file-version-menu__row" disabled={pending || loading}
-          onClick={archive}>{pending && archiveRequest.current ? "正在保留版本…" : "立即保留版本"}</button> : null}
+        {onArchive ? <ChromeButton variant="layout" size="layout" type="button" role="menuitem" className="file-version-menu__row" disabled={pending || loading}
+          onClick={archive}>{pending && archiveRequest.current ? "正在保留版本…" : "立即保留版本"}</ChromeButton> : null}
         {error || selectionError ? <p role="alert">{error || selectionError}</p> : null}
         {includeLatest ? row(latestLabel ?? (latestVersion ? `v${latestVersion}（当前）` : "当前版本"), undefined) : null}
         {displayVersions.map(version => <span className="file-version-menu__entry" key={version.id} style={editable(version) ? { display: "flex", alignItems: "center" } : undefined}>
           {row(`v${version.versionNumber}${version.displayName ? `（${version.displayName}）` : ""}`, version.versionNumber, version.createdAt, !includeLatest && version.isCurrent, version)}
-          {editable(version) ? <button type="button" role="menuitem" aria-label={`编辑 V${version.versionNumber} 标记`} title="编辑版本标记" disabled={pending || loading}
-            className="shrink-0 p-1.5" onClick={() => { flushSync(() => changeOpen(false)); setEditingKey(fileVersionMetadataIdentity(version)); }}><Pencil size={13} aria-hidden="true" /></button> : null}
+          {editable(version) ? <ChromeButton variant="layout" size="layout" type="button" role="menuitem" aria-label={`编辑 V${version.versionNumber} 标记`} title="编辑版本标记" disabled={pending || loading}
+            className="shrink-0 p-1.5" onClick={() => { flushSync(() => changeOpen(false)); setEditingKey(fileVersionMetadataIdentity(version)); }}><Pencil size={13} aria-hidden="true" /></ChromeButton> : null}
         </span>)}
         {loading ? <p role="status">正在读取版本…</p> : null}
         {!loading && !error && !versions.length && !includeLatest ? <p role="status">暂无版本</p> : null}
-        {error && onRetry ? <button type="button" role="menuitem" className="file-version-menu__row" disabled={pending || loading} onClick={onRetry}>重试</button> : null}
+        {error && onRetry ? <ChromeButton variant="layout" size="layout" type="button" role="menuitem" className="file-version-menu__row" disabled={pending || loading} onClick={onRetry}>重试</ChromeButton> : null}
       </HomeSidebarList>
-      {onHistory ? <button type="button" role="menuitem" className="file-version-menu__history" disabled={pending} onClick={() => { flushSync(() => changeOpen(false)); onHistory(); }}>查看历史与比较</button> : null}
+      {onHistory ? <ChromeButton variant="layout" size="layout" type="button" role="menuitem" className="file-version-menu__history" disabled={pending} onClick={() => { flushSync(() => changeOpen(false)); onHistory(); }}>查看历史与比较</ChromeButton> : null}
     </PopoverPanel>, document.body) : null}
     {visible && editing && editable(editing) ? <span data-document-interactive="true" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
       <FileVersionMenuMetadataEditor key={editingKey} version={editing} onClose={() => setEditingKey(null)}

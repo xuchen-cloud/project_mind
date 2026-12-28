@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { SplitPaneHeader } from "./SplitPaneHeader";
 import { LayoutChromeContext } from "../layout/LayoutNavigation";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -262,7 +263,7 @@ function TabBar({ pane, layout, onSelect, onOverview, onClose, scope, dragging, 
             onPointerDown={event => { if (!(event.target instanceof Element && event.target.closest(".compact-tab__close"))) startDrag(event, id); }}
             >
             <div className="compact-tab__body">
-            <button type="button" role="tab" className="compact-tab__trigger" id={`content-tab-${id}`} aria-controls={`content-page-${id}`} aria-selected={pane.selectedTabId === id}
+            <LayoutButton variant="layout" size="layout" type="button" role="tab" className="compact-tab__trigger" id={`content-tab-${id}`} aria-controls={`content-page-${id}`} aria-selected={pane.selectedTabId === id}
               aria-label={tab.object.title} aria-keyshortcuts="Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Control+Alt+Shift+ArrowLeft Control+Alt+Shift+ArrowRight"
               tabIndex={pane.selectedTabId === id ? 0 : -1}
               title={`${tab.object.title} · ${type}${running ? " · 正在执行" : ""}
@@ -299,8 +300,8 @@ Alt+Shift+←/→ 排序；Ctrl+Alt+Shift+←/→ 移到对应栏`}
               <span className="project-content__tab-title compact-tab__label">{tab.object.title}
                 {tab.object.kind === "file" && tab.view.versionNumber !== undefined ? <small>v{tab.view.versionNumber}</small> : null}
               </span>
-            </button>
-            <button type="button" className="project-content__tab-close compact-tab__close" disabled={moving.has(id)} aria-label={`关闭${tab.object.title}`} title="关闭内容 Tab（Alt+W）" onClick={() => onClose(id)}><X size={14} strokeWidth={1.5} /></button>
+            </LayoutButton>
+            <LayoutButton variant="layout" size="layout" type="button" className="project-content__tab-close compact-tab__close" disabled={moving.has(id)} aria-label={`关闭${tab.object.title}`} title="关闭内容 Tab（Alt+W）" onClick={() => onClose(id)}><X size={14} strokeWidth={1.5} /></LayoutButton>
             </div>
           </div>;
         })}
@@ -308,14 +309,14 @@ Alt+Shift+←/→ 排序；Ctrl+Alt+Shift+←/→ 移到对应栏`}
     </div>
     <TabStripScroll viewportRef={viewport} contentKey={memberKey} ariaLabel={naturalWidth ? "标签滚动" : `${pane.id === "left" ? "左" : "右"}栏标签滚动`} />
   </div>
-  {showPicker && <button type="button" ref={more} className="project-content__more"
+  {showPicker && <LayoutButton variant="layout" size="layout" type="button" ref={more} className="project-content__more"
     aria-haspopup="menu" aria-expanded={!!menu} aria-label="查看所有标签" title="查看所有标签"
     onClick={event => {
       const rect = event.currentTarget.getBoundingClientRect();
       setMenu(menu ? null : { x: rect.left, y: rect.bottom });
     }}>
     <ChevronDown size={13} />
-  </button>}
+  </LayoutButton>}
   {showPicker && menu && createPortal(<ActionContextMenu {...menu} wide ariaLabel="所有标签"
     onClose={() => { setMenu(null); more.current?.focus(); }}
     actions={[{ type: "scroll-actions", maxVisibleItems: 8, actions: pane.tabIds.map(id => ({
@@ -565,13 +566,13 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
     node.addEventListener("pointermove", move); node.addEventListener("pointerup", finish); node.addEventListener("pointercancel", finish);
   }
   const renderActions = (pane: ContentPane) => <div className="project-content__tab-actions">
-    {split && singlePane ? <button type="button" className="project-content__icon-button" aria-label="切换另一栏" title="切换另一栏"
-      onClick={() => useProjectContentStore.getState().focus(scope, pane.id === "left" ? "right" : "left")}><ArrowLeftRight size={15} /></button> : null}
-    {!split ? <button type="button" className="project-content__icon-button" aria-label="分栏" title={chrome ? "分栏查看" : "分栏：将当前 Tab 移到右栏"}
-      onClick={() => chrome ? useProjectContentStore.getState().splitRemembered(scope) : useProjectContentStore.getState().split(scope)}><Columns2 size={16} strokeWidth={1.6} />{chrome && <span>分栏</span>}</button> : null}
-    {split && (chrome || pane.id === "right") ? <button type="button" className="project-content__icon-button" aria-label="合并分栏" title="合并分栏"
+    {split && singlePane ? <LayoutButton variant="layout" size="layout" type="button" className="project-content__icon-button" aria-label="切换另一栏" title="切换另一栏"
+      onClick={() => useProjectContentStore.getState().focus(scope, pane.id === "left" ? "right" : "left")}><ArrowLeftRight size={15} /></LayoutButton> : null}
+    {!split ? <LayoutButton variant="layout" size="layout" type="button" className="project-content__icon-button" aria-label="分栏" title={chrome ? "分栏查看" : "分栏：将当前 Tab 移到右栏"}
+      onClick={() => chrome ? useProjectContentStore.getState().splitRemembered(scope) : useProjectContentStore.getState().split(scope)}><Columns2 size={16} strokeWidth={1.6} />{chrome && <span>分栏</span>}</LayoutButton> : null}
+    {split && (chrome || pane.id === "right") ? <LayoutButton variant="layout" size="layout" type="button" className="project-content__icon-button" aria-label="合并分栏" title="合并分栏"
       aria-pressed={chrome ? true : undefined} onClick={() => chrome ? showSingle(layout.focusedPaneId) : useProjectContentStore.getState().merge(scope)}>
-      {chrome ? <><Columns2 size={16} strokeWidth={1.6} /><span>分栏</span></> : <Merge size={16} strokeWidth={1.6} />}</button> : null}
+      {chrome ? <><Columns2 size={16} strokeWidth={1.6} /><span>分栏</span></> : <Merge size={16} strokeWidth={1.6} />}</LayoutButton> : null}
   </div>;
   const overviewVisible = active && layout.panes[0].selectedTabId === null && (!singlePane || !split || layout.focusedPaneId === "left");
   return <section ref={root} className="project-content" aria-label={scope.projectId === null ? "工作区内容" : "项目内容"} data-split={split || undefined} data-narrow={narrow || undefined} data-dragging={dragging || undefined}
@@ -582,7 +583,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
     }}
     style={{ "--content-ratio": `${displayedRatio * 100}%` } as CSSProperties}>
     {createPortal(<div ref={dragPreview} className="project-content__drag-preview" aria-hidden="true" inert hidden={!dragging} />, document.body)}
-    {error ? <div className="project-content__error" role="alert">{error}<button type="button" onClick={() => setError(null)} aria-label="关闭错误提示"><X size={13} /></button></div> : null}
+    {error ? <div className="project-content__error" role="alert">{error}<LayoutButton variant="layout" size="layout" type="button" onClick={() => setError(null)} aria-label="关闭错误提示"><X size={13} /></LayoutButton></div> : null}
     <div className="project-content__grid" onKeyDown={event => {
       if (!active || event.defaultPrevented || (event.target as HTMLElement).closest('[role="dialog"],[role="menu"],.context-menu__panel')) return;
       const pane = layout.panes.find(item => item.id === layout.focusedPaneId)!;
@@ -599,7 +600,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
       {strips.map((pane, index) => {
         const shown = !!chrome || !singlePane || !split || pane.id === layout.focusedPaneId;
         return <div key={pane.id} id={`content-pane-${pane.id}`} className="project-content__pane-tabs" data-tauri-drag-region={chrome ? true : undefined} data-focused={!!chrome || pane.id === layout.focusedPaneId || undefined} style={{ gridColumn: singlePane ? 1 : index + 1, gridRow: 1, display: shown ? undefined : "none" }}>
-          {pane.id === "left" && (!chrome || scope.projectId !== null || pane.tabIds.length > 0) ? <button type="button" id={`content-home-${scope.projectId}`} className="project-content__icon-button project-content__home" aria-label={scope.projectId === null ? "工作区首页" : "项目首页"} title={scope.projectId === null ? "工作区首页" : "项目首页"}
+          {pane.id === "left" && (!chrome || scope.projectId !== null || pane.tabIds.length > 0) ? <LayoutButton variant="layout" size="layout" type="button" id={`content-home-${scope.projectId}`} className="project-content__icon-button project-content__home" aria-label={scope.projectId === null ? "工作区首页" : "项目首页"} title={scope.projectId === null ? "工作区首页" : "项目首页"}
             aria-pressed={pane.selectedTabId === null && layout.focusedPaneId === "left"} aria-controls={`content-home-page-${scope.projectId}`} onClick={onOverview}
             onKeyDown={event => {
               if ((event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "End") && pane.tabIds.length) {
@@ -609,7 +610,7 @@ export function ProjectContentLayoutView({ scope, layout, active, renderPage, re
                 if (chrome) requestAnimationFrame(focus);
                 else focus();
               }
-            }}><Home size={16} strokeWidth={1.6} /></button> : null}
+            }}><Home size={16} strokeWidth={1.6} /></LayoutButton> : null}
           <TabBar pane={pane} layout={layout} scope={scope} onSelect={onSelect} onOverview={onOverview} onClose={id => void close(id)} dragging={dragging} startDrag={startDrag} dragZones={dragZones.current} shown={shown && active} moving={moving} />
           {!chrome && renderActions(pane)}
         </div>;

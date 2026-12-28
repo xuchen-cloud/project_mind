@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -530,7 +531,7 @@ function IdentityActions({
                 <ul>
                   {candidates.map((item) => (
                     <li key={item.relativePath}>
-                      <button
+                      <ChromeButton variant="ghost" size="xs" data-editor-action="true"
                         type="button"
                         disabled={busy}
                         aria-label={`选择 ${item.relativePath}`}
@@ -541,7 +542,7 @@ function IdentityActions({
                           {item.modifiedAtMs === null ? "" : new Date(item.modifiedAtMs).toLocaleString() + " · "}
                           {item.bytes.toLocaleString()} 字节
                         </span>
-                      </button>
+                      </ChromeButton>
                     </li>
                   ))}
                 </ul>

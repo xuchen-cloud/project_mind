@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import {useFeedbackStore} from "../../state/feedback-store";
 import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
 import { EditorLoading } from "./EditorLoading";
@@ -699,9 +700,9 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         selectedVersion={selection} includeLatest latestLabel={valid?.kind === "office" || valid?.kind === "markdown" ? "当前内容" : undefined} latestVersion={selection === undefined ? valid?.version : availableVersions.find(item => item.isCurrent)?.versionNumber}
         visible={visible} onSelect={choose}
         onArchive={selection === undefined && valid?.working && sameBinding(registeredBinding, editorBinding) ? archiveNow : undefined} />
-      {valid?.kind === "html" ? <button type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</button> : null}
+      {valid?.kind === "html" ? <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</ChromeButton> : null}
       {(valid?.kind === "office" || valid?.kind === "markdown") ? <span ref={setEditorToolbar} inert={!sameBinding(registeredBinding, editorBinding)} className="project-file-content__office-actions" /> : null}
-      <button type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></button>
+      <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></ChromeButton>
       <FileOpenWithButton workspaceRoot={workspaceRoot} projectId={projectId} fileId={fileId} fileName={fileName} visible={visible} beforeOpen={flushEditor}
         onOpen={() => void openExternal()} opening={opening}
         title={selection !== undefined ? "在外部应用打开当前原件（不随固定版本切换）" : undefined} />
@@ -709,12 +710,12 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     </header>
     {blockedClose && requestClose ? <div className="project-file-content__notice flex flex-wrap items-center gap-2">
       <span>文件未关闭，修改仍在本页。</span>
-      <button type="button" onClick={() => setBlockedClose(false)}>继续编辑</button>
-      <button type="button" onClick={() => void discardAndClose()}>放弃未保存修改并关闭</button>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => setBlockedClose(false)}>继续编辑</ChromeButton>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => void discardAndClose()}>放弃未保存修改并关闭</ChromeButton>
     </div> : null}
     {blockedClose && !needsRecovery && selection === undefined && editorBinding && visible ?
       <div className="project-file-content__notice">
-        <button type="button" onClick={() => setWorkingRecovery(true)}>查看已保存的内容</button>
+        <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => setWorkingRecovery(true)}>查看已保存的内容</ChromeButton>
         {workingRecovery ? <Dialog open title="已保存的内容" onClose={() => setWorkingRecovery(false)}>
           <FileRecoveryWorking binding={editorBinding} object={{workspaceId:editorBinding.workspaceId,scope:fileOwnerScope(projectId),kind:"file",id:String(fileId)}}
             onRecovered={() => { if (!editorDirty.current) setReload(value => value + 1); }} />
@@ -727,12 +728,12 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     </> : null}
     {error ? <div className="project-file-content__notice flex items-center gap-2">
       <p className="min-w-0 flex-1 break-words" role="alert">{error}</p>
-      <button type="button" disabled={reading} onClick={() => void refresh()}>重试</button>
-      <button type="button" aria-label="关闭文件错误提示" onClick={() => setError(undefined)}>关闭提示</button>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={reading} onClick={() => void refresh()}>重试</ChromeButton>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" aria-label="关闭文件错误提示" onClick={() => setError(undefined)}>关闭提示</ChromeButton>
     </div> : !valid && !reading && visible && !(needsRecovery && identityRecovery) ? <div className="project-file-content__notice">
-      <button type="button" onClick={() => void refresh()}>重新读取文件</button>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => void refresh()}>重新读取文件</ChromeButton>
     </div> : null}
-    {registrationError ? <div>{!registrationDismissed ? <><p role="alert">{registrationError}。正文暂不可编辑，草稿已保留。</p><button type="button" onClick={() => setRegistrationDismissed(true)}>关闭提示</button></> : null}<button type="button" onClick={() => { setRegisteredBinding(undefined); setRegistrationAttempt(value => value + 1); }}>重试启用编辑</button></div> : null}
+    {registrationError ? <div>{!registrationDismissed ? <><p role="alert">{registrationError}。正文暂不可编辑，草稿已保留。</p><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => setRegistrationDismissed(true)}>关闭提示</ChromeButton></> : null}<ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => { setRegisteredBinding(undefined); setRegistrationAttempt(value => value + 1); }}>重试启用编辑</ChromeButton></div> : null}
     {reading && visible && valid ? <p role="status">正在读取固定版本…</p> : null}
     {valid?.kind === "html" && !source ? <p className="project-file-content__notice">网页可交互与联网；隐藏保留状态，刷新或切换源码/版本会重新加载。</p> : null}
     {valid?.kind === "html" && !source && selection !== undefined ? <p className="project-file-content__notice">历史版本缺少依赖快照时，相关资源无法加载。</p> : null}
@@ -741,7 +742,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     {valid?.warnings.map(warning => <p key={warning} role="status" className="project-file-content__notice">未加载资源：{warning}</p>)}
     <div className="project-file-content__body" inert={!sameBinding(registeredBinding, editorBinding)}>
       {!valid && reading && visible ? <EditorLoading fileName={fileName} stage="resolve" /> : valid?.kind === "unsupported" ? <p role="status">此格式暂不支持应用内预览或编辑；文件身份和版本仍保留。可使用工具栏在外部应用打开当前原件。</p>
-        : valid?.kind === "office" ? (officeHostError ? <div>{hostErrorDismissed ? null : <><p role="alert">{officeHostError}</p><button type="button" onClick={() => setHostErrorDismissed(true)}>关闭提示</button></>}<button type="button" onClick={() => { setOfficeHostError(undefined); setReload(value => value + 1); }}>重试加载编辑器</button></div> : OfficeFileContent ? <OfficeFileContent visible={visible} fileName={valid.renderName} toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty => editorDirtyChanged(valid, dirty)} onSaved={editorSaved} /> : <EditorLoading fileName={valid.renderName} stage="runtime" />)
+        : valid?.kind === "office" ? (officeHostError ? <div>{hostErrorDismissed ? null : <><p role="alert">{officeHostError}</p><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => setHostErrorDismissed(true)}>关闭提示</ChromeButton></>}<ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => { setOfficeHostError(undefined); setReload(value => value + 1); }}>重试加载编辑器</ChromeButton></div> : OfficeFileContent ? <OfficeFileContent visible={visible} fileName={valid.renderName} toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty => editorDirtyChanged(valid, dirty)} onSaved={editorSaved} /> : <EditorLoading fileName={valid.renderName} stage="runtime" />)
         : valid?.kind === "markdown" ? <Suspense fallback={<EditorLoading format="markdown" stage="runtime" />}><MarkdownFileContent toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} text={valid.text!} resources={valid.resources} resolveResource={valid.resolveResource} line={line} sourceMode={source} initialView={initialView || views.current.has(valid.version) ? {...initialView,...views.current.get(valid.version)} : undefined} onViewChange={viewChanged} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty=>editorDirtyChanged(valid, dirty)} onSaved={editorSaved}/></Suspense>
         : valid?.kind === "html" && !showSource ? <HtmlWebviewContent key={`${valid.version}:${valid.rendererId}`} binding={valid.binding} input={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} historical={selection !== undefined} visible={visible} />
         : valid ? <DshFilePreview key={`${valid.version}:${valid.rendererId}:${valid.kind}:${showSource}`} kind={showSource ? "text" : valid.kind} name={valid.renderName} text={valid.text} bytes={showSource ? undefined : valid.bytes} resources={valid.resources} signal={valid.signal} line={line} page={page} initialView={initialView || views.current.has(valid.version) ? { ...initialView, ...views.current.get(valid.version) } : undefined} onViewChange={viewChanged} /> : null}

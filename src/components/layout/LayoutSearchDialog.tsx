@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { useEffect, useId, useRef, useState } from "react";
 import { Folder, FileText, MessageSquare } from "lucide-react";
 import { formatRecentTime } from "../../lib/formatters";
@@ -295,8 +296,7 @@ export function LayoutSearchDialog({
           className="layout-search-results"
         >
           {visible.map((r, i) => (
-            <div
-              key={`${r.kind}-${r.id}`}
+            <LayoutButton asChild variant="layout" size="layout" key={`${r.kind}-${r.id}`}><div
               id={`${id}-${i}`}
               role="option"
               aria-selected={index === i}
@@ -322,11 +322,10 @@ export function LayoutSearchDialog({
                   <small>{r.subtitle}</small>
                 ) : null}
               </div>
-            </div>
+            </div></LayoutButton>
           ))}
           {sessions.map((item, i) => (
-            <div
-              key={`session-${item.projectId}-${item.id}`}
+            <LayoutButton asChild variant="layout" size="layout" key={`session-${item.projectId}-${item.id}`}><div
               id={`${id}-${visible.length + i}`}
               role="option"
               aria-selected={index === visible.length + i}
@@ -347,15 +346,14 @@ export function LayoutSearchDialog({
                         ?.name ?? `项目 ${item.projectId}`)}
                 </small>
               </div>
-            </div>
+            </div></LayoutButton>
           ))}
           {recentItems.map((item, i) => (
-            <div
+            <LayoutButton asChild variant="layout" size="layout" key={`${item.kind}-${item.id}`}><div
               role="option"
               id={`${id}-${i}`}
               aria-selected={index === i}
               className="layout-search-result"
-              key={`${item.kind}-${item.id}`}
               onPointerMove={() => setIndex(i)}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
@@ -365,7 +363,7 @@ export function LayoutSearchDialog({
               {(item.kind === "session" || item.kind === "session-history") ? <MessageSquare size={18} aria-hidden="true" /> : item.kind === "file" ? <FileText size={18} aria-hidden="true" /> : null}
               <div><strong>{item.title}</strong><small>{(item.kind === "session" || item.kind === "session-history") ? "会话" : item.kind === "file" ? "文件" : "记录"}</small></div>
               <time>{formatRecentTime(item.visitedAt)}</time>
-            </div>
+            </div></LayoutButton>
           ))}
           {displayedError ? (
             <p role="alert">搜索失败：{displayedError}</p>

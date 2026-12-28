@@ -1,3 +1,4 @@
+import { Button as RetryButton } from "../../ui/components";
 import { rememberVisit } from "../../state/layout-recents";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -229,9 +230,9 @@ export function ProjectContentWorkspace({ workspaceRoot, projectId, active, over
     }
   }, [sessionTitles, scope]);
   return <div className="h-full min-h-0 min-w-0">
-    {bindingQuery.error ? <p role="alert" className="p-4 text-sm">无法恢复内容：{String(bindingQuery.error)}<button type="button" onClick={() => void bindingQuery.refetch()}>重试</button></p> : null}
+    {bindingQuery.error ? <p role="alert" className="p-4 text-sm">无法恢复内容：{String(bindingQuery.error)}<RetryButton variant="secondary" size="sm" type="button" onClick={() => void bindingQuery.refetch()}>重试</RetryButton></p> : null}
     {scope && presentedLayout ? <div className="h-full min-h-0">
-      {openingError ? <p role="alert" className="project-content__error">{openingError}<button type="button" onClick={() => setOpeningError(null)}>关闭提示</button></p> : null}
+      {openingError ? <p role="alert" className="project-content__error">{openingError}<RetryButton variant="secondary" size="sm" type="button" onClick={() => setOpeningError(null)}>关闭提示</RetryButton></p> : null}
       <ProjectContentLayoutView scope={scope} layout={presentedLayout} active={active} renderOverview={overview} onOverview={onOverview} registerLeaveGuard={registerLeaveGuard}
         onSelect={(paneId, tabId) => {
           useProjectContentStore.getState().select(scope, paneId, tabId);

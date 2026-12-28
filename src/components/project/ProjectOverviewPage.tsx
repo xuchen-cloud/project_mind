@@ -1,3 +1,4 @@
+import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { openProjectContent } from "../../services/projectContentApi";
 import { useRecentContent } from "../../state/layout-recents";
 import { useModernLayout } from "../../state/layout-mode";
@@ -570,7 +571,7 @@ export function ProjectOverviewPage({
 
           <div className="project-home-heading">
           <HomeCover identityKey={`project:${activeProject.rootPath}`} defaultIcon="Compass" canEditIcon
-            title={<input ref={projectNameInputRef} aria-label="项目名称" title={modernLayout ? nameDraft : undefined} disabled={publishingQuickNote} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={() => void saveProjectName()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />}
+            title={<LayoutInput data-appearance="layout" ref={projectNameInputRef} aria-label="项目名称" title={modernLayout ? nameDraft : undefined} disabled={publishingQuickNote} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={() => void saveProjectName()} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />}
           />
           {modernLayout && <ProjectHomeHeader quickNoteId={quickNoteId} onSearch={() => openLayoutSearch("project")}
             quickNoteOpen={quickNoteOpen} onToggleQuickNote={() => {

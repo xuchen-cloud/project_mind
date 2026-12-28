@@ -5,7 +5,7 @@ import {PDFDocument} from 'pdf-lib';
 import {PptxEditor,type PptxModel,type PptxEdit} from '../../../src/components/office/PptxEditor';
 import {OfficeEditSession} from '../../../src/lib/office-edit-session';
 
-afterEach(()=>{cleanup();document.documentElement.removeAttribute('data-theme');document.documentElement.classList.remove('dark');vi.restoreAllMocks()});
+afterEach(()=>{cleanup();document.documentElement.removeAttribute('data-theme');document.documentElement.classList.remove('dark','mind-modern');vi.restoreAllMocks()});
 const model={format:'pptx',sourceBase64:'test'} as PptxModel;
 const PlatformChannel=window.MessageChannel;
 test('OfficeEditSession cloned parent echoes do not reinitialize the frame or reject its active flush',async()=>{
@@ -107,8 +107,8 @@ test('presentation toggles update the same frame without init or invalidating a 
  expect(ctx.epoch()).toBe(before);
 });
 test('real app theme and computed font synchronize independently of OS preference',async()=>{
- const ctx=setup();document.documentElement.dataset.theme='dark';document.body.style.fontFamily='Test Host Font';await act(async()=>{});
- expect(ctx.post).toHaveBeenCalledWith(expect.objectContaining({type:'theme',theme:'dark',tokens:expect.objectContaining({'--pm-font':expect.stringContaining('Test Host Font')})}));document.body.style.fontFamily='';
+ const ctx=setup();document.documentElement.classList.add('mind-modern');document.documentElement.dataset.theme='dark';document.body.style.fontFamily='Test Host Font';await act(async()=>{});
+ expect(ctx.post).toHaveBeenCalledWith(expect.objectContaining({type:'theme',theme:'dark',modern:true,tokens:expect.objectContaining({'--pm-font':expect.stringContaining('Test Host Font')})}));document.body.style.fontFamily='';
 });
 test('save button awaits host persistence result and closing rejects outstanding flush',async()=>{
  let rejectSave!:(e:Error)=>void;const onSaveRequest=vi.fn(()=>new Promise<void>((_,reject)=>{rejectSave=reject}));const ctx=setup({onSaveRequest});ctx.message({type:'save-request',requestId:12});expect(onSaveRequest).toHaveBeenCalledOnce();await act(async()=>rejectSave(new Error('CAS conflict')));expect(ctx.post).toHaveBeenCalledWith(expect.objectContaining({type:'save-finished',requestId:12,error:'CAS conflict'}));const pending=ctx.flush();const failure=expect(pending).rejects.toThrow('关闭');ctx.unmount();await failure;expect(ctx.pending).toHaveBeenLastCalledWith(false);

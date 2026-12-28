@@ -32,3 +32,80 @@ html,body,#root {margin:0;min-width:0;width:100%;height:100%;overflow:hidden}
 /* The host owns filename/File/save controls; one shared 28px status rail. */
 .status-left{min-width:0;flex:1 1 auto}
 .status-right{flex:0 0 auto;gap:4px}
+
+/* Theme only the native formula/name controls and sheet navigation chrome.
+   The formula document canvas and worksheet cells retain their own rendering. */
+.mind-modern .workbook-status {
+  color:var(--color-text-secondary);
+  font-size:var(--type-caption-size);
+  line-height:var(--type-caption-line);
+}
+.mind-modern #univer-container [data-u-comp="formula-bar"] {
+  border-color:var(--color-border);
+  background:var(--color-bg);
+  color:var(--color-text-secondary);
+}
+.mind-modern #univer-container [data-u-comp="defined-name"] input {
+  background:var(--color-bg);
+  color:var(--color-text-primary);
+  border-color:var(--color-border);
+  border-radius:var(--radius-6);
+  font-family:var(--font-ui);
+  font-size:var(--type-caption-size);
+}
+.mind-modern #univer-container [data-u-comp="defined-name"] svg,
+.mind-modern .goto-in-bar {color:var(--color-text-secondary);}
+.mind-modern #univer-container [data-u-comp="formula-bar"] > div:has(canvas) > div:first-child {
+  background:var(--color-bg);
+  color:var(--color-text-secondary);
+}
+.mind-modern #univer-container [data-u-comp="formula-bar"] > div:has(canvas) > div:first-child span {
+  color:var(--color-text-secondary);
+  border-radius:var(--radius-6);
+}
+.mind-modern #univer-container [data-u-comp="formula-bar"] > div:has(canvas) > div:first-child span:hover {
+  background:var(--color-bg-hover);
+  color:var(--color-text-primary);
+}
+.mind-modern #univer-container footer,
+.mind-modern #univer-container footer > section {
+  background:var(--color-bg-subtle);
+  color:var(--color-text-secondary);
+  border-color:var(--color-border);
+}
+.mind-modern #univer-container :is([data-u-comp="sheet-bar-append-button"],[data-u-comp="slide-tab-bar"]) {
+  background:transparent;
+  color:var(--color-text-secondary);
+}
+.mind-modern #univer-container [data-u-comp="slide-tab-item"] {
+  border-radius:var(--radius-6);
+  font-family:var(--font-ui);
+  font-size:var(--type-caption-size);
+}
+.mind-modern #univer-container [data-u-comp="slide-tab-item"][aria-selected="false"] {color:var(--color-text-secondary);}
+.mind-modern #univer-container [data-u-comp="slide-tab-item"][aria-selected="true"] {
+  background:var(--color-bg-muted);
+  color:var(--color-text-primary);
+  font-weight:var(--weight-semibold);
+  box-shadow:inset 0 0 0 1px var(--color-border-strong);
+}
+.mind-modern #univer-container [data-u-comp="slide-tab-item"]:hover {background:var(--color-bg-hover);}
+.mind-modern #univer-container :is([data-u-comp="slide-tab-item"],[data-u-comp="sheet-bar-append-button"]):focus-visible {
+  outline:2px solid var(--color-accent);
+  outline-offset:-2px;
+}
+
+.mind-modern #univer-container [data-u-comp="formula-bar"] svg,
+.mind-modern #univer-container footer > section button {
+  color:var(--color-text-secondary);
+}
+.mind-modern #univer-container footer > section button:is(:hover,[aria-pressed="true"]) {
+  color:var(--color-text-primary);
+  background:var(--color-bg-muted);
+}
+/* The selected grid toggle keeps the sheet engine's light selection fill. */
+.mind-modern #univer-container footer [data-u-command="sheet.command.toggle-gridlines"][class~="!univer-bg-gray-200"] {
+  --univer-primary-600:var(--color-text-primary);
+  background:var(--color-bg-muted) !important;
+  color:var(--color-text-primary);
+}

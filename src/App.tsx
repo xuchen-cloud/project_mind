@@ -3,6 +3,7 @@ import { PanelLeftOpen, Search } from "lucide-react";
 import { LayoutChromeContext, LayoutProjectPicker, LayoutStart } from "./components/layout/LayoutNavigation";
 import { LayoutSearchContext, type LayoutSearchScope } from "./components/layout/LayoutSearchContext";
 import { LayoutPanelActions } from "./components/layout/LayoutPanelActions";
+import { ControlTooltips } from "./ui/components/Tooltip";
 import { useModernLayout } from "./state/layout-mode";
 import { IconButton } from "./ui/components";
 import { getErrorMessage } from "./lib/errors";
@@ -1573,6 +1574,7 @@ export function WorkspaceLayout({
       </>
     ) : null;
   return (
+    <ControlTooltips enabled={modern}>
     <LayoutSearchContext.Provider value={setSearchScope}>
     <LayoutChromeContext.Provider value={chrome}>
     <HomeWorkspaceActionsContext.Provider value={{ showNavigation: () => { setNavigationHidden(false); setProjectSidebarCollapsed(false); }, workspaceName: currentWorkspace.displayName || "Workspace", switchWorkspace: () => { void handleSwitchWorkspace(); }, openSettings: () => openSettings("editor-appearance"), openArchivedProjects: () => setArchiveDialogOpen(true) }}>
@@ -1765,6 +1767,7 @@ export function WorkspaceLayout({
     </HomeWorkspaceActionsContext.Provider>
     </LayoutChromeContext.Provider>
     </LayoutSearchContext.Provider>
+    </ControlTooltips>
   );
 }
 

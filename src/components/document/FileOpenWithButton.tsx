@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { fileOwnerScope } from "../../lib/file-types";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -88,30 +89,30 @@ export function FileOpenWithButton({ workspaceRoot, projectId, fileId, fileName,
   const disabled = opening || defaultOpening || !visible;
   return <>
     <span ref={control} className="file-open-with-control" role="group" aria-label="外部打开">
-      <button type="button" className="file-open-with-control__primary" aria-label="在外部应用打开当前原件"
+      <ChromeButton variant="layout" size="layout" type="button" className="file-open-with-control__primary" aria-label="在外部应用打开当前原件"
         title={title ?? (defaultApplication ? `使用${defaultApplication.name}打开当前原件` : "在外部应用打开当前原件")}
         disabled={disabled} onClick={() => { close(); onOpen(); }}>
         <span className="file-open-with-control__icon" aria-hidden="true">
           {defaultApplication?.icon ? <img src={defaultApplication.icon} alt="" width={20} height={20} /> : applicationsQuery.isPending ? null : <ExternalLink size={16} />}
         </span>
-      </button>
-      <button ref={trigger} type="button" className="file-open-with-control__toggle" aria-label="选择其他应用打开当前原件" title="其他应用打开当前原件"
-        aria-haspopup="dialog" aria-expanded={position !== null} aria-controls={position ? id : undefined} disabled={disabled} onClick={show}><ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></button>
+      </ChromeButton>
+      <ChromeButton variant="layout" size="layout" ref={trigger} type="button" className="file-open-with-control__toggle" aria-label="选择其他应用打开当前原件" title="其他应用打开当前原件"
+        aria-haspopup="dialog" aria-expanded={position !== null} aria-controls={position ? id : undefined} disabled={disabled} onClick={show}><ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></ChromeButton>
     </span>
     {position && visible ? createPortal(<PopoverPanel ref={panel} id={id} role="dialog" aria-label="其他应用打开" tabIndex={-1} className="file-open-with" style={{ ...position, maxHeight: `calc(100dvh - ${position.top + 12}px)` }} motion="trigger" motionOrigin="top right">
       <HomeSidebarList label="可用应用列表">
-        {applications?.map(application => <button key={application.id} type="button" className="file-open-with__application" disabled={opening} onClick={() => void choose(application.id)}>
+        {applications?.map(application => <ChromeButton variant="layout" size="layout" key={application.id} type="button" className="file-open-with__application" disabled={opening} onClick={() => void choose(application.id)}>
           <span className="file-open-with__icon" aria-hidden="true" title={application.icon ? undefined : "系统应用图标不可用"}>
             {application.icon ? <img src={application.icon} alt="" width={20} height={20} /> : null}
           </span>
           <span className="file-open-with__name">{application.name}{application.isDefault ? <small>（默认）</small> : null}</span>
-        </button>)}
+        </ChromeButton>)}
         {!applications && !lookupError ? <p role="status">正在读取可用应用…</p> : null}
         {applications?.length === 0 ? <p role="status">系统未注册可打开此文件的应用。</p> : null}
       </HomeSidebarList>
       {opening ? <p role="status">正在打开当前原件…</p> : null}
       {lookupError || error ? <p role="alert">{lookupError || error}</p> : null}
-      {!applications && lookupError ? <button type="button" onClick={() => void applicationsQuery.refetch()}>重新读取</button> : null}
+      {!applications && lookupError ? <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => void applicationsQuery.refetch()}>重新读取</ChromeButton> : null}
     </PopoverPanel>, document.body) : null}
   </>;
 }

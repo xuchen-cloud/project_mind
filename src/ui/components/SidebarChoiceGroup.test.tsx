@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +17,23 @@ describe("SidebarTabs", () => {
     }
     render(<Directory />);
     await user.click(screen.getByRole("tab", { name: "文件" }));
+    expect(changed.mock.calls).toEqual([["files"]]);
+  });
+
+  it("selects directory tabs on a synthetic click without duplicate focus activation", () => {
+    const changed = vi.fn();
+    function Directory() {
+      const [value, setValue] = useState("records");
+      return <SidebarTabs appearance="directory" ariaLabel="目录" value={value}
+        options={[{ value: "records", label: "记录" }, { value: "files", label: "文件" }]}
+        onValueChange={next => { setValue(next); changed(next); }} />;
+    }
+    render(<Directory />);
+    const files = screen.getByRole("tab", { name: "文件" });
+    fireEvent.click(files);
+    expect(files).toHaveFocus();
+    expect(files).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(files);
     expect(changed.mock.calls).toEqual([["files"]]);
   });
 

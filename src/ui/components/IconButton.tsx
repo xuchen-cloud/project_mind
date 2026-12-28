@@ -1,3 +1,5 @@
+import { Tooltip, useControlTooltips } from "./Tooltip";
+import { Button as ShadcnButton } from "../shadcn/button";
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
@@ -13,12 +15,17 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { className, variant = "ghost", size = "md", children, ...props },
+  { className, variant = "ghost", size = "md", children, title, ...props },
   ref,
 ) {
+  const modern = useControlTooltips();
   return (
-    <button
+    <Tooltip label={title} menuTrigger={!!props["aria-haspopup"]}><ShadcnButton
+      title={modern ? undefined : title}
+      aria-label={props["aria-label"] ?? title}
       ref={ref}
+      variant={variant === "secondary" ? "outline" : variant === "danger" ? "destructive" : variant === "subtle" ? "secondary" : "ghost"}
+      size={size === "sm" ? "icon-xs" : "icon-sm"}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-[var(--radius-6)] border disabled:pointer-events-none disabled:opacity-60",
         pressableFeedbackClassName,
@@ -36,6 +43,6 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       {...props}
     >
       {children}
-    </button>
+    </ShadcnButton></Tooltip>
   );
 });

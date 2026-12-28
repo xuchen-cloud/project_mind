@@ -27,3 +27,31 @@
 .dsh-assistant__directory .home-side__list-frame { flex:1; min-height:0; --home-sidebar:var(--color-bg); }
 .dsh-assistant__directory .home-side__list { height:100%; }
 .dsh-assistant__directory p { color:var(--color-text-muted); font-size:var(--type-caption-size); }
+
+/* Host theme only. Chat, planning and settings use DSH's own surface tokens. */
+.mind-modern .dsh-ui-host:is([data-dsh-component-host], .dsh-ui-portals) {
+  --dsh-font-family-text-default: var(--font-ui);
+  --dsw-radius-sm: var(--radius-6);
+  --dsw-radius-md: var(--radius-8);
+  --dsw-radius-lg: var(--radius-10);
+  --dsw-radius-xl: var(--radius-14);
+  --dsw-alias-bg-base: var(--background);
+  --dsw-alias-bg-layer-1: var(--color-bg-subtle);
+  --dsw-alias-bg-layer-2: var(--background);
+  --dsw-alias-bg-layer-3: var(--secondary);
+  --dsw-alias-bg-overlay: var(--background);
+  --dsw-alias-label-primary: var(--foreground);
+  --dsw-alias-label-secondary: var(--secondary-foreground);
+  --dsw-alias-label-tertiary: var(--muted-foreground);
+  --dsw-alias-label-caption: var(--muted-foreground);
+  --dsw-alias-interactive-bg-hover: var(--color-bg-hover);
+  --dsw-alias-interactive-bg-active: var(--color-bg-active);
+  --dsw-alias-state-business-primary: var(--color-accent);
+  --dsw-alias-border-l2: var(--color-border);
+  --dsw-alias-border-l3: var(--color-border-strong);
+  --dsw-alias-settings-card-fill: var(--background);
+  --dsw-alias-settings-card-stroke: var(--color-border);
+  --dsw-alias-button-primary-fill: var(--primary);
+  --dsw-alias-button-primary-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
+  --dsw-alias-label-primary-foreground: var(--primary-foreground);
+}

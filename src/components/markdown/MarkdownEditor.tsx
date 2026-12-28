@@ -1,3 +1,6 @@
+import { Textarea } from "../../ui/shadcn/textarea";
+import { Input as ChromeInput } from "../../ui/shadcn/input";
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { ArrowDown, ArrowUp, CaseSensitive, FileCode2, ImagePlus, LayoutList, ListTree, Redo2, Search, Settings2, Sigma, SpellCheck, Table2, Undo2, WholeWord, Workflow, X } from 'lucide-react';
@@ -150,12 +153,12 @@ export function MarkdownEditor({menuToolbar,value,onChange,readOnly=false,resour
     {findOpen?<Panel title="查找替换" onClose={()=>setFindOpen(false)}>
       <div className="mind-markdown__find" role="search" aria-label="文档查找替换">
         <div className="mind-markdown__panel-row">
-          <input ref={findInput} aria-label="查找" placeholder="查找" value={query} onChange={event=>{setQuery(event.target.value);setActive(0);}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();navigate(event.shiftKey?-1:1);}}}/>
+          <ChromeInput data-appearance="layout" ref={findInput} aria-label="查找" placeholder="查找" value={query} onChange={event=>{setQuery(event.target.value);setActive(0);}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();navigate(event.shiftKey?-1:1);}}}/>
           <Tool label="区分大小写" pressed={matchCase} onClick={()=>setMatchCase(!matchCase)}><CaseSensitive/></Tool>
           <Tool label="整词" pressed={wholeWord} onClick={()=>setWholeWord(!wholeWord)}><WholeWord/></Tool>
         </div>
         <div className="mind-markdown__panel-row">
-          <input aria-label="替换为" placeholder="替换为" value={replacement} disabled={readOnly} onChange={event=>setReplacement(event.target.value)}/>
+          <ChromeInput data-appearance="layout" aria-label="替换为" placeholder="替换为" value={replacement} disabled={readOnly} onChange={event=>setReplacement(event.target.value)}/>
           <Tool label="上一处" disabled={!count} onClick={()=>navigate(-1)}><ArrowUp/></Tool><Tool label="下一处" disabled={!count} onClick={()=>navigate(1)}><ArrowDown/></Tool>
         </div>
         <div className="mind-markdown__panel-actions"><span role="status">{count?`${active+1} / ${count}`:'0 项'}</span>
@@ -166,8 +169,8 @@ export function MarkdownEditor({menuToolbar,value,onChange,readOnly=false,resour
     </Panel>:null}
     {insertPanel?<Panel title="插入图片" onClose={()=>{cancelImageRead();setInsertPanel(null);}}>
       <form className="mind-markdown__insert" onSubmit={event=>{event.preventDefault();commitInsert();}}>
-        <label>图片路径 / URL<input autoFocus aria-label="目标地址" placeholder="资源路径或图片地址" value={destination} disabled={pendingInputs.current.chooser} onChange={event=>setDestination(event.target.value)}/></label>
-        <label>替代文字<input aria-label="显示文字" value={caption} disabled={pendingInputs.current.chooser} onChange={event=>setCaption(event.target.value)}/></label>
+        <label>图片路径 / URL<ChromeInput data-appearance="layout" autoFocus aria-label="目标地址" placeholder="资源路径或图片地址" value={destination} disabled={pendingInputs.current.chooser} onChange={event=>setDestination(event.target.value)}/></label>
+        <label>替代文字<ChromeInput data-appearance="layout" aria-label="显示文字" value={caption} disabled={pendingInputs.current.chooser} onChange={event=>setCaption(event.target.value)}/></label>
         <div className="mind-markdown__panel-actions">
           <Button type="button" size="sm" variant="ghost" disabled={readOnly} onClick={()=>fileInput.current?.click()}>选择图片</Button>
           <Button type="button" size="sm" variant="ghost" onClick={()=>{cancelImageRead();setInsertPanel(null);}}>取消</Button>
@@ -186,12 +189,12 @@ export function MarkdownEditor({menuToolbar,value,onChange,readOnly=false,resour
         if(imageReader.current===reader){cancelImageRead();setRevision(value=>value+1);}
       };reader.readAsDataURL(file);
     }}/>
-    {properties?<Panel title="前置信息" onClose={()=>setProperties(false)}><label className="mind-markdown__properties">YAML 前置信息<textarea aria-label="YAML 前置信息" readOnly={readOnly} spellCheck={false} value={fm?.[2]??''} onChange={event=>{
+    {properties?<Panel title="前置信息" onClose={()=>setProperties(false)}><label className="mind-markdown__properties">YAML 前置信息<Textarea data-appearance="layout" aria-label="YAML 前置信息" readOnly={readOnly} spellCheck={false} value={fm?.[2]??''} onChange={event=>{
       if(readOnly)return;const eol=text.match(/\r\n|\r|\n/u)?.[0]??'\n';const yaml=event.target.value.replace(/\r\n|\r|\n/gu,eol);
       if(!yaml.trim()){if(fm)changed((text.startsWith('\uFEFF')?'\uFEFF':'')+text.slice(fm[0].length).replace(/^(?:\r\n|\r|\n)*/u,''));return;}
       changed(fm?text.slice(0,fm[1].length)+yaml+text.slice(fm[1].length+fm[2].length):`${text.startsWith('\uFEFF')?'\uFEFF':''}---${eol}${yaml}${eol}---${eol}${eol}${text.replace(/^\uFEFF/u,'')}`);
     }}/></label></Panel>:null}
-    {error?<div role="alert" className="mind-markdown__error">{error}<button type="button" aria-label="关闭错误" onClick={()=>setError('')}>×</button></div>:null}
+    {error?<div role="alert" className="mind-markdown__error">{error}<ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" aria-label="关闭错误" onClick={()=>setError('')}>×</ChromeButton></div>:null}
     <div className="mind-markdown__workspace">
       {outline?<MarkdownOutline value={text} width={outlineWidth} onResize={width=>{setOutlineWidth(width);view({outlineWidth:width});}} onJump={jumpToSource}/>:null}
       <div className="mind-markdown__panes">

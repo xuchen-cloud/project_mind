@@ -5,6 +5,8 @@ import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 
 const source=readFileSync(new URL('../renderer-host.ts',import.meta.url),'utf8')
+const projectionExports={}
+runInNewContext(ts.transpileModule(readFileSync(new URL('../streamed-cell-writes.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:projectionExports})
 const savePath='./vendor/apps/sheets/src/renderer/save-actions'
 const outputPath='./renderer-output'
 function host({output={},save,failure,journalCount=1}={}){
@@ -19,6 +21,7 @@ function host({output={},save,failure,journalCount=1}={}){
   if(path==='./view-source')return {createViewReader:()=>()=>{throw Error('Not a view test')}}
   if(path==='./renderer-channel')return {sendHostMessage:message=>messages.push(message)}
   if(path==='./selection')return {createSelectionController:()=>({})}
+  if(path==='./streamed-cell-writes')return projectionExports
   if(path==='./initial-calculation')return {InitialCalculationGate:class{}}
   if(path.endsWith('/edit-journal'))return {journalSize:()=>journalCount}
   if(path.endsWith('/desktop-api'))return new Proxy({},{get:()=>schema})

@@ -1,3 +1,5 @@
+import { Textarea } from "../../ui/shadcn/textarea";
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { SettingsSelect } from "./SettingsSelect";
 import { editorSkillIcon, editorSkillIconOptions, editorSkillIconValue } from "../../ui/components/editorSkillIcons";
 import { isAiCapabilityConfigured } from "../../lib/ai";
@@ -489,7 +491,7 @@ function EditorSkillRow({
           >
             <ArrowDown size={14} />
           </IconButton>
-          <button
+          <ShadcnButton variant="layout" size="layout"
             ref={disclosureTriggerRef}
             type="button"
             aria-expanded={expanded}
@@ -501,7 +503,7 @@ function EditorSkillRow({
             }}
           >
             {expanded ? "收起" : "展开"}
-          </button>
+          </ShadcnButton>
         </div>
       </div>
 
@@ -599,7 +601,7 @@ function EditorSkillEditor({
 
         <label className={settingsFieldClassName}>
           <span className={settingsFieldLabelClassName}>提示词</span>
-          <textarea
+          <Textarea data-appearance="layout"
             value={draft.prompt}
             disabled={busy}
             onChange={(event) =>

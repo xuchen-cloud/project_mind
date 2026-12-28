@@ -42,3 +42,19 @@
   .file-open-with-control__toggle > svg,
   .file-open-with button { transition:none; }
 }
+
+.mind-modern .file-open-with {
+  background: var(--background);
+  border-color: var(--color-border);
+  border-radius: var(--radius-8);
+  padding: var(--space-4);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  box-shadow: var(--shadow-md);
+  --color-bg-subtle: var(--background);
+}
+.mind-modern .file-open-with button { border-radius: var(--radius-6); }
+.mind-modern .file-open-with .file-open-with__application { padding: var(--space-6) var(--space-8); }
+.mind-modern .file-open-with-control { border-radius: var(--radius-6); background: var(--background); }
+.mind-modern .file-open-with-control > button.file-open-with-control__primary { border-radius: var(--radius-6) 0 0 var(--radius-6); }
+.mind-modern .file-open-with-control > button.file-open-with-control__toggle { border-radius: 0 var(--radius-6) var(--radius-6) 0; }

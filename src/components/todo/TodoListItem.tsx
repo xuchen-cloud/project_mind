@@ -1,3 +1,5 @@
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
+import { Checkbox } from "../../ui/shadcn/checkbox";
 import { useModernLayout } from "../../state/layout-mode";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -441,7 +443,13 @@ export function TodoListItem({
                   onSave={(content, dueDate) => onUpdateContent(todo.id, content, dueDate)}
                 />
               </div>
-              <button
+              {modern ? <Checkbox
+                className="todo-card__checkbox"
+                aria-label={todo.status === "finished" ? "标记为未完成" : "标记为已完成"}
+                checked={todo.status === "finished"}
+                disabled={contentEditing}
+                onCheckedChange={() => { void handleToggle(); }}
+              /> : <ShadcnButton variant="layout" size="layout"
                 type="button"
                 className="todo-card__check"
                 aria-label={todo.status === "finished" ? "标记为未完成" : "标记为已完成"}
@@ -456,7 +464,7 @@ export function TodoListItem({
                     {todo.status === "finished" ? <Check size={11} /> : null}
                   </span>
                 </span>
-              </button>
+              </ShadcnButton>}
             </div>
             {modern && !cardEditing && canExpand && <IconButton ref={expandButtonRef} type="button" size="sm"
               className="todo-task-expand" aria-label={expanded ? "收起子任务" : "展开子任务"} aria-expanded={expanded}
@@ -464,8 +472,8 @@ export function TodoListItem({
               {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </IconButton>}
             {pinned ? <ListPinIndicator className="todo-card__pin" /> : null}
-            {modern && !cardEditing && expanded && <button type="button" className="todo-task-priority"
-              aria-label={`编辑优先级，${priorityLabel}`} onClick={() => setCardEditing(true)}>{priorityLabel}</button>}
+            {modern && !cardEditing && expanded && <ShadcnButton variant="layout" size="layout" type="button" className="todo-task-priority"
+              aria-label={`编辑优先级，${priorityLabel}`} onClick={() => setCardEditing(true)}>{priorityLabel}</ShadcnButton>}
             {!cardEditing ? <span className="todo-card__priority-mark" role="img" aria-label={priorityLabel} title={priorityLabel} /> : null}
           </div>
 
@@ -780,7 +788,7 @@ function TodoHistoryProgressItem({
     >
       <div className="flex min-w-0 items-start gap-2">
         {showCheckbox ? (
-          <button
+          <ShadcnButton variant="layout" size="layout"
             type="button"
             className="todo-progress-item__check mt-0.5"
             aria-label={
@@ -797,7 +805,7 @@ function TodoHistoryProgressItem({
                 {displayProgress.status === "finished" ? <Check size={11} /> : null}
               </span>
             </span>
-          </button>
+          </ShadcnButton>
         ) : null}
         <p
           role={editable ? "button" : undefined}

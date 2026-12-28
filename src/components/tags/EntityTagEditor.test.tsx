@@ -34,6 +34,8 @@ describe("EntityTagEditor", () => {
     expect(container.querySelector("svg")).toBeNull();
     rerender(<EntityTagEditor tags={tags} availableTags={[]} mode="full" onChange={vi.fn()} />);
     expect(screen.getByRole("button", { name: "移除标签 人生意义" })).toHaveClass("entity-tag-chip");
+    expect(screen.getByRole("button", { name: "移除标签 人生意义" })).toHaveAttribute("data-variant", "layout");
+    expect(screen.getByPlaceholderText("新增标签")).toHaveAttribute("data-slot", "input");
     expect(screen.getByPlaceholderText("新增标签").closest("label")).toHaveClass("entity-tag-chip");
   });
 

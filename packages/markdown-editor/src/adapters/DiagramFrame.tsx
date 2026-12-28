@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../../../src/ui/shadcn/button";
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { bindDiagramCopy } from './diagramCopyMenu';
 import { openDiagramViewer } from './diagramViewer';
@@ -29,14 +30,14 @@ export function DiagramFrame({ svg, source, languagePicker, onSource, children }
         if (event.target instanceof HTMLButtonElement) event.preventDefault();
       }}>
       {languagePicker}
-      <button type="button" ref={copy} className="pm-diagram-copy">复制</button>
-      {onSource && <button type="button" onClick={onSource}>查看源码</button>}
-      <button type="button" className="pm-diagram-expand" aria-label="放大图表"
+      <ChromeButton variant="layout" size="layout" type="button" ref={copy} className="pm-diagram-copy">复制</ChromeButton>
+      {onSource && <ChromeButton variant="layout" size="layout" type="button" onClick={onSource}>查看源码</ChromeButton>}
+      <ChromeButton variant="layout" size="layout" type="button" className="pm-diagram-expand" aria-label="放大图表"
         onClick={event => {
           event.stopPropagation();
           close.current?.();
           close.current = openDiagramViewer(event.currentTarget, svg, source);
-        }}>放大</button>
+        }}>放大</ChromeButton>
     </div>
   </div>;
 }

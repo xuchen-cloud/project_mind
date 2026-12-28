@@ -41,3 +41,23 @@
 .project-sidebar__file-row:is(:hover,:focus-within) .file-version-control,
 .project-sidebar__file-row:has(.file-version-control__trigger[aria-expanded="true"]) .file-version-control { opacity:1; pointer-events:auto; }
 @media (prefers-reduced-motion:reduce) { .project-sidebar__file-row .file-version-control { transition:none; } }
+
+/* Product chrome follows the shared shadcn surface; document rendering is untouched. */
+.mind-modern .file-version-menu {
+  background: var(--background);
+  border-color: var(--color-border);
+  border-radius: var(--radius-8);
+  padding: var(--space-4);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  box-shadow: var(--shadow-md);
+}
+.mind-modern .file-version-menu button,
+.mind-modern .file-version-control > button.file-version-control__trigger {
+  border-radius: var(--radius-6);
+  font-size: var(--type-caption-size);
+}
+.mind-modern .file-version-menu .home-side__list-frame { --color-bg-subtle: var(--background); }
+.mind-modern .file-version-menu .home-side__list > div { gap: var(--space-2); }
+.mind-modern .file-version-menu .file-version-menu__row { padding: var(--space-6) var(--space-8); }
+.mind-modern .file-version-menu__row[aria-checked="true"] { background: var(--secondary); }

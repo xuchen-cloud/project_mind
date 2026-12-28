@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { FileDropPlan } from "../../services/fileDropPlanApi";
 import { Dialog } from "../../ui/components";
@@ -71,17 +72,17 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
   return <Dialog open title={move ? "确认移入文件" : "确认复制文件"} description={move
     ? `移入到 ${parentLabel}。目标写入并核验成功后，才会把原件移到系统回收站。内容未变化时保留原件。`
     : `复制到：${parentLabel}。源文件不会删除。`} onClose={onCancel} widthClassName="max-w-4xl" bodyClassName="file-drop-preview__body"
-    footer={<><button type="button" data-file-drop-block onClick={onCancel}>取消</button><button type="button" data-file-drop-block disabled={!plan && !error} onClick={onRecheck}>重新检查</button><button type="button" data-file-drop-block disabled={!plan || !!error || !executable || (move && !eligible)} className="file-drop-preview__confirm" onClick={() => move ? onConfirm(effective,true) : onConfirm(effective)}>{confirmLabel}</button></>}>
+    footer={<><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" data-file-drop-block onClick={onCancel}>取消</ChromeButton><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" data-file-drop-block disabled={!plan && !error} onClick={onRecheck}>重新检查</ChromeButton><ChromeButton variant="layout" size="layout" type="button" data-file-drop-block disabled={!plan || !!error || !executable || (move && !eligible)} className="file-drop-preview__confirm" onClick={() => move ? onConfirm(effective,true) : onConfirm(effective)}>{confirmLabel}</ChromeButton></>}>
     <div className="file-drop-preview" data-file-drop-block>
       {moveRequested && (plan || error) ? <div className="file-drop-preview__mode">
         {plan ? <label><input type="checkbox" checked={copyInstead} onChange={event=>onCopyInstead?.(event.target.checked)}/>改为仅复制，保留所有原件</label> : null}
-        {onChooseParent ? <button type="button" onClick={onChooseParent}>更改目录</button> : null}
+        {onChooseParent ? <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={onChooseParent}>更改目录</ChromeButton> : null}
       </div> : null}
       {move && plan && eligible < executable ? <p>目录、目录内文件和无法安全回收的来源只可复制。{!eligible ? "请改为仅复制，或取消后重新选择文件。" : ""}</p> : null}
       {!plan && !error ? <p role="status">正在检查目录与同名文件…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {plan ? <><p>总计 {entries.length} 项 · 跳过 {skipped} 项 · 新增 {executable - updates} 项{updates ? ` · 更新 ${updates} 个文件，保留原版本` : ""}</p>{hasDirectory ? <p>同名目录整棵改名保留两份，不合并。子项随父目录处理。</p> : null}
-      {pageCount > 1 ? <nav className="file-drop-preview__pages" aria-label="预检分页"><button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button><span>第 {page + 1} / {pageCount} 页</span><button type="button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>下一页</button><button type="button" disabled={!issues.length} onClick={nextIssue}>定位下个问题或同名项</button></nav> : null}
+      {pageCount > 1 ? <nav className="file-drop-preview__pages" aria-label="预检分页"><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</ChromeButton><span>第 {page + 1} / {pageCount} 页</span><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>下一页</ChromeButton><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={!issues.length} onClick={nextIssue}>定位下个问题或同名项</ChromeButton></nav> : null}
       <div ref={viewport} className="file-drop-preview__viewport"><HomeSidebarList key={page} label="复制预检项目">
         <ol>{visible.map((entry, offset) => {
           const index = page * 50 + offset;

@@ -1,3 +1,5 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { useLayoutMode } from "../../state/layout-mode";
 import { DirectoryFilter } from "../home/DirectoryFilter";
 import { useListPins } from "../../state/list-pins-store";
@@ -273,7 +275,7 @@ export function WorkspaceOverviewSidebar({
     if (section) return null;
     return (
       <aside className="sidebar-dock sidebar-dock--left" aria-label="工作区导航侧边栏">
-        <button
+        <LayoutButton variant="layout" size="layout"
           type="button"
           title={`展开 Workspace 侧边栏\n${workspaceRootPath}`}
           aria-label="展开工作区侧边栏"
@@ -283,7 +285,7 @@ export function WorkspaceOverviewSidebar({
           <span className="sidebar-dock__icon">
             <FolderKanban size={16} />
           </span>
-        </button>
+        </LayoutButton>
       </aside>
     );
   }
@@ -305,10 +307,10 @@ export function WorkspaceOverviewSidebar({
         className="right-0"
       />
 
-      <div data-tauri-drag-region className="home-side__top"><button type="button" aria-label="切换左侧栏" aria-expanded={true} onClick={toggleProjectSidebarCollapsed}><PanelLeft size={16} /></button></div>
-      <div className="home-side__brand"><img className="home-side__mascot" src={noriBust} alt="" /><HomeWorkspaceIdentity onOpenWorkspace={onOpenOverview} /><button type="button" aria-label="收起工作区侧边栏" onClick={toggleProjectSidebarCollapsed}><ChevronLeft size={17} /></button></div>
+      <div data-tauri-drag-region className="home-side__top"><LayoutButton variant="layout" size="layout" type="button" aria-label="切换左侧栏" aria-expanded={true} onClick={toggleProjectSidebarCollapsed}><PanelLeft size={16} /></LayoutButton></div>
+      <div className="home-side__brand"><img className="home-side__mascot" src={noriBust} alt="" /><HomeWorkspaceIdentity onOpenWorkspace={onOpenOverview} /><LayoutButton variant="layout" size="layout" type="button" aria-label="收起工作区侧边栏" onClick={toggleProjectSidebarCollapsed}><ChevronLeft size={17} /></LayoutButton></div>
 
-      <HomeSidebarSplit key={workspaceRootPath} storageKey={`home-sidebar-split:workspace:${workspaceRootPath}`} upper={<><div className="home-side__heading"><span>项目</span><div className="home-side__heading-actions"><button type="button" className="home-side__workspace-action" aria-label="新建项目" title="新建项目" disabled={createProjectPending} onClick={onCreateProject}><Plus size={13} /></button></div></div>
+      <HomeSidebarSplit key={workspaceRootPath} storageKey={`home-sidebar-split:workspace:${workspaceRootPath}`} upper={<><div className="home-side__heading"><span>项目</span><div className="home-side__heading-actions"><LayoutButton variant="layout" size="layout" type="button" className="home-side__workspace-action" aria-label="新建项目" title="新建项目" disabled={createProjectPending} onClick={onCreateProject}><Plus size={13} /></LayoutButton></div></div>
               <SearchField className="home-side__search" aria-label="搜索项目" placeholder="搜索项目" value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} />
               <HomeSidebarList label="项目列表" searchKey={projectQuery}>
                 {filteredProjects.length > 0 ? (
@@ -316,7 +318,7 @@ export function WorkspaceOverviewSidebar({
                     const isEditing = editingProjectId === project.id;
 
                     return (
-                      <button
+                      <LayoutButton variant="layout" size="layout"
                         key={project.id}
                         type="button"
                         className="home-side__project"
@@ -345,7 +347,7 @@ export function WorkspaceOverviewSidebar({
                         </span>
                         <span className="min-w-0 flex-1">
                           {isEditing ? (
-                            <input
+                            <LayoutInput data-appearance="layout"
                               autoFocus
                               value={projectNameDraft}
                               className="inline-object-input h-6 min-w-0 w-full px-1.5 text-body font-medium text-text outline-none"
@@ -376,7 +378,7 @@ export function WorkspaceOverviewSidebar({
 
                         </span>
                         {projectPins.isPinned(project.id) ? <ListPinIndicator /> : null}
-                      </button>
+                      </LayoutButton>
                     );
                   })
                 ) : (
@@ -393,7 +395,7 @@ export function WorkspaceOverviewSidebar({
           <div className={section ? "modern-project-nav__actions" : "home-side__heading"}>
             {section ? <DirectoryFilter open={filtersOpen} onChange={setFiltersOpen}
               active={!!recordQuery.trim() || activeRecordTagId !== null} /> : <span>记录</span>}
-            <button type="button" className="home-side__workspace-action" aria-label="新增工作区记录" title="新增记录" onClick={onCreateRecord}><Plus size={13} /></button>
+            <LayoutButton variant="layout" size="layout" type="button" className="home-side__workspace-action" aria-label="新增工作区记录" title="新增记录" onClick={onCreateRecord}><Plus size={13} /></LayoutButton>
           </div>
           <div className="project-navigation__search" hidden={compact && !filtersOpen}>
             <SearchField aria-label="搜索工作区记录" placeholder="搜索记录" value={recordQuery} onChange={(event) => onRecordQueryChange(event.target.value)} />
@@ -401,19 +403,19 @@ export function WorkspaceOverviewSidebar({
           <section className="project-navigation__tags" aria-label="工作区标签" hidden={compact && !filtersOpen}>
             <HomeSidebarList label="工作区标签列表">
               <div className="project-navigation__tag-cloud">
-                <button type="button" className="entity-tag-chip entity-tag-chip--interactive" aria-pressed={activeRecordTagId === null} onClick={() => onActiveRecordTagIdChange(null)}>全部</button>
+                <LayoutButton variant="layout" size="layout" type="button" className="entity-tag-chip entity-tag-chip--interactive" aria-pressed={activeRecordTagId === null} onClick={() => onActiveRecordTagIdChange(null)}>全部</LayoutButton>
                 {availableTags.map((tag) => <SidebarTagItem key={tag.id} appearance="chip" tag={tag} projectId={null} selected={activeRecordTagId === tag.id} onSelect={onActiveRecordTagIdChange} />)}
               </div>
             </HomeSidebarList>
           </section>
           <HomeSidebarList label="工作区记录列表" searchKey={`${recordQuery}:${activeRecordTagId}`}>
             {filteredRecords.map((record) => (
-              <button key={record.id} type="button" className={cn("home-side__item", record.id === selectedRecordId && "is-active")}
+              <LayoutButton variant="layout" size="layout" key={record.id} type="button" className={cn("home-side__item", record.id === selectedRecordId && "is-active")}
                 aria-current={record.id === selectedRecordId ? "page" : undefined}
                 title={record.title?.trim() || "未命名记录"} onClick={() => { if (editingRecordId !== record.id) onOpenRecord(record.id); }}
                 onContextMenu={event => { if (editingRecordId === record.id) return; event.preventDefault(); setProjectContextMenu(null); setRecordContextMenu({ recordId: record.id, x: event.clientX, y: event.clientY }); }}>
                 {!section && <RecordIcon size={16} isVoice={record.isVoice} />}
-                {editingRecordId === record.id ? <input autoFocus aria-label="记录名称" className="inline-object-input min-w-0 flex-1"
+                {editingRecordId === record.id ? <LayoutInput data-appearance="layout" autoFocus aria-label="记录名称" className="inline-object-input min-w-0 flex-1"
                   value={recordTitleDraft} onChange={event => setRecordTitleDraft(event.target.value)}
                   onClick={event => event.stopPropagation()} onBlur={() => commitRenameRecord(record)}
                   onKeyDown={event => { if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -422,7 +424,7 @@ export function WorkspaceOverviewSidebar({
                   }} /> : <span className="min-w-0 flex-1 truncate">{record.title?.trim() || "未命名记录"}</span>}
                 {section && record.isVoice && <RecordIcon size={14} isVoice aria-label="语音记录" />}
                 {recordPins.isPinned(record.id) ? <ListPinIndicator /> : null}
-              </button>
+              </LayoutButton>
             ))}
             {!filteredRecords.length ? <p className="home-side__empty">{recordQuery.trim() || activeRecordTagId !== null ? "没有匹配的记录" : "暂无记录"}</p> : null}
           </HomeSidebarList>
@@ -528,13 +530,13 @@ function WorkspaceContentNavigation({ sessions, records, files, section }: Recor
   return <div className="workspace-navigation__content">
     {section ? <SidebarTabs appearance="directory" ariaLabel="工作区内容导航" value={selected} onValueChange={select} options={tabs.map(tab => ({ value: tab.id, label: tab.label, id: `${id}-tab-${tab.id}`, controls: `${id}-panel-${tab.id}` }))} /> : <>
     <div role="tablist" aria-label="工作区内容导航" className="workspace-navigation__tabs">
-      {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={`${id}-tab-${tab.id}`}
+      {tabs.map((tab, index) => <LayoutButton variant="layout" size="layout" key={tab.id} type="button" role="tab" id={`${id}-tab-${tab.id}`}
         ref={element => { buttons.current[index] = element; }}
         aria-selected={selected === tab.id} aria-controls={`${id}-panel-${tab.id}`} tabIndex={selected === tab.id ? 0 : -1}
         onClick={() => select(tab.id)} onKeyDown={event => {
           const next = getRovingTabTargetIndex({ key: event.key, currentIndex: index, itemCount: tabs.length });
           if (next !== null) { event.preventDefault(); select(tabs[next].id); buttons.current[next]?.focus(); }
-        }}>{tab.label}</button>)}
+        }}>{tab.label}</LayoutButton>)}
     </div>
     </>}
     {CONTENT_TABS.map(tab => <div key={tab.id} id={`${id}-panel-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`}

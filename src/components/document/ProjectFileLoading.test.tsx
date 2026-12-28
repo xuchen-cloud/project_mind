@@ -35,7 +35,7 @@ it('shows only the active loading owner, then retains ready content through back
  await act(async()=>resolve.resolve(resolved));
  await waitFor(()=>expect(fileWorkingApi.open).toHaveBeenCalledOnce());expect(loading()[0]).toHaveTextContent('正在读取所选文件版本');expect(loading()).toHaveLength(1);
  await act(async()=>inspected.resolve({object,sessionId:'session',revision:2,contentHash:'hash2',archivedVersionNumber:2,pendingArchive:false,name:'sample.docx',base64:'UEs=',model:{format:'docx',name:'sample.docx'}} as never));
- await waitFor(()=>expect(runtime.mount).toHaveBeenCalledOnce());expect(loading()).toHaveLength(1);expect(loading()[0]).toHaveTextContent('正在准备文档画布');
+ await waitFor(()=>expect(runtime.mount).toHaveBeenCalledOnce());await waitFor(()=>{expect(loading()).toHaveLength(1);expect(loading()[0]).toHaveTextContent('正在准备文档画布');});
  await act(async()=>ready.resolve());expect(loading()).toHaveLength(0);expect(screen.getByText('实际就绪正文')).toBeVisible();
  const refreshed=deferred<Awaited<ReturnType<typeof fileWorkingApi.tick>>>();vi.mocked(fileWorkingApi.tick).mockReturnValueOnce(refreshed.promise);
  fireEvent.click(screen.getByRole('button',{name:'刷新',exact:true}));

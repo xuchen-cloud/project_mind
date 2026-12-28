@@ -1,3 +1,4 @@
+import { Input } from "../../ui/shadcn/input";
 import { SettingsSelect } from "../settings/SettingsSelect";
 import { useState } from "react";
 import type { AgentScopeSettings } from "../../lib/agent-types";
@@ -44,9 +45,9 @@ export function AgentScheduleSettings({ settings, disabled, saving, onSave }: {
       <label>频率<SettingsSelect label="维护频率" value={String(draft.overviewIntervalHours)} disabled={disabled || saving}
         options={[{value: "24", label: "每 24 小时"}, {value: "48", label: "每 48 小时"}]}
         onChange={value => edit("overviewIntervalHours", Number(value) as 24 | 48)} /></label>
-      <label>本地时刻<input aria-label="维护时刻" type="time" required value={draft.overviewLocalTime} disabled={disabled || saving}
+      <label>本地时刻<Input aria-label="维护时刻" type="time" required value={draft.overviewLocalTime} disabled={disabled || saving}
         onChange={event => edit("overviewLocalTime", event.target.value)} /></label>
-      <label>时区<input aria-label="维护时区" type="text" required spellCheck={false} value={draft.overviewTimezone}
+      <label>时区<Input aria-label="维护时区" type="text" required spellCheck={false} value={draft.overviewTimezone}
         placeholder="Asia/Shanghai" disabled={disabled || saving}
         onChange={event => edit("overviewTimezone", event.target.value)} /></label>
     </div>

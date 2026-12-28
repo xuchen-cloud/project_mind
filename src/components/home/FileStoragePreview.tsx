@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
@@ -63,7 +64,7 @@ function StoragePreview({ workspaceRoot, projectId, navigationBinding, onRefresh
   }, [open, refresh, workspaceRoot, projectId, navigationBinding?.workspaceId, navigationBinding?.generation]);
   function close() { request.current++; setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }
   return <>
-    <button ref={trigger} type="button" aria-label="更多文件操作" title="更多文件操作"
+    <LayoutButton variant="layout" size="layout" ref={trigger} type="button" aria-label="更多文件操作" title="更多文件操作"
       aria-haspopup="menu" aria-expanded={!!menu}
       onPointerDown={event => { if (menu) event.stopPropagation(); }}
       onClick={event => {
@@ -71,7 +72,7 @@ function StoragePreview({ workspaceRoot, projectId, navigationBinding, onRefresh
         setMenu(menu ? undefined : { x: rect.right - 176, y: rect.bottom });
       }}>
       <MoreHorizontal size={16} aria-hidden="true" />
-    </button>
+    </LayoutButton>
     {menu ? createPortal(
       <ActionContextMenu x={menu.x} y={menu.y} ariaLabel="更多文件操作"
         onClose={() => { setMenu(undefined); trigger.current?.focus({ preventScroll: true }); }}

@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
@@ -160,8 +161,8 @@ export function HtmlWebviewContent({ binding, input, historical, visible }: Html
   }
   return <section className="html-webview" aria-label="HTML 网页">
     <div className="project-file-content__toolbar html-webview__toolbar" role="toolbar" aria-label="网页导航和视口">
-      <button type="button" aria-label="后退" title="后退" disabled={!sessionId} onClick={() => void navigate("back")}><ArrowLeft size={14} aria-hidden="true" /></button>
-      <button type="button" aria-label="前进" title="前进" disabled={!sessionId} onClick={() => void navigate("forward")}><ArrowRight size={14} aria-hidden="true" /></button>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" aria-label="后退" title="后退" disabled={!sessionId} onClick={() => void navigate("back")}><ArrowLeft size={14} aria-hidden="true" /></ChromeButton>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" aria-label="前进" title="前进" disabled={!sessionId} onClick={() => void navigate("forward")}><ArrowRight size={14} aria-hidden="true" /></ChromeButton>
       <label>视口 <select aria-label="网页视口宽度" value={width} onChange={event => setWidth(Number(event.target.value))}>
         <option value={0}>自适应</option><option value={375}>375</option><option value={768}>768</option><option value={1440}>1440</option>
       </select></label>

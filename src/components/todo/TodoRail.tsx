@@ -1,3 +1,5 @@
+import { Textarea } from "../../ui/shadcn/textarea";
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { RightSidebarHostedContext } from "../layout/RightSidebar";
 import { HomeSidebarList } from "../home/HomeSidebarList";
@@ -839,7 +841,7 @@ export function TodoRail({
   if (todoRailCollapsed && !hosted) {
     return (
       <aside className="sidebar-dock sidebar-dock--right" aria-label={`${title} 侧边栏`}>
-        <button
+        <ShadcnButton variant="layout" size="layout"
           type="button"
           className="sidebar-dock__surface sidebar-dock__surface--icon-only"
           title={`展开${title}侧边栏`}
@@ -849,7 +851,7 @@ export function TodoRail({
           <span className="sidebar-dock__icon">
             <ListTodo size={16} />
           </span>
-        </button>
+        </ShadcnButton>
       </aside>
     );
   }
@@ -969,7 +971,7 @@ export function TodoRail({
               <div className="todo-rail__composer-primary">
                 <span className="todo-rail__composer-priority-rail" aria-hidden="true" />
                 <div className="relative">
-              <textarea
+              <Textarea data-appearance="layout"
                 ref={composerInputRef}
                 rows={1}
                 data-max-lines="6"
@@ -1226,7 +1228,7 @@ export function TodoRail({
                 >
                   <FolderKanban aria-hidden="true" size={14} />
                   <span className="todo-rail__ownership-select-shell relative min-w-0 flex-1">
-                    <button
+                    <ShadcnButton variant="layout" size="layout"
                       ref={ownershipButtonRef}
                       type="button"
                       role="combobox"
@@ -1266,7 +1268,7 @@ export function TodoRail({
                           ownershipPickerOpen && "todo-rail__ownership-chevron--open",
                         )}
                       />
-                    </button>
+                    </ShadcnButton>
                     {ownershipPresence.mounted ? (
                       <div className="todo-rail__ownership-panel" data-presence={ownershipPresence.state} inert={!ownershipPickerOpen ? true : undefined} aria-hidden={!ownershipPickerOpen || undefined} onTransitionEnd={ownershipPresence.onTransitionEnd}>
                           <SearchField className="todo-rail__ownership-search"
@@ -1287,7 +1289,7 @@ export function TodoRail({
                             }}
                           />
                         <div id="todo-ownership-options" role="listbox" className="todo-rail__ownership-options">
-                          <button
+                          <ShadcnButton variant="layout" size="layout"
                             type="button"
                             disabled={composerLocked}
                             role="option"
@@ -1298,9 +1300,9 @@ export function TodoRail({
                           >
                             <span className="min-w-0 flex-1 truncate">Workspace</span>
                             {createProjectId === null ? <Check aria-hidden="true" size={13} /> : null}
-                          </button>
+                          </ShadcnButton>
                           {filteredOwnershipOptions.map((option) => (
-                            <button
+                            <ShadcnButton variant="layout" size="layout"
                               key={option.projectId}
                               type="button"
                               disabled={composerLocked}
@@ -1315,7 +1317,7 @@ export function TodoRail({
                               {createProjectId === option.projectId ? (
                                 <Check aria-hidden="true" size={13} />
                               ) : null}
-                            </button>
+                            </ShadcnButton>
                           ))}
                         </div>
                       </div>

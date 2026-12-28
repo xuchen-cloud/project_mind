@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { Check, Clipboard, LoaderCircle, RotateCcw, Sparkles, X } from "lucide-react";
 
 interface RichEditorRewriteWidgetProps {
@@ -64,7 +65,7 @@ export function RichEditorRewriteWidget({
               <span>{resultMode === "auto" ? "AI 正在处理..." : "AI 正在修改..."}</span>
               <span className="rich-editor__rewrite-widget-compat-text">AI 正在处理...</span>
             </div>
-            <button
+            <ChromeButton variant="layout" size="layout"
               type="button"
               className="rich-editor__rewrite-widget-icon-button"
               aria-label="关闭 AI"
@@ -73,7 +74,7 @@ export function RichEditorRewriteWidget({
               onClick={onClose}
             >
               <X size={14} />
-            </button>
+            </ChromeButton>
           </div>
         </div>
       );
@@ -88,7 +89,7 @@ export function RichEditorRewriteWidget({
               <span>AI 正在处理...</span>
             </span>
           </div>
-          <button
+          <ChromeButton variant="layout" size="layout"
             type="button"
             className="rich-editor__rewrite-widget-icon-button"
             aria-label="关闭 AI"
@@ -97,7 +98,7 @@ export function RichEditorRewriteWidget({
             onClick={onClose}
           >
             <X size={14} />
-          </button>
+          </ChromeButton>
         </div>
       </div>
     );
@@ -113,18 +114,18 @@ export function RichEditorRewriteWidget({
               <span>修改失败，请重试</span>
             </div>
             <div className="rich-editor__rewrite-widget-actions rich-editor__rewrite-widget-actions--row">
-              <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onRetry}>
+              <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onRetry}>
                 <RotateCcw size={13} />
                 重试
-              </button>
+              </ChromeButton>
               {onOpenAiSettings ? (
-                <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onOpenAiSettings}>
+                <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onOpenAiSettings}>
                   打开设置
-                </button>
+                </ChromeButton>
               ) : null}
-              <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
+              <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
                 关闭
-              </button>
+              </ChromeButton>
             </div>
           </div>
         </div>
@@ -141,18 +142,18 @@ export function RichEditorRewriteWidget({
               {errorMessage ? <p className="rich-editor__rewrite-widget-error-detail">{errorMessage}</p> : null}
             </div>
             <div className="rich-editor__rewrite-widget-actions rich-editor__rewrite-widget-actions--row">
-              <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onRetry}>
+              <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onRetry}>
                 <RotateCcw size={13} />
                 重试
-              </button>
+              </ChromeButton>
               {onOpenAiSettings ? (
-                <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onOpenAiSettings}>
+                <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onOpenAiSettings}>
                   打开设置
-                </button>
+                </ChromeButton>
               ) : null}
-              <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
+              <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
                 关闭
-              </button>
+              </ChromeButton>
             </div>
           </div>
         </div>
@@ -177,11 +178,11 @@ export function RichEditorRewriteWidget({
               dangerouslySetInnerHTML={{ __html: answerHtml || "" }}
             />
             <div className="rich-editor__rewrite-widget-actions rich-editor__rewrite-widget-actions--row">
-              <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onCopyAnswer}>
+              <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onCopyAnswer}>
                 <Clipboard size={13} />
                 复制
-              </button>
-              <button
+              </ChromeButton>
+              <ChromeButton variant="layout" size="layout"
                 type="button"
                 className="rich-editor__rewrite-widget-action is-accept"
                 disabled={isPending || Boolean(parseError)}
@@ -194,10 +195,10 @@ export function RichEditorRewriteWidget({
               >
                 <Check size={13} />
                 {isPending ? "生成中" : "插入"}
-              </button>
-              <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
+              </ChromeButton>
+              <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
                 关闭
-              </button>
+              </ChromeButton>
             </div>
           </div>
         </div>
@@ -237,12 +238,12 @@ export function RichEditorRewriteWidget({
         ) : null}
         <div className="rich-editor__rewrite-widget-actions rich-editor__rewrite-widget-actions--row">
           {answer ? (
-            <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onCopyAnswer}>
+            <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onCopyAnswer}>
               <Clipboard size={13} />
               复制回答
-            </button>
+            </ChromeButton>
           ) : null}
-          <button
+          <ChromeButton variant="layout" size="layout"
             type="button"
             className={["rich-editor__rewrite-widget-action", showingOriginal ? "is-active" : ""].filter(Boolean).join(" ")}
             aria-pressed={showingOriginal}
@@ -268,12 +269,12 @@ export function RichEditorRewriteWidget({
             }}
           >
             {showingOriginal ? "原文" : "对比"}
-          </button>
-          <button type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onReject}>
+          </ChromeButton>
+          <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onMouseDown={(event) => event.preventDefault()} onClick={onReject}>
             <X size={13} />
             撤销
-          </button>
-          <button
+          </ChromeButton>
+          <ChromeButton variant="layout" size="layout"
             type="button"
             className="rich-editor__rewrite-widget-action is-accept"
             disabled={isPending}
@@ -286,7 +287,7 @@ export function RichEditorRewriteWidget({
           >
             <Check size={13} />
             {isPending ? "生成中" : "接受"}
-          </button>
+          </ChromeButton>
         </div>
       </div>
     </div>

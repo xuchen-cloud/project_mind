@@ -6,7 +6,7 @@ import { queryKeys } from "../../lib/queryKeys";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { projectMindApi } from "../../services/projectMindApi";
-import { DocumentVersionDropdown } from "./DocumentSharedComponents";
+import { DocumentContextMenuAction, DocumentVersionDropdown } from "./DocumentSharedComponents";
 vi.mock("../../services/fileDocumentApi", () => ({ fileDocumentApi: { versionsList: vi.fn() } }));
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: vi.fn() } }));
 vi.mock("../../services/projectMindApi", () => ({ projectMindApi: { documentListVersions: vi.fn() } }));
@@ -46,4 +46,22 @@ it("propagates an asynchronous open error to the menu and retries the same versi
   fireEvent.click(screen.getByRole("menuitemradio",{name:"v999",exact:true}));
   await waitFor(()=>expect(screen.queryByRole("menu")).toBeNull());
   expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("keeps file menu actions native keyboard controls with disabled and destructive semantics", () => {
+  const onClick = vi.fn();
+  const view = render(<DocumentContextMenuAction icon={<span />} label="移到废纸篓" danger onClick={onClick} />);
+  const action = screen.getByRole("menuitem", { name: "移到废纸篓" });
+  expect(action.tagName).toBe("BUTTON");
+  expect(action).toHaveAttribute("data-slot", "button");
+  expect(action).toHaveAttribute("data-variant", "layout");
+  expect(action).toHaveAttribute("data-tone", "danger");
+  action.focus();
+  expect(action).toHaveFocus();
+  fireEvent.click(action);
+  expect(onClick).toHaveBeenCalledOnce();
+  view.rerender(<DocumentContextMenuAction icon={<span />} label="移到废纸篓" disabled danger onClick={onClick} />);
+  expect(action).toBeDisabled();
+  fireEvent.click(action);
+  expect(onClick).toHaveBeenCalledOnce();
 });

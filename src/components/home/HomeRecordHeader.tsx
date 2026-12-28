@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { Ellipsis } from "lucide-react";
 import { useModernLayout } from "../../state/layout-mode";
 import { useDismissOnOutside } from "../../hooks/useDismissOnOutside";
@@ -11,11 +12,11 @@ export function HomeRecordHeader({ identityKey, scopeName, title, projectRoot, s
 }) {
   const ref = useRef<HTMLElement>(null);
   const visible = useHomeHeadingMotion(ref, identityKey, title || "未命名记录");
-  const scopeLink = (docked = false) => <button type="button" className="home-record-location"
+  const scopeLink = (docked = false) => <LayoutButton variant="layout" size="layout" type="button" className="home-record-location"
     aria-label={`返回${scopeName}主页`} title={scopeName} tabIndex={docked && !visible ? -1 : undefined} onClick={onOpenHome}>
     {projectRoot ? <ProjectHomeIcon rootPath={projectRoot} size={16} /> : <HomeIdentityIcon name="House" size={16} />}
     <span>{scopeName}</span>
-  </button>;
+  </LayoutButton>;
   return <>
     {showCover ? <HomeCover identityKey={identityKey} defaultIcon={projectRoot ? "Compass" : "House"}
       title={<div className="home-record-heading">{scopeLink()}{children}</div>} />

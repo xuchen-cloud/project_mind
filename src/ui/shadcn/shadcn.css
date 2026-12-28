@@ -1,0 +1,265 @@
+/* shadcn/ui's component contract, adapted to the compact Project Mind theme.
+   No preflight or document-wide reset: classic controls and DSH retain their UI. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@layer components {
+:root.mind-modern {
+  --background: var(--color-bg);
+  --foreground: var(--color-text-primary);
+  --primary: var(--color-text-primary);
+  --primary-foreground: var(--color-bg);
+  --secondary: var(--color-bg-muted);
+  --secondary-foreground: var(--color-text-secondary);
+  --muted: var(--color-bg-muted);
+  --muted-foreground: var(--color-text-tertiary);
+  --destructive: var(--color-danger);
+  --input: var(--color-border-strong);
+  --ring: var(--color-accent);
+  --radius: var(--radius-6);
+}
+
+.mind-modern :where(.shadcn-button:not(.shadcn-button--layout)) {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  height: var(--control-md);
+  padding: 0 var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-6);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  outline: none;
+}
+.mind-modern :where(.shadcn-button--size-xs) { height: var(--control-sm); padding-inline: var(--space-8); }
+.mind-modern :where(.shadcn-button--size-sm) { height: var(--control-md); }
+.mind-modern :where(.shadcn-button:is(.shadcn-button--size-icon, .shadcn-button--size-icon-xs, .shadcn-button--size-icon-sm, .shadcn-button--size-icon-lg)) { padding: 0; width: var(--control-md); }
+.mind-modern :where(.shadcn-button--size-icon-xs) { width: var(--control-sm); height: var(--control-sm); }
+.mind-modern :where(.shadcn-button--size-lg, .shadcn-button--size-icon-lg) { height: var(--control-directory-item); }
+.mind-modern :where(.shadcn-button--size-icon-lg) { width: var(--control-directory-item); }
+.mind-modern :where(.shadcn-button--default) { color: var(--primary-foreground); background: var(--primary); border-color: var(--primary); }
+.mind-modern :where(.shadcn-button--outline) { color: var(--foreground); background: var(--background); border-color: var(--color-border); box-shadow: var(--shadow-sm); }
+.mind-modern :where(.shadcn-button--secondary) { color: var(--secondary-foreground); background: var(--secondary); }
+.mind-modern :where(.shadcn-button--ghost) { color: var(--secondary-foreground); background: transparent; }
+.mind-modern :where(.shadcn-button--destructive) { color: var(--destructive); background: transparent; }
+.mind-modern :where(.shadcn-button--link) { color: var(--color-accent); text-underline-offset: var(--space-4); }
+.mind-modern :where(.shadcn-button:not(.shadcn-button--layout):not(:disabled):hover) { background: var(--color-bg-hover); color: var(--foreground); }
+.mind-modern :where(.shadcn-button--default:not(:disabled):hover) { background: var(--primary); color: var(--primary-foreground); opacity: .9; }
+.mind-modern :where(.shadcn-button--destructive:not(:disabled):hover) { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 9%, transparent); }
+.mind-modern :where(.shadcn-button[data-active="true"]) { color: var(--color-accent); background: var(--color-bg-active); border-color: transparent; }
+.mind-modern :where(.shadcn-button svg) { flex-shrink: 0; pointer-events: none; }
+.mind-modern :where(.shadcn-button:disabled, [data-slot="input"]:disabled) { pointer-events: none; opacity: .5; }
+
+.mind-modern :where([data-slot="input"]) {
+  min-width: 0;
+  color: var(--foreground);
+  border-radius: var(--radius-6);
+  transition: border-color var(--duration-standard) var(--ease-soft), box-shadow var(--duration-standard) var(--ease-soft);
+}
+.mind-modern :where([data-slot="input"])::placeholder { color: var(--muted-foreground); }
+.mind-modern :where([data-slot="input"]:disabled) { cursor: not-allowed; }
+.mind-modern :where([data-slot="input"][aria-invalid="true"]) { border-color: var(--destructive); }
+.mind-modern[data-input-modality="keyboard"] :where([data-slot="input"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.mind-modern .search-field:has([data-slot="input"]:focus-visible) { border-color: var(--ring); }
+/* The search wrapper supplies its border and focus treatment. */
+.mind-modern .search-field [data-slot="input"]:focus-visible { outline: none; box-shadow: none; }
+
+.mind-modern :where(.shadcn-badge) {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  flex-shrink: 0;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-6);
+  border: 1px solid transparent;
+  border-radius: var(--radius-4);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  font-weight: var(--weight-medium);
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.mind-modern :where(.shadcn-badge--secondary) { background: var(--secondary); color: var(--secondary-foreground); }
+.mind-modern :where(.shadcn-badge[data-tone="accent"]) { background: var(--color-bg-active); color: var(--color-accent); }
+.mind-modern :where(.shadcn-badge[data-tone="success"]) { background: color-mix(in srgb, var(--color-success) 12%, transparent); color: var(--color-success); }
+.mind-modern :where(.shadcn-badge[data-tone="warning"]) { background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); }
+.mind-modern :where(.shadcn-badge[data-tone="danger"]) { background: color-mix(in srgb, var(--color-danger) 12%, transparent); color: var(--color-danger); }
+
+/* The existing directory/choice variants supply their compact layout. Radix
+   provides activation, roving focus, disabled navigation, and ARIA state. */
+.mind-modern :where([data-slot="tabs-trigger"], [data-slot="toggle-group-item"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: color var(--duration-standard), background-color var(--duration-standard), box-shadow var(--duration-standard);
+}
+.mind-modern :where([data-slot="tabs-trigger"]:disabled, [data-slot="toggle-group-item"]:disabled) { pointer-events: none; opacity: .5; }
+
+.mind-modern :where([data-slot="checkbox"]) {
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: var(--space-16);
+  height: var(--space-16);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-4);
+  background: var(--background);
+  color: var(--foreground);
+  outline: none;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--duration-standard), background-color var(--duration-standard);
+}
+.mind-modern :where([data-slot="checkbox"][data-state="checked"]) { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.mind-modern :where([data-slot="checkbox"]:not(:disabled):hover) { border-color: var(--foreground); }
+.mind-modern :where([data-slot="checkbox"]:disabled) { cursor: not-allowed; opacity: .5; }
+.mind-modern :where([data-slot="checkbox-indicator"]) { display: grid; place-content: center; }
+.mind-modern :where([data-slot="checkbox-indicator"] svg) { width: var(--space-12); height: var(--space-12); }
+/* Keep the 20 × 24 hit target; only its inner indicator is 16 × 16. */
+.mind-modern .todo-rail .todo-card__checkbox {
+  grid-column: 1; grid-row: 1; align-self: start;
+  width: var(--control-check-hit-width); height: var(--type-reading-line);
+  margin-top: var(--space-2); padding: 0; border: 0;
+  background: transparent; box-shadow: none;
+}
+.mind-modern .todo-rail .todo-card__checkbox .shadcn-checkbox-indicator {
+  width: var(--space-16); height: var(--space-16);
+  border: 1px solid var(--color-text-tertiary); border-radius: var(--radius-4);
+  color: var(--color-bg); background: transparent;
+}
+.mind-modern .todo-rail .todo-card__checkbox[data-state="checked"] .shadcn-checkbox-indicator {
+  border-color: var(--color-accent); background: var(--color-accent);
+}
+.mind-modern .todo-rail .todo-card__checkbox:hover .shadcn-checkbox-indicator { border-color: var(--color-accent); }
+.mind-modern .shadcn-checkbox-indicator[data-state="unchecked"] svg { visibility: hidden; }
+.mind-modern .todo-rail .todo-card--editing .todo-card__checkbox { display: none; }
+
+.mind-modern :where(.shadcn-button--layout) {
+  font: inherit;
+  outline: none;
+  transition: background-color var(--duration-standard), color var(--duration-standard), opacity var(--duration-fast), transform var(--duration-fast);
+}
+.mind-modern :where(.shadcn-button--layout:active:not(:disabled):not([draggable="true"])) { opacity: .88; }
+@media (prefers-reduced-motion: reduce) {
+  .mind-modern :where(.shadcn-button--layout) { transition: none; }
+}
+
+/* Standalone primitives have usable defaults as well as adapter variants. */
+.mind-modern :where(.shadcn-input:not([data-appearance="layout"])) {
+  width: 100%;
+  height: var(--control-md);
+  padding: var(--space-4) var(--space-12);
+  border: 1px solid var(--input);
+  background: var(--background);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  box-shadow: var(--shadow-sm);
+  outline: none;
+}
+.mind-modern :where(.shadcn-input[data-field-size="sm"]) { height: var(--control-sm); padding-inline: var(--space-8); }
+.mind-modern .search-field .shadcn-input { height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.mind-modern :where(.shadcn-button--link:hover, .shadcn-badge--link:hover) { text-decoration: underline; }
+.mind-modern :where(.shadcn-badge--default) { color: var(--primary-foreground); background: var(--primary); }
+.mind-modern :where(.shadcn-badge--destructive) { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 12%, transparent); }
+.mind-modern :where(.shadcn-badge--outline) { border-color: var(--color-border); color: var(--foreground); }
+.mind-modern :where(.shadcn-badge--ghost) { color: var(--foreground); background: transparent; }
+.mind-modern :where(.shadcn-badge--link) { color: var(--color-accent); text-underline-offset: var(--space-4); }
+.mind-modern :where(.shadcn-tabs) { display: flex; flex-direction: column; gap: var(--space-8); }
+.mind-modern :where(.shadcn-tabs[data-orientation="vertical"]) { flex-direction: row; }
+.mind-modern :where(.shadcn-tabs-list) { display: inline-flex; align-items: center; height: var(--control-directory); gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-8); color: var(--muted-foreground); }
+.mind-modern :where(.shadcn-tabs-list--default) { background: var(--muted); }
+.mind-modern :where(.shadcn-tabs-list--line) { background: transparent; border-radius: 0; }
+.mind-modern :where(.shadcn-tabs-trigger) { flex: 1; height: 100%; padding: 0 var(--space-8); border: 1px solid transparent; border-radius: var(--radius-6); font-size: var(--type-tab-size); line-height: var(--type-tab-line); color: var(--muted-foreground); }
+.mind-modern :where(.shadcn-tabs-trigger[data-state="active"]) { color: var(--foreground); background: var(--background); font-weight: var(--weight-semibold); box-shadow: var(--shadow-sm); }
+.mind-modern :where(.shadcn-tabs-list--line .shadcn-tabs-trigger[data-state="active"]) { border-radius: 0; border-bottom-color: var(--foreground); background: transparent; box-shadow: none; }
+.mind-modern :where(.shadcn-tabs-content) { flex: 1; outline: none; }
+.mind-modern :where(.shadcn-toggle) { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-8); min-width: var(--control-md); height: var(--control-md); padding-inline: var(--space-8); border-radius: var(--radius-6); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--weight-medium); outline: none; }
+.mind-modern :where(.shadcn-toggle--default) { background: transparent; color: var(--secondary-foreground); }
+.mind-modern :where(.shadcn-toggle--outline) { border: 1px solid var(--input); background: var(--background); color: var(--foreground); box-shadow: var(--shadow-sm); }
+.mind-modern :where(.shadcn-toggle--size-sm) { min-width: var(--control-sm); height: var(--control-sm); }
+.mind-modern :where(.shadcn-toggle--size-lg) { min-width: var(--control-directory-item); height: var(--control-directory-item); }
+.mind-modern :where(.shadcn-toggle:not(:disabled):hover) { color: var(--foreground); background: var(--color-bg-hover); }
+.mind-modern :where(.shadcn-toggle[data-state="on"]) { color: var(--foreground); background: var(--color-bg-active); }
+.mind-modern :where(.shadcn-toggle:disabled) { pointer-events: none; opacity: .5; }
+.mind-modern :where(.shadcn-toggle-group) { display: inline-flex; align-items: center; width: fit-content; border-radius: var(--radius-6); }
+.mind-modern :where(.shadcn-toggle-group-item) { min-width: 0; flex-shrink: 0; }
+/* Choice adapters deliberately retain their established underline/segmented shape. */
+.mind-modern .single-choice .shadcn-toggle { height: auto; background: transparent; }
+.mind-modern .single-choice[data-appearance="segmented"] .shadcn-toggle[data-state="on"] { background: var(--background); }
+.mind-modern .sidebar-filter.shadcn-toggle { min-height: var(--control-sm); height: auto; padding: var(--space-4) var(--space-8); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+
+.mind-modern :where(.shadcn-tooltip-content) {
+  z-index: 70;
+  max-width: min(24rem, calc(100vw - var(--space-32)));
+  border-radius: var(--radius-6);
+  padding: var(--space-6) var(--space-12);
+  background: var(--foreground);
+  color: var(--background);
+  font: var(--weight-medium) var(--type-caption-size) / var(--type-caption-line) var(--font-ui);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+.mind-modern :where(.shadcn-tooltip-arrow) { fill: var(--foreground); }
+.mind-modern :where([data-slot="dialog-content"]) { border-color: var(--color-border); border-radius: var(--radius-12); background: var(--background); color: var(--foreground); }
+.mind-modern :where([data-slot="dialog-title"]) { font-size: var(--type-dialog-title-size); line-height: var(--type-title-line); font-weight: var(--weight-semibold); letter-spacing: normal; }
+.mind-modern :where([data-slot="dialog-description"]) { font-size: var(--type-label-size); line-height: var(--type-label-line); color: var(--muted-foreground); }
+.mind-modern :where([data-slot="popover-content"], [data-slot="card"]) { border-color: var(--color-border); color: var(--foreground); }
+.mind-modern :where(.context-menu__panel, .context-menu__submenu-panel, .settings-select-popup):not(.dsh-ui-host *) { color: var(--foreground); border-color: var(--color-border); }
+.mind-modern :where(.context-menu__item, [role="option"]):not(.dsh-ui-host *) { font-family: var(--font-ui); }
+.mind-modern :where([role="menuitem"][aria-disabled="true"], [role="option"][aria-disabled="true"]):not(.dsh-ui-host *) { pointer-events: none; opacity: .5; }
+.mind-modern :where(.settings-select.shadcn-button) { width: 100%; justify-content: space-between; }
+.mind-modern :where(.settings-layout__nav .shadcn-button) { width: 100%; height: auto; justify-content: flex-start; white-space: normal; }
+.mind-modern :where(.settings-layout__nav [aria-current="page"]) { background: var(--color-bg-active); color: var(--foreground); }
+.mind-modern :where(.settings-layout__content input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), .settings-layout__content textarea):not(.dsh-ui-host *, .rich-editor__surface *, .search-field *) {
+  border-color: var(--input); border-radius: var(--radius-6); background: var(--background); color: var(--foreground); box-shadow: var(--shadow-sm);
+}
+.mind-modern :where(.settings-layout__content input, .settings-layout__content textarea):not(.dsh-ui-host *, .rich-editor__surface *)::placeholder { color: var(--muted-foreground); }
+
+/* Native inputs retain browser semantics and share the same interaction tokens.
+   Imported Office/web content and DSH own their internal form appearance. */
+.mind-modern :where(input:is([type="checkbox"], [type="radio"], [type="range"]), select):not(.dsh-ui-host *, .office-file-content__editor *, .html-webview__host *, .rich-editor__surface *, .markdown-file-content__body *) { accent-color: var(--color-accent); font-family: var(--font-ui); }
+.mind-modern :where(select):not(.dsh-ui-host *, .office-file-content__editor *, .html-webview__host *, .rich-editor__surface *) { color: var(--foreground); background-color: var(--background); border-color: var(--input); border-radius: var(--radius-6); }
+.mind-modern[data-input-modality="keyboard"] :where(input, select, textarea, [role="switch"], [role="checkbox"], [role="radio"]):not(.dsh-ui-host *, .office-file-content__editor *, .html-webview__host *, .rich-editor__surface *, .search-field input):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.mind-modern :where(.shadcn-textarea:not([data-appearance="layout"])) {
+  display: flex;
+  width: 100%; min-width: 0;
+  min-height: calc(var(--control-md) * 2);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--input); border-radius: var(--radius-6);
+  background: var(--background); color: var(--foreground);
+  font: inherit; outline: none; box-shadow: var(--shadow-sm);
+}
+.mind-modern :where(.shadcn-textarea)::placeholder { color: var(--muted-foreground); }
+.mind-modern :where(.shadcn-textarea:disabled) { cursor: not-allowed; opacity: .5; }
+.mind-modern :where(.shadcn-textarea[aria-invalid="true"]) { border-color: var(--destructive); }
+
+.mind-modern :where(.shadcn-toggle-group) { gap: calc(var(--gap, 0) * var(--space-4)); }
+.mind-modern :where(.shadcn-toggle-group-item[data-spacing="0"]) { border-radius: 0; }
+.mind-modern :where(.shadcn-toggle-group-item[data-spacing="0"]:first-child) { border-start-start-radius: var(--radius-6); border-end-start-radius: var(--radius-6); }
+.mind-modern :where(.shadcn-toggle-group-item[data-spacing="0"]:last-child) { border-start-end-radius: var(--radius-6); border-end-end-radius: var(--radius-6); }
+.mind-modern :where(.shadcn-tabs-list[data-orientation="vertical"]) { height: auto; flex-direction: column; }
+.mind-modern :where(.shadcn-tabs-list[data-orientation="vertical"] .shadcn-tabs-trigger) { width: 100%; justify-content: flex-start; }
+
+}

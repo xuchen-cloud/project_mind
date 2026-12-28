@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
 import { getErrorMessage } from "../../lib/errors";
@@ -61,17 +62,17 @@ function Picker({ workspaceRoot, projectId, binding, rootLabel, initialParent, o
   }
   const pages = Math.max(1, Math.ceil(entries.length / 50));
   return <Dialog open title="选择目标目录" description="仅选择当前归属内的已有目录。此步骤不会移动或写入文件。" onClose={cancel} widthClassName="max-w-2xl" bodyClassName="file-destination-picker__body"
-    footer={<><button type="button" data-file-drop-block onClick={cancel}>取消</button><button type="button" data-file-drop-block disabled={busy || !!error} onClick={() => void choose()}>选择当前目录</button></>}>
+    footer={<><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" data-file-drop-block onClick={cancel}>取消</ChromeButton><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" data-file-drop-block disabled={busy || !!error} onClick={() => void choose()}>选择当前目录</ChromeButton></>}>
     <div className="file-destination-picker" data-file-drop-block>
       <p>当前位置：{rootLabel}{parent ? `/${parent}` : ""}</p>
-      <nav aria-label="目录导航"><button type="button" disabled={!parent} onClick={() => setParent("")}>返回根目录</button><button type="button" disabled={!parent} onClick={() => setParent(parent.includes("/") ? parent.slice(0, parent.lastIndexOf("/")) : "")}>返回上级</button><button type="button" onClick={() => setAttempt(value => value + 1)}>重试读取目录</button></nav>
+      <nav aria-label="目录导航"><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={!parent} onClick={() => setParent("")}>返回根目录</ChromeButton><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={!parent} onClick={() => setParent(parent.includes("/") ? parent.slice(0, parent.lastIndexOf("/")) : "")}>返回上级</ChromeButton><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => setAttempt(value => value + 1)}>重试读取目录</ChromeButton></nav>
       {busy ? <p role="status">正在核对目录…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {!busy && !error && !entries.length ? <p>此目录没有子目录，可以选择当前目录。</p> : null}
       <div className="file-destination-picker__viewport"><HomeSidebarList key={`${parent}:${page}`} label="可选目标目录">
-        {entries.slice(page * 50, (page + 1) * 50).map(entry => <button type="button" key={entry.relativePath} aria-label={`打开目录 ${entry.name}`} onClick={() => setParent(entry.relativePath)}>{entry.name}</button>)}
+        {entries.slice(page * 50, (page + 1) * 50).map(entry => <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" key={entry.relativePath} aria-label={`打开目录 ${entry.name}`} onClick={() => setParent(entry.relativePath)}>{entry.name}</ChromeButton>)}
       </HomeSidebarList></div>
-      {pages > 1 ? <nav aria-label="目录分页"><button type="button" disabled={!page} onClick={() => setPage(page - 1)}>上一页</button><span>第 {page + 1} / {pages} 页</span><button type="button" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>下一页</button></nav> : null}
+      {pages > 1 ? <nav aria-label="目录分页"><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={!page} onClick={() => setPage(page - 1)}>上一页</ChromeButton><span>第 {page + 1} / {pages} 页</span><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>下一页</ChromeButton></nav> : null}
     </div>
   </Dialog>;
 }

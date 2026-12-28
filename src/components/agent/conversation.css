@@ -75,13 +75,6 @@
 
 /* Keep DSH's editor and tool slots intact. Only the modern shell supplies its palette. */
 .mind-modern :is(.workspace-right-sidebar, .project-session-content) .dsh-ui-host[data-mode="chat"] {
-  --dsw-alias-bg-base: var(--color-bg);
-  --dsw-alias-label-primary: var(--color-text-primary);
-  --dsw-alias-label-secondary: var(--color-text-secondary);
-  --dsw-alias-label-tertiary: var(--color-text-tertiary);
-  --dsw-alias-label-caption: var(--color-text-tertiary);
-  --dsw-alias-state-business-primary: var(--color-accent);
-  --dsw-alias-border-l2: var(--color-border);
   --dsw-specific-input-major: var(--color-bg-muted);
 }
 @media (min-width: 761px) {

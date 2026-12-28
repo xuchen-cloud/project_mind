@@ -1,3 +1,4 @@
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import {
   Clock,
   Contact,
@@ -250,7 +251,8 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
                     const active = section.value === activeSection;
 
                     return (
-                      <button
+                      <ShadcnButton
+                        variant="ghost"
                         key={section.value}
                         type="button"
                         aria-current={active ? "page" : undefined}
@@ -266,7 +268,7 @@ export function SettingsDialog({ open, activeSection, onSectionChange, onClose }
                           <Icon size={14} className={active ? "text-accent" : "text-text-soft"} />
                           <span className="font-medium">{section.label}</span>
                         </div>
-                      </button>
+                      </ShadcnButton>
                     );
                   })}
                 </div>

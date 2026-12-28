@@ -1,3 +1,4 @@
+import { readEditorAppearance } from '../editor-chrome/appearance';
 import type {EditorProps,MountedEditor,ExportFile,PrintDocument,OutputCommand} from './types'
 import './browser.css'
 export type {Model,Edit,EditorProps,MountedEditor,OutputCommand,ExportFile,PrintDocument,ScreenSourcesResult,ScreenCaptureRequest,ScreenCaptureResult,OfficeViewRead} from './types'
@@ -6,8 +7,10 @@ export type {Model,Edit,EditorProps,MountedEditor,OutputCommand,ExportFile,Print
 export function mount(container:HTMLElement,initial:EditorProps,rendererUrl=new URL(['.','renderer.html'].join('/'),import.meta.url).href):MountedEditor{
  let props=initial,disposed=false,frame:HTMLIFrameElement,resolveReady:()=>void,rejectReady:((cause:Error)=>void)|undefined,ready:Promise<void>,nextId=0,epoch=0,port:MessagePort|undefined
  const calls=new Map<number,{resolve:(value:any)=>void;reject:(e:Error)=>void}>()
- const appearance=()=>Object.fromEntries(['--color-bg','--color-bg-subtle','--color-canvas','--color-border','--color-text-primary','--color-text-secondary','--color-accent','--font-ui'].map(key=>[key,getComputedStyle(container).getPropertyValue(key)]))
+ const appearance=()=>readEditorAppearance(container)
  const data=()=>({model:props.model,edits:props.edits,readOnly:props.readOnly||props.presentationMode==='preview',presentationMode:props.presentationMode??'edit',appearance:appearance()})
+ const observer=new MutationObserver(()=>{if(!disposed)send('update',{readOnly:props.readOnly||props.presentationMode==='preview',presentationMode:props.presentationMode??'edit',appearance:appearance()})});
+ observer.observe(container.ownerDocument.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
  const send=(type:string,value?:unknown,id?:number)=>port?.postMessage({officeXlsx:true,type,value,id})
  function start(){rejectReady?.(Error('Excel 工作簿已切换'));epoch++;port?.close();port=undefined;ready=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject});void ready.catch(()=>{});frame=document.createElement('iframe');frame.title='Excel 完整编辑器';frame.className='office-xlsx-frame';frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-modals allow-popups');frame.src=rendererUrl;container.replaceChildren(frame)}
  const receive=(event:MessageEvent,respond?:(message:unknown)=>void)=>{if(disposed||event.source!==frame.contentWindow||event.data?.officeXlsx!==true)return;const{type,value,id}=event.data;const reply=respond??((message:unknown)=>(event.source as Window).postMessage(message,'*'))
@@ -66,7 +69,7 @@ export function mount(container:HTMLElement,initial:EditorProps,rendererUrl=new 
  async function call(type:'commit'|'output'|'captureSelection'|'applySelection',value?:unknown){const owner=epoch;await ready;if(disposed||owner!==epoch)throw Error('Excel 工作簿已切换或关闭');const id=++nextId;return new Promise<any>((resolve,reject)=>{calls.set(id,{resolve,reject});send(type,value,id)})}
  return{captureSelection:()=>call('captureSelection'),applySelection:input=>call('applySelection',input),get ready(){return ready},commitEditing:()=>call('commit'),output(command){if(!['pdf','csv','print'].includes(command))return Promise.reject(Error('未知 Excel 输出命令'));return call('output',command)},
  update(next){const replaced=props.model!==next.model,acknowledged=props.savedEditRevision!==next.savedEditRevision;props=next;if(replaced){for(const call of calls.values())call.reject(Error('Excel 工作簿已切换'));calls.clear();start()}else{if(acknowledged&&next.savedEditRevision!==undefined)send('saved',{editRevision:next.savedEditRevision});send('update',{readOnly:props.readOnly||props.presentationMode==='preview',presentationMode:props.presentationMode??'edit',appearance:appearance()})}},
- dispose(){disposed=true;epoch++;rejectReady?.(Error('Excel 编辑器已关闭'));window.removeEventListener('message',receiveWindow);port?.close();for(const call of calls.values())call.reject(Error('Excel 编辑器已关闭'));calls.clear();frame.remove()}}
+ dispose(){observer.disconnect();disposed=true;epoch++;rejectReady?.(Error('Excel 编辑器已关闭'));window.removeEventListener('message',receiveWindow);port?.close();for(const call of calls.values())call.reject(Error('Excel 编辑器已关闭'));calls.clear();frame.remove()}}
 }
 export const mountEditor=mount
 

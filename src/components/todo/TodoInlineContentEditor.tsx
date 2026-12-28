@@ -1,3 +1,4 @@
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { ListChecks } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -434,12 +435,12 @@ export function TodoInlineContentEditor({
           {contacts.map(contact => <InternalReferenceInlineText key={contact.key} value={contact.token}
             variant="todo-contact" onOpenContactMention={onOpenContactMention ?? contactMentionOptions.onOpenContact} />)}
           {displayDueDate && <TodoDueDate value={displayDueDate} />}
-          {progress.total > 0 && <button type="button" className="todo-task-meta__progress"
+          {progress.total > 0 && <ShadcnButton variant="layout" size="layout" type="button" className="todo-task-meta__progress"
             aria-expanded={progress.expanded}
             aria-label={`${progress.expanded ? "收起" : "展开"}子任务，已完成 ${progress.finished} / ${progress.total}`}
             onClick={event => { event.stopPropagation(); progress.onToggle(); }}>
             <ListChecks size={16} aria-hidden="true" />{progress.finished} / {progress.total}
-          </button>}
+          </ShadcnButton>}
         </span> : null
       ) : displayDueDate ? <TodoDueDate value={displayDueDate} /> : null}
     </div>

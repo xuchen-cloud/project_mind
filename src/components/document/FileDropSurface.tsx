@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
@@ -222,9 +223,9 @@ export function FileDropSurface({ workspaceRoot, fileRootPath, projectId, elemen
       moveRequested={review.preview.move} copyInstead={review.copyInstead} onCopyInstead={review.setCopyInstead} onChooseParent={()=>setChoosing(true)}
       onRecheck={() => void review.check(review.preview!.paths, review.preview!.parent, true, review.preview!.move, review.preview!.binding)} /> : null}
     {results.recoveryFailure ? <span data-file-drop-block role="alert">{results.recoveryFailure}
-      <button type="button" onClick={results.retryRecovery}>重试读取移动恢复记录</button>
-      <button type="button" onClick={results.dismissRecovery}>关闭提醒</button></span> : null}
-    {results.lookupFailure ? <button type="button" data-file-drop-block title={results.lookupFailure} onClick={results.retryLookup}>重试读取拖入结果</button> : null}
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={results.retryRecovery}>重试读取移动恢复记录</ChromeButton>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={results.dismissRecovery}>关闭提醒</ChromeButton></span> : null}
+    {results.lookupFailure ? <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" data-file-drop-block title={results.lookupFailure} onClick={results.retryLookup}>重试读取拖入结果</ChromeButton> : null}
     {results.batches.length ? <FileDropResults key={scopeKey} batches={results.batches} onRetry={results.retry} onClear={results.clear} onDiscard={results.discard} onRecheck={(item,parent,owner) => {
       if (item.moveSource) setMoving({sources:[item.moveSource],parent,binding:owner});
       else void review.check([item.sourcePath],parent,true,!!item.moveRequested,owner);

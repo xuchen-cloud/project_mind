@@ -1,3 +1,5 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
@@ -150,21 +152,21 @@ function ScopedSessions({ presentation = "sidebar", workspaceRoot, projectId, qu
   return <section className="project-navigation__section" aria-label={`${scopeLabel}会话`}>
     <div className="home-side__heading">{presentation === "history" ? null : <span>会话</span>}<div className="home-side__heading-actions">
       {loading || opening ? <span role="status" aria-label={opening ? busyLabel : "正在读取项目会话"} className="inline-flex"><LoaderCircle size={14} className="spin" aria-hidden="true" /></span> : null}
-      {projectId === null ? <button type="button" aria-label="定时任务" title="定时任务" onClick={() => useUiStore.getState().openSettings("scheduled-tasks")}><Clock size={15} /></button> : null}
-      <button type="button" aria-label="新增会话" title="新增会话" disabled={!enabled || opening} onClick={() => { void open(null); }}><Plus size={16} /></button>
+      {projectId === null ? <LayoutButton variant="layout" size="layout" type="button" aria-label="定时任务" title="定时任务" onClick={() => useUiStore.getState().openSettings("scheduled-tasks")}><Clock size={15} /></LayoutButton> : null}
+      <LayoutButton variant="layout" size="layout" type="button" aria-label="新增会话" title="新增会话" disabled={!enabled || opening} onClick={() => { void open(null); }}><Plus size={16} /></LayoutButton>
     </div></div>
     <HomeSidebarList label={`${scopeLabel}会话列表`} searchKey={query}>
-      {displayedError ? <div role="alert" className="home-side__empty"><p>{displayedError.message}</p><button type="button" disabled={loading || opening} onClick={displayedError.retry}>重试</button></div> : null}
-      {visible.map(session => editing?.session.id === session.id ? <input key={session.id} autoFocus aria-label="重命名会话" className="home-side__rename"
+      {displayedError ? <div role="alert" className="home-side__empty"><p>{displayedError.message}</p><LayoutButton variant="layout" size="layout" type="button" disabled={loading || opening} onClick={displayedError.retry}>重试</LayoutButton></div> : null}
+      {visible.map(session => editing?.session.id === session.id ? <LayoutInput data-appearance="layout" key={session.id} autoFocus aria-label="重命名会话" className="home-side__rename"
         value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })}
         onBlur={() => { const title = editing.title.trim(); if (title && title !== session.title) void manage(session, { kind: "rename", title }); else setEditing(null); }}
-        onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setEditing(null); } else if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} /> : <button key={session.id} type="button" className={`home-side__item ${session.id === activeSessionId ? "is-active" : ""}`} aria-current={session.id === activeSessionId ? "true" : undefined} title={session.title || "新会话"}
+        onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setEditing(null); } else if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} /> : <LayoutButton variant="layout" size="layout" key={session.id} type="button" className={`home-side__item ${session.id === activeSessionId ? "is-active" : ""}`} aria-current={session.id === activeSessionId ? "true" : undefined} title={session.title || "新会话"}
         disabled={opening} onClick={() => { void open(session); }}
         onContextMenu={event => { event.preventDefault(); if (!opening) setMenu({ session, x: event.clientX, y: event.clientY }); }}>
         {presentation === "history" ? null : <AiChatIcon size={12} />}<span className="min-w-0 flex-1 truncate">{session.title || "新会话"}</span>
         {(sessionRuns ? !!sessionRuns[session.id] : session.running) ? <LoaderCircle size={14} role="status" aria-label="运行中" aria-hidden={false} className="home-side__running spin" /> : null}
         {session.pinned ? <ListPinIndicator /> : null}
-      </button>)}
+      </LayoutButton>)}
       {enabled && !loading && !displayedError && !visible.length ? <p className="home-side__empty">{needle ? "没有匹配的会话" : "暂无会话"}</p> : null}
     </HomeSidebarList>
     {menu ? createPortal(<ActionContextMenu x={menu.x} y={menu.y} ariaLabel="会话操作" onClose={() => setMenu(null)} actions={[

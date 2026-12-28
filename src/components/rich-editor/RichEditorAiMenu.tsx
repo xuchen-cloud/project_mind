@@ -1,3 +1,5 @@
+import { Textarea } from "../../ui/shadcn/textarea";
+import "./editor-controls.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PopoverPanel } from "../../ui/components";
@@ -80,7 +82,7 @@ export function RichEditorAiMenu({
       onContextMenu={(event) => event.preventDefault()}
     >
       <div className="rich-editor__ai-menu-prompt">
-        <textarea
+        <Textarea data-appearance="layout"
           className="rich-editor__ai-menu-input"
           placeholder={targetType === "image" ? "使用 AI 解读图片" : "使用 AI 编辑"}
           value={prompt}

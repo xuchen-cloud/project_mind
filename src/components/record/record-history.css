@@ -7,3 +7,16 @@
 @media (max-width:640px) {
   .record-history__columns { grid-template-columns:minmax(0,1fr); grid-template-rows:150px minmax(0,1fr); height:60dvh; gap:12px; }
 }
+
+.mind-modern .record-history__version {
+  height: auto;
+  align-items: stretch;
+  white-space: normal;
+  border: 1px solid transparent;
+  border-radius: var(--radius-6);
+  gap: var(--space-4);
+  padding: var(--space-8);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.mind-modern .record-history__version[aria-pressed="true"] { background: var(--secondary); border-color: var(--color-border); }

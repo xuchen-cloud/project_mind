@@ -1,3 +1,5 @@
+import { Tooltip, useControlTooltips } from "./Tooltip";
+import { Button as ShadcnButton } from "../shadcn/button";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import { cn } from "../lib/cn";
@@ -13,10 +15,17 @@ export function ToolbarButton({
   className,
   active = false,
   children,
+  title,
   ...props
 }: ToolbarButtonProps) {
+  const modern = useControlTooltips();
   return (
-    <button
+    <Tooltip label={title} menuTrigger={!!props["aria-haspopup"]}><ShadcnButton
+      title={modern ? undefined : title}
+      aria-label={props["aria-label"] ?? title}
+      variant="ghost"
+      size="icon-xs"
+      data-active={active || undefined}
       className={cn(
         "inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-6)] border border-transparent bg-transparent text-text-muted hover:bg-bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-50",
         pressableFeedbackClassName,
@@ -27,6 +36,6 @@ export function ToolbarButton({
       {...props}
     >
       {children}
-    </button>
+    </ShadcnButton></Tooltip>
   );
 }

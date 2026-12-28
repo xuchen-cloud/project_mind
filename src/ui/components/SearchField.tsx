@@ -1,3 +1,4 @@
+import { Input } from "../shadcn/input";
 import { forwardRef, type InputHTMLAttributes } from "react";
 import "./search-field.css";
 import { Search } from "lucide-react";
@@ -21,7 +22,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
       )}
     >
       <Search size={variant === "finder" ? 18 : 14} className={loading ? "spin text-accent" : ""} />
-      <input
+      <Input
         ref={ref}
         className="min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-text outline-none placeholder:text-text-soft"
         {...props}

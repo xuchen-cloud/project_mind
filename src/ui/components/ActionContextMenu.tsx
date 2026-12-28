@@ -1,3 +1,4 @@
+import { Button as ShadcnButton } from "../shadcn/button";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 
@@ -390,7 +391,7 @@ function ActionContextMenuLevel({
               ) : null}
               <span className="min-w-0 flex-1 truncate">{action.label}</span>
               {action.trailingIcon ? (
-                <button
+                <ShadcnButton variant="layout" size="layout"
                   type="button"
                   className="context-menu__section-label-action flex h-5 w-5 items-center justify-center rounded-[5px] text-text-soft outline-none transition-colors hover:bg-bg-hover hover:text-text focus-visible:bg-bg-hover focus-visible:text-text disabled:cursor-not-allowed disabled:text-text-disabled"
                   aria-label={action.trailingLabel ?? action.label}
@@ -405,7 +406,7 @@ function ActionContextMenuLevel({
                   }}
                 >
                   <action.trailingIcon size={MENU_ICON_SIZE} />
-                </button>
+                </ShadcnButton>
               ) : null}
             </div>
           );
@@ -422,7 +423,7 @@ function ActionContextMenuLevel({
               onMouseEnter={() => setOpenSubmenuIndex(null)}
             >
               {action.actions.map((inlineAction) => (
-                <button
+                <ShadcnButton variant="layout" size="layout"
                   key={inlineAction.key}
                   type="button"
                   className={cn(
@@ -445,7 +446,7 @@ function ActionContextMenuLevel({
                   {inlineAction.icon ? <inlineAction.icon size={MENU_ICON_SIZE} /> : null}
                   {inlineAction.glyph ? <span aria-hidden="true">{inlineAction.glyph}</span> : null}
                   <span className="truncate">{inlineAction.label}</span>
-                </button>
+                </ShadcnButton>
               ))}
             </div>
           );
@@ -463,7 +464,7 @@ function ActionContextMenuLevel({
               onMouseEnter={() => setOpenSubmenuIndex(null)}
             >
               {action.actions.map((inlineAction) => (
-                <button
+                <ShadcnButton variant="layout" size="layout"
                   key={inlineAction.key}
                   type="button"
                   aria-label={inlineAction.label}
@@ -519,7 +520,7 @@ function ActionContextMenuLevel({
                       {inlineAction.label}
                     </span>
                   ) : null}
-                </button>
+                </ShadcnButton>
               ))}
             </div>
           );
@@ -547,7 +548,7 @@ function ActionContextMenuLevel({
                 }}
               >
                 {action.actions.map((gridAction) => (
-                  <button
+                  <ShadcnButton variant="layout" size="layout"
                     key={gridAction.key}
                     type="button"
                     className={cn(
@@ -579,7 +580,7 @@ function ActionContextMenuLevel({
                       ) : null}
                     </span>
                     <span className="min-w-0 truncate">{gridAction.label}</span>
-                  </button>
+                  </ShadcnButton>
                 ))}
               </div>
             </div>
@@ -600,7 +601,7 @@ function ActionContextMenuLevel({
               <HomeSidebarList label={action.ariaLabel ?? "滚动操作列表"}>
               <div className="grid gap-0.5">
                 {action.actions.map((scrollAction) => (
-                  <button
+                  <ShadcnButton variant="layout" size="layout"
                     key={scrollAction.key ?? scrollAction.label}
                     aria-label={scrollAction.label}
                     title={scrollAction.label}
@@ -629,7 +630,7 @@ function ActionContextMenuLevel({
                     <span className="min-w-0 flex-1 break-words">{scrollAction.label}</span>
                     {scrollAction.selected && <Check size={MENU_ICON_SIZE} aria-hidden="true" className="shrink-0 text-text" />}
                     {scrollAction.shortcut && <span aria-hidden="true" className="shrink-0 text-caption text-text-soft">{scrollAction.shortcut}</span>}
-                  </button>
+                  </ShadcnButton>
                 ))}
               </div>
               </HomeSidebarList>
@@ -638,7 +639,7 @@ function ActionContextMenuLevel({
         }
 
         return (
-          <button
+          <ShadcnButton variant="layout" size="layout"
             key={action.key ?? action.label}
             ref={(node) => {
               itemRefs.current[index] = node;
@@ -713,7 +714,7 @@ function ActionContextMenuLevel({
                 </span>
               ) : null}
             </span>
-          </button>
+          </ShadcnButton>
         );
       })}
       {activeSubmenu ? (

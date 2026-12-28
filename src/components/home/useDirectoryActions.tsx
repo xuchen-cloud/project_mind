@@ -1,3 +1,4 @@
+import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { refreshDirectoryMutation } from "../../lib/project-directory-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -98,7 +99,7 @@ export function useDirectoryActions({ projectId, rootPath, workspaceRoot, bindin
     if (operation.current || editRef.current) return;
     setError(""); setMenu({ path, x, y });
   };
-  const renderRenameInput = (path: string) => editing?.target.relativePath === path ? <input
+  const renderRenameInput = (path: string) => editing?.target.relativePath === path ? <LayoutInput data-appearance="layout"
     autoFocus aria-label={`重命名文件夹 ${path.slice(path.lastIndexOf("/") + 1)}`}
     className="inline-object-input h-6 min-w-0 flex-1 px-1.5 text-[12px] leading-4 text-text outline-none"
     value={editing.name} disabled={busy} aria-busy={busy}

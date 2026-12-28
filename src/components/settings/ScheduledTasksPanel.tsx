@@ -1,3 +1,4 @@
+import { Textarea } from "../../ui/shadcn/textarea";
 import { SettingsSelect } from "./SettingsSelect";
 import { SettingsDraftBoundary } from "./useSettingsDraft";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -167,7 +168,7 @@ function WorkspaceScheduledTasks({ workspaceRoot, open, onRunStarted }: { worksp
       {draft ? <div className="scheduled-tasks__form">
         {changed && <p className="text-ui text-text-muted" role="status">有未保存的更改</p>}
         <label>任务名称<TextField aria-label="任务名称" value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
-        <label>任务内容<textarea className="scheduled-tasks__textarea" aria-label="任务内容" rows={4} value={draft.prompt} onChange={event => setDraft({ ...draft, prompt: event.target.value })} /></label>
+        <label>任务内容<Textarea data-appearance="layout" className="scheduled-tasks__textarea" aria-label="任务内容" rows={4} value={draft.prompt} onChange={event => setDraft({ ...draft, prompt: event.target.value })} /></label>
         <label>绑定会话<SettingsSelect label="绑定会话" disabled={!!editing || busy} value={draft.sessionId} onChange={value => setDraft({ ...draft, sessionId: value })} options={[{ value: "", label: "选择工作区会话", disabled: true }, ...(editing && !sessions.some(session => session.id === editing.sessionId) ? [{ value: editing.sessionId, label: editing.sessionId }] : []), ...sessions.map(session => ({ value: session.id, label: session.title || "新会话" }))]} /></label>
         {editing ? <p className="text-ui text-text-soft">绑定会话在创建后保持不变。</p> : <Button size="sm" variant="ghost" disabled={busy} onClick={() => void mutate(async () => { const id = await dshAssistantApi.selectSession(null, null); if (!alive.current) return; await queryClient.cancelQueries({ queryKey: sessionsKey }); if (alive.current) { setSessions(values => values.some(session => session.id === id) ? values : [...values, { id, title: "新会话" }]); setDraft(value => value ? { ...value, sessionId: id } : value); void sessionsQuery.refetch(); } })}>新建工作区会话</Button>}
         <div className="scheduled-tasks__columns"><label>首次日期<TextField type="date" aria-label="首次日期" value={draft.rule.startDate} onChange={event => setDraft({ ...draft, rule: { ...draft.rule, startDate: event.target.value } })} /></label><label>执行时间<TextField type="time" aria-label="执行时间" value={draft.rule.time} onChange={event => setDraft({ ...draft, rule: { ...draft.rule, time: event.target.value } })} /></label></div>

@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { FolderOpen, Plus } from "lucide-react";
 
 import type { WorkspaceSummary } from "../../lib/types";
@@ -80,7 +81,7 @@ export function WorkspaceGatePage({
           {recentWorkspaces.length > 0 ? (
             <div className="divide-y divide-border border-y border-border">
               {recentWorkspaces.map((workspace) => (
-                <button
+                <LayoutButton variant="layout" size="layout"
                   key={workspace.rootPath}
                   type="button"
                   className="grid w-full gap-0.5 px-1 py-3 text-left transition-colors duration-[var(--duration-standard)] hover:bg-bg-hover"
@@ -92,7 +93,7 @@ export function WorkspaceGatePage({
                   <p className="break-all text-ui leading-6 text-text-tertiary">
                     {workspace.rootPath}
                   </p>
-                </button>
+                </LayoutButton>
               ))}
             </div>
           ) : !loading && !error ? (
