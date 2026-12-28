@@ -153,3 +153,15 @@ test('document workers have no independent Pi install or SDK runtime receipt', a
   const preparation = await readFile(new URL('./prepare-desktop-runtime.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(preparation, /productionHost|stagePiRuntime|stage-pi-runtime/);
 });
+
+test('desktop install graphs and static assets exclude the retired Pi agent and message UI', async () => {
+  for (const root of ['..', '../packages/agent-host', '../packages/dsh-assistant']) {
+    const lock = JSON.parse(await readFile(new URL(`${root}/package-lock.json`, import.meta.url)));
+    for (const name of Object.keys(lock.packages)) {
+      assert.doesNotMatch(name, /node_modules\/@earendil-works\/pi-(?:coding-agent|agent-core|tui|web-ui)$/);
+    }
+  }
+  for (const file of ['pi-message-lit-dependencies.txt', 'pi-web-ui-0.75.3.txt']) {
+    await assert.rejects(lstat(new URL(`../public/licenses/${file}`, import.meta.url)), { code: 'ENOENT' });
+  }
+});

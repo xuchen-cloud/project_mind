@@ -35,7 +35,7 @@ test('autocrlf checkout preserves pinned sources and generated adapters without 
       'packages/office-docx/vendor-web/LICENSE',
       'packages/office-pptx/vendor/LICENSE',
       'packages/office-xlsx/LICENSE',
-      'scripts/dsh-runtime-licenses/pi-0.87.1.LICENSE',
+      'scripts/dsh-runtime-licenses/pi-1.11.0.LICENSE',
       'scripts/vendor-licenses/aws-sdk-js-v3.LICENSE',
     ];
     for(const file of pinnedFiles){
