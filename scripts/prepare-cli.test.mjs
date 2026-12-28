@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -12,7 +14,7 @@ const targets = [
   ['x86_64-unknown-linux-gnu', 'mind-x86_64-unknown-linux-gnu'],
 ];
 
-test('release CLI staging uses Cargo metadata and preserves unrelated Tauri configuration', async () => {
+test('manual prepare:cli staging uses Cargo metadata and preserves unrelated Tauri configuration', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'mind CLI 中文 $literal '));
   const repository = path.join(directory, '仓库 with spaces');
   const targetDirectory = path.join(directory, 'Cargo 目标 输出');
@@ -52,7 +54,7 @@ test('release CLI staging uses Cargo metadata and preserves unrelated Tauri conf
   }
 });
 
-test('failed or missing CLI builds never produce a staged sidecar', async () => {
+test('manual prepare:cli failures never produce a staged sidecar', async () => {
   const repository = await mkdtemp(path.join(os.tmpdir(), 'mind-cli-failure-'));
   const target = 'x86_64-unknown-linux-gnu';
   const targetDirectory = path.join(repository, 'target');
@@ -70,7 +72,7 @@ test('failed or missing CLI builds never produce a staged sidecar', async () => 
   }
 });
 
-test('release entrypoints all select the sidecar overlay', async () => {
+test('release entrypoints select the shared Cargo build overlay', async () => {
   const [base, overlay, packageJson, beta, patch] = await Promise.all([
     readFile('src-tauri/tauri.conf.json', 'utf8').then(JSON.parse),
     readFile('src-tauri/tauri.release.conf.json', 'utf8').then(JSON.parse),
@@ -78,10 +80,36 @@ test('release entrypoints all select the sidecar overlay', async () => {
     readFile('.github/workflows/publish-beta.yml', 'utf8'),
     readFile('.github/workflows/publish-windows-patch.yml', 'utf8'),
   ]);
+  assert.match(packageJson.scripts['build:tauri'], /--config src-tauri\/tauri\.release\.conf\.json/);
+  for (const workflow of [beta, patch]) {
+    assert.match(workflow, /--config src-tauri\/tauri\.release\.conf\.json/);
+    assert.doesNotMatch(workflow, /npm run prepare:cli(?:\s|$)/);
+  }
   assert.equal(base.bundle.externalBin, undefined);
-  assert.deepEqual(overlay.bundle.externalBin, ['binaries/mind']);
-  assert.match(overlay.build.beforeBuildCommand, /build:desktop:release/);
-  assert.match(packageJson.scripts['build:desktop:release'], /prepare:cli/);
-  assert.match(packageJson.scripts['build:tauri'], /tauri\.release\.conf\.json/);
-  for (const workflow of [beta, patch]) assert.match(workflow, /--config src-tauri\/tauri\.release\.conf\.json/);
+  assert.equal(overlay.bundle?.externalBin, undefined);
+  assert.deepEqual(overlay.build.runner, { cmd: 'cargo', args: ['--locked'] });
+  assert.equal(base.build.beforeBuildCommand, 'npm run build:desktop');
+  assert.equal(overlay.build.beforeBuildCommand, undefined);
+  assert.doesNotMatch(packageJson.scripts['build:desktop:release'] ?? '', /prepare:cli/);
+  assert.doesNotMatch(packageJson.scripts['build:desktop'], /prepare:cli/);
+  assert.doesNotMatch(packageJson.scripts['build:tauri'], /prepare:cli/);
+});
+
+test('Cargo default application and CLI are the only binaries; demo seeding is an example', async () => {
+  const { stdout } = await promisify(execFile)('cargo', [
+    'metadata', '--no-deps', '--offline', '--locked', '--format-version', '1',
+    '--manifest-path', 'src-tauri/Cargo.toml',
+  ]);
+  const metadata = JSON.parse(stdout);
+  const application = metadata.packages.find((pkg) => pkg.name === 'project_mind_alpha');
+  assert.ok(application, 'application package is present in Cargo metadata');
+  assert.equal(application.default_run, 'project_mind_alpha');
+  assert.deepEqual(application.targets.filter((target) => target.kind.includes('bin'))
+    .map((target) => target.name).sort(), ['mind', 'project_mind_alpha']);
+  const demo = application.targets.find((target) => target.name === 'seed_demo_data');
+  assert.ok(demo, 'demo seeding target remains available');
+  assert.deepEqual(demo.kind, ['example']);
+  const packageJson = JSON.parse(await readFile('package.json', 'utf8'));
+  assert.equal(packageJson.scripts['seed:demo'],
+    'cargo run --manifest-path src-tauri/Cargo.toml --example seed_demo_data');
 });

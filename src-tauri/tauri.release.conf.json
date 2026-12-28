@@ -1,8 +1,8 @@
 {
   "build": {
-    "beforeBuildCommand": "npm run build:desktop:release"
-  },
-  "bundle": {
-    "externalBin": ["binaries/mind"]
+    "runner": {
+      "cmd": "cargo",
+      "args": ["--locked"]
+    }
   }
 }
