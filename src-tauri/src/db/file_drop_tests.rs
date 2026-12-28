@@ -1278,3 +1278,37 @@ fn copy_update_preserves_source_and_prepare_binds_disposition() {
     assert!(p.exists());
     assert_eq!(adapter.calls.get(), 0);
 }
+
+#[test]
+fn unsupported_drop_sources_do_not_stage_or_consume_the_original() {
+    let mut f = fixture();
+    for name in [
+        "capture.png",
+        "movie.mp4",
+        "recovery.asd",
+        "backup.wbk",
+        "data.json",
+        "bundle.zip",
+    ] {
+        let original = source(&f, name, b"original");
+        let result = f.db.file_drop_prepare_checked(
+            &f.request,
+            &f.binding,
+            &original,
+            DropTarget::New {
+                owner: None,
+                name: name.into(),
+            },
+            Some(SourceDisposition::Move),
+            None,
+            None,
+        );
+        assert!(result.is_err(), "{name}");
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert!(!f
+            ._root
+            .path()
+            .join(".project-mind/file-drop-stage")
+            .exists());
+    }
+}

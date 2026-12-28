@@ -449,3 +449,13 @@ it("keeps routine file lists clear of recovery controls and storage statistics",
   expect(screen.getByRole("menuitem", { name: "存储空间" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: /已移除|需要处理/ })).toBeNull();
 });
+
+it("hides old images and recovery files from normal and exceptional navigation", async () => {
+  const client = new QueryClient();
+  const supported = { ...documents[0], name: "report.DOCX", baseName: "report.DOCX", managedPath: "/project/report.DOCX" };
+  const unsupported = ["image.png", "Word.asd", "backup.wbk", "~$report.docx"].map((name, i) => ({ ...documents[0], id: 50 + i, name, baseName: name, managedPath: `/project/${name}`, health: i === 0 ? "normal" as const : "missing" as const }));
+  render(<QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: 7, rootPath: "/project", name: "Files" }} documents={[supported, ...unsupported]} /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: /^report.DOCX/ })).toBeVisible();
+  for (const document of unsupported) expect(screen.queryByText(document.name)).toBeNull();
+  expect(screen.queryByRole("button", { name: /需要处理/ })).toBeNull();
+});

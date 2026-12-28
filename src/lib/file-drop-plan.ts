@@ -1,3 +1,4 @@
+import { isProjectDocument, PROJECT_DOCUMENT_FORMATS } from "./project-document";
 export interface FileDropTarget { id: number; name: string }
 
 export type FileDropPlan<T extends FileDropTarget> =
@@ -24,6 +25,7 @@ export function planFileDrop<T extends FileDropTarget>(sourcePaths: readonly str
   if (!paths.length) return { kind: "reject", message: "无法读取本地文件路径，请使用“选择文件”导入。" };
   if (readyTarget && paths.length > 1) return { kind: "reject", message: "更新版本一次只能选择一个文件。请拖到空白处新增多个文件。" };
   if (readyTarget) {
+    if (!isProjectDocument(paths[0]) || !isProjectDocument(readyTarget.name)) return { kind: "reject", message: `仅支持 ${PROJECT_DOCUMENT_FORMATS} 文档。` };
     const sourceFormat = format(paths[0]);
     if (!sourceFormat || sourceFormat !== format(readyTarget.name)) return { kind: "reject", message: "文件格式不兼容。请拖到空白处新增文件。" };
     return { kind: "update", sourcePath: paths[0], target: readyTarget };

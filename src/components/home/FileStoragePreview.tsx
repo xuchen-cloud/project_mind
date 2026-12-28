@@ -1,16 +1,20 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { desktopApi } from "../../services/desktopApi";
+import { useFeedbackStore } from "../../state/feedback-store";
+import { fileRecoveryError } from "./fileRecoveryError";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
 import { fileStorageApi, type FileStorageReport } from "../../services/fileStorageApi";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
-import { MoreHorizontal, RefreshCw, HardDrive } from "lucide-react";
+import { MoreHorizontal, RefreshCw, HardDrive, FolderOpen } from "lucide-react";
 import { ActionContextMenu, Button, Dialog } from "../../ui/components";
 import { HomeSidebarList } from "./HomeSidebarList";
 import "./file-storage-preview.css";
 
 interface Props {
   workspaceRoot?: string;
+  rootPath?: string;
   projectId: number | null;
   navigationBinding?: AgentWorkspaceBinding;
   onRefresh?: () => void;
@@ -30,11 +34,30 @@ function failure(error: unknown) {
   return String(error);
 }
 export function FileStoragePreview(props: Props) {
-  const key = JSON.stringify([props.workspaceRoot, props.projectId, props.navigationBinding?.workspaceId, props.navigationBinding?.generation]);
+  const key = JSON.stringify([props.workspaceRoot, props.rootPath, props.projectId, props.navigationBinding?.workspaceId, props.navigationBinding?.generation]);
   return <StoragePreview key={key} {...props} />;
 }
-function StoragePreview({ workspaceRoot, projectId, navigationBinding, onRefresh, refreshing }: Props) {
+function StoragePreview({ workspaceRoot, rootPath, projectId, navigationBinding, onRefresh, refreshing }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const pushToast = useFeedbackStore(state => state.pushToast);
+  const alive = useRef(true);
+  const opening = useRef(false);
+  const [openingFolder, setOpeningFolder] = useState(false);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  async function openFolder() {
+    if (!alive.current || !rootPath || opening.current) return;
+    opening.current = true;
+    setOpeningFolder(true);
+    try { await desktopApi.openFolder(rootPath); }
+    catch (cause) {
+      if (alive.current) pushToast({ tone: "error", title: "无法打开文件夹",
+        detail: fileRecoveryError(cause, "请检查文件夹是否仍在原位置，然后重试。"),
+        action: { label: "重试", onClick: () => void openFolder() } });
+    } finally {
+      opening.current = false;
+      if (alive.current) setOpeningFolder(false);
+    }
+  }
   const [menu, setMenu] = useState<{x:number;y:number}>();
   const [open, setOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -78,6 +101,7 @@ function StoragePreview({ workspaceRoot, projectId, navigationBinding, onRefresh
         onClose={() => { setMenu(undefined); trigger.current?.focus({ preventScroll: true }); }}
         actions={[
           ...(onRefresh ? [{ label: refreshing ? "正在刷新…" : "刷新文件列表", icon: RefreshCw, disabled: refreshing, onSelect: onRefresh }] : []),
+          ...(rootPath ? [{ label: openingFolder ? "正在打开文件夹…" : "打开文件夹", icon: FolderOpen, disabled: openingFolder, onSelect: () => void openFolder() }] : []),
           { label: "存储空间", icon: HardDrive, disabled: !workspaceRoot, onSelect: () => setOpen(true) },
         ]} />,
       document.body

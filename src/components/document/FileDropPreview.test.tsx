@@ -70,3 +70,20 @@ it("requires explicit copy-only consent for folders and labels mixed move source
   fireEvent.click(screen.getByRole("button",{name:"确认移入 1 个文件并复制 3 项"}));
   expect(confirm).toHaveBeenCalledWith(expect.anything(),true);
 });
+
+it("explains skipped page resources and leaves unsupported-only plans closable", () => {
+  const cancel = vi.fn();
+  const mixed = { parentIdentity: "p", entries: [entry("site", { directory: true }), entry("site/index.HTML"), entry("site/style.css", { problem: "不支持此文档格式", noDocuments: true })] };
+  const view = render(<FileDropPreview parentLabel="资料" plan={mixed} onCancel={cancel} onRecheck={() => {}} onConfirm={() => {}} />);
+  expect(screen.getByText(/图片、样式等资源不会一起导入/)).toBeVisible();
+  expect(screen.getByText(/跳过 1 项/)).toBeVisible();
+  expect(screen.queryByText(/同名目录/)).toBeNull();
+  const recheck = vi.fn();
+  view.rerender(<FileDropPreview parentLabel="资料" plan={{ parentIdentity: "p", entries: [entry("pictures", { directory: true, problem: "目录内没有可导入的文档", noDocuments: true }), entry("pictures/image.png", { problem: "不支持此文档格式", noDocuments: true })] }} onCancel={cancel} onRecheck={recheck} onConfirm={() => {}} />);
+  expect(screen.getByRole("dialog", { name: "没有可导入的文档" })).toHaveTextContent(/Word.*TXT/);
+  expect(screen.queryByRole("button", { name: "确认复制" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新检查" }));
+  expect(recheck).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(cancel).toHaveBeenCalledOnce();
+});

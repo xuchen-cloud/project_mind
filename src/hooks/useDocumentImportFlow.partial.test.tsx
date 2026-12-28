@@ -56,3 +56,25 @@ it("suppresses callbacks and refresh error feedback when switching during refres
   await act(async () => { reject(new Error("refresh broken")); await pending; });
   expect(onDocumentsImported).not.toHaveBeenCalled(); expect(useFeedbackStore.getState().toasts).toHaveLength(0);
 });
+
+it("imports supported documents and reports skipped images and recovery files", async () => {
+  mocks.import.mockResolvedValue({ id: 1, name: "good.DOCX" });
+  const { result, onDocumentsImported } = setup();
+  await waitFor(() => expect(result.current.projectTagSettingsQuery.isSuccess).toBe(true));
+  await act(async () => { await result.current.requestImportPaths(["C:\\inbox\\good.DOCX", "/inbox/picture.png", "/inbox/Word.asd", "/inbox/~$good.docx"]); });
+  expect(mocks.import).toHaveBeenCalledOnce();
+  expect(mocks.import).toHaveBeenCalledWith(expect.objectContaining({ sourcePath: "C:\\inbox\\good.DOCX" }), expect.anything());
+  expect(onDocumentsImported).toHaveBeenCalledOnce();
+  expect(useFeedbackStore.getState().toasts).toEqual([expect.objectContaining({ title: "已跳过 3 个不支持的文件", detail: expect.stringContaining("保留在原位置") })]);
+});
+it("does not open the tag dialog or submit unsupported clipboard image paths, and can import again", async () => {
+  const { result } = setup();
+  await waitFor(() => expect(result.current.projectTagSettingsQuery.isSuccess).toBe(true));
+  await act(async () => { await result.current.requestImportPaths(["/inbox/picture.png"]); });
+  expect(mocks.import).not.toHaveBeenCalled();
+  expect(result.current.pendingImportPaths).toBeNull();
+  expect(useFeedbackStore.getState().toasts[0]).toMatchObject({ title: "没有可导入的文档", detail: expect.stringContaining("Word、Excel") });
+  mocks.import.mockResolvedValue({ id: 1, name: "good.txt" });
+  await act(async () => { await result.current.requestImportPaths(["/inbox/good.txt"]); });
+  expect(mocks.import).toHaveBeenCalledOnce();
+});

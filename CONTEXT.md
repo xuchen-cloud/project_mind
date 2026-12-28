@@ -122,6 +122,7 @@ _Avoid_：Todo Progress、进展、子项
 
 **File**：
 归属于 Workspace 或一个 Project、被所属工作现场持续管理的外部材料，可以被查找、引用、标记并随内容变化保留版本。Workspace 与 Project 共用文件身份、导入、编辑、版本和引用流程，归属相互隔离。
+[文件管理范围](docs/requirements/file-lifecycle.md)涵盖 Word、Excel、PowerPoint、PDF、HTML、Markdown 和 TXT。网页样式、脚本、图片等关联资源可供当前文档读取，不单独建立 File 或 File Version。
 _Avoid_：Document、附件记录
 
 **Workspace File**：

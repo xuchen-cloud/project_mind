@@ -1,3 +1,4 @@
+import { isProjectDocument, PROJECT_DOCUMENT_FORMATS } from "../lib/project-document";
 import { getErrorMessage } from "../lib/errors";
 import { withWorkspaceBinding } from "../lib/workspace-operation";
 import type { AgentWorkspaceBinding } from "../lib/agent-types";
@@ -101,6 +102,14 @@ export function useDocumentImportFlow({
     async (paths: string[]) => {
       if (!active.current) return [];
       const generation = epoch.current;
+      if (paths.length) {
+        const supported = paths.filter(isProjectDocument);
+        const skipped = paths.filter(path => !isProjectDocument(path));
+        if (skipped.length) pushToast({ tone: "info", title: supported.length ? `已跳过 ${skipped.length} 个不支持的文件` : "没有可导入的文档",
+          detail: `仅支持 ${PROJECT_DOCUMENT_FORMATS}。${skipped.slice(0, 3).map(path => path.split(/[\\/]/).pop()).join("、")}${skipped.length > 3 ? "等文件" : ""}保留在原位置。` });
+        paths = supported;
+        if (!paths.length) return [];
+      }
       let binding: AgentWorkspaceBinding | undefined;
       if (projectId === null || workspaceRoot) {
         const root = workspaceRoot ?? queryClient.getQueryData<WorkspaceStatusSnapshot>(queryKeys.workspaceStatus)?.currentWorkspace?.rootPath;

@@ -15,7 +15,7 @@ use crate::{
         BoundFileCommitStore, FileCommitHost, FileVersionService, FilesystemFileReader,
     },
     models::{
-        DocumentAddVersionInput, DocumentUpdateMetaInput, InternalReferenceResolveInput,
+        DocumentUpdateMetaInput, InternalReferenceResolveInput,
         ProjectCreateInput, TodoCreateInput, TodoScope,
     },
     workspace::{create_workspace, WorkspacePaths},
@@ -180,6 +180,16 @@ fn fixture_scope(workspace: bool) -> Fixture {
         run,
     }
 }
+// Manual edits now reach the version chain through the directory service.
+// To return to identical bytes the user must first save a different revision.
+fn register_manual_edit(db: &Database, f: &Fixture, bytes: &[u8]) {
+    let current = db.document_record(file_id(&f.object).unwrap()).unwrap();
+    fs::write(&current.managed_path, bytes).unwrap();
+    let updated = db.project_file_resolve(&f.object).unwrap();
+    assert_eq!(updated.state, "ready");
+    assert_eq!(i64::from(updated.version_number), current.current_version_number + 1);
+}
+
 fn modify(f: &Fixture) -> OperationEntry {
     modify_text(f, "Before", "Agent after")
 }
@@ -443,11 +453,9 @@ fn creation_group_rejects_manual_metadata_bytes_and_version_without_partial_with
             }
             "bytes" => fs::write(&current.managed_path, b"Manual bytes").unwrap(),
             _ => {
-                db.document_add_version(DocumentAddVersionInput {
-                    document_id: id,
-                    source_path: None,
-                })
-                .unwrap();
+                let same = fs::read(&current.managed_path).unwrap();
+                register_manual_edit(&db, &f, b"Interim manual edit");
+                register_manual_edit(&db, &f, &same);
             }
         }
         let watermark = db.committed_change_watermark().unwrap();
@@ -690,13 +698,7 @@ fn file_group_undo_rejects_external_later_version_metadata_and_omitted_operation
         match reason {
             "external" => fs::write(&current.managed_path, b"External user content").unwrap(),
             "later-version" => {
-                let source = f.store.paths.root_path.join("manual-version.txt");
-                fs::write(&source, b"Later manual version").unwrap();
-                db.document_add_version(DocumentAddVersionInput {
-                    document_id: current.id,
-                    source_path: Some(source.to_string_lossy().into()),
-                })
-                .unwrap();
+                register_manual_edit(&db, &f, b"Later manual version");
             }
             "metadata" => {
                 db.document_update_meta(DocumentUpdateMetaInput {
@@ -792,15 +794,9 @@ fn file_group_undo_replay_keeps_a_later_manual_version_intact() {
     let last = modify_text(&f, "Agent after", "Second result");
     let input = batch(&f, &[&first, &last]);
     let undo = crate::agent::file_undo::undo_file_group(&f.store, &f.request, &input).unwrap();
-    let mut db = open_db(&f);
-    let source = f.store.paths.root_path.join("after-undo-manual.txt");
-    fs::write(&source, b"Later user version").unwrap();
-    let current = db
-        .document_add_version(DocumentAddVersionInput {
-            document_id: file_id(&f.object).unwrap(),
-            source_path: Some(source.to_string_lossy().into()),
-        })
-        .unwrap();
+    let db = open_db(&f);
+    register_manual_edit(&db, &f, b"Later user version");
+    let current = db.document_record(file_id(&f.object).unwrap()).unwrap();
     let watermark = db.committed_change_watermark().unwrap();
     drop(db);
     assert_eq!(
@@ -917,14 +913,12 @@ fn file_undo_rejects_same_bytes_manual_new_version_and_unregistered_external_byt
     for manual in [false, true] {
         let f = fixture();
         let original = modify(&f);
-        let mut db = open_db(&f);
+        let db = open_db(&f);
         let current = db.document_record(file_id(&f.object).unwrap()).unwrap();
         if manual {
-            db.document_add_version(DocumentAddVersionInput {
-                document_id: current.id,
-                source_path: None,
-            })
-            .unwrap();
+            let same = fs::read(&current.managed_path).unwrap();
+            register_manual_edit(&db, &f, b"Interim manual edit");
+            register_manual_edit(&db, &f, &same);
         } else {
             fs::write(&current.managed_path, b"Unregistered external bytes").unwrap();
         }

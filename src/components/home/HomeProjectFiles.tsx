@@ -96,7 +96,7 @@ export function HomeProjectFiles({ filter, activeRelativePath, ...props }: Files
       <LayoutButton variant="layout" size="layout" type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>
         {tree ? <List size={16} /> : <ListTree size={16} />}
       </LayoutButton>
-      <FileStoragePreview workspaceRoot={workspaceRoot} projectId={owner.projectId} navigationBinding={binding}
+      <FileStoragePreview rootPath={owner.rootPath} workspaceRoot={workspaceRoot} projectId={owner.projectId} navigationBinding={binding}
         refreshing={refreshing} onRefresh={() => void manualRefresh()} />
     </>}
     fileContent={tree ? controls => <ProjectDirectoryBrowser binding={binding} fileMenu={controls} documents={controls.documents ?? visibleDocuments} filter={controls.filter ?? filter} activeRelativePath={currentRelative} key={owner.rootPath} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} projectId={owner.projectId} /> : undefined}

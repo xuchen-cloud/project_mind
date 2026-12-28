@@ -88,7 +88,7 @@ export function useDirectoryActions({ projectId, rootPath, workspaceRoot, bindin
     const value = await prepare(path, current);
     if (!current() || !value) return;
     const { target, prepared } = value;
-    const confirmed = await desktopApi.confirm(`将整个文件夹“${path}”及其中所有内容移入系统回收站？\n包括尚未纳管的文件。文件身份与历史记录仍会保留。`, "移入回收站");
+    const confirmed = await desktopApi.confirm(`将整个文件夹“${path}”及其中所有内容移入系统回收站？\n包括未显示的图片、样式等文件。文件身份与历史记录仍会保留。`, "移入回收站");
     if (!current() || !confirmed) return;
     const after = await reprepare(target, prepared);
     if (!current()) return;

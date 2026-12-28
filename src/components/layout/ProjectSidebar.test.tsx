@@ -681,6 +681,20 @@ describe("ProjectSidebar", () => {
     expect(screen.getByLabelText("搜索文件")).toHaveValue("brief");
     expect(useUiStore.getState().projectFileFilters[1]?.tagId).toBe(7);
   });
+it("shows supported legacy documents without exposing their unsupported neighbours", async () => {
+  renderWithProviders(<ProjectSidebar filesOnly resident project={{ id: 1, name: "Alpha", rootPath: "/project" }}
+    documents={[
+      buildDocument({ id: 1, name: "history.DOCX", baseName: "history.DOCX", managedPath: "/workspace/.project-mind/managed/history.DOCX" }),
+      buildDocument({ id: 2, name: "image.png", baseName: "image.png" }),
+      buildDocument({ id: 3, name: "recovery.asd", baseName: "recovery.asd" }),
+      buildDocument({ id: 4, name: "~$history.docx", baseName: "~$history.docx" }),
+    ]} onOpenProject={() => {}} />);
+  expect(screen.getByText("history.DOCX")).toBeVisible();
+  expect(screen.queryByText("image.png")).toBeNull();
+  expect(screen.queryByText("recovery.asd")).toBeNull();
+  expect(screen.queryByText("~$history.docx")).toBeNull();
+});
+
 });
 
 function buildDocument(overrides: Partial<DocumentRecord> = {}): DocumentRecord {

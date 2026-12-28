@@ -209,7 +209,7 @@ impl Database {
                 "Restore intent locations no longer belong to this File",
             ));
         }
-        business_path(
+        visible_path(
             &root,
             &file_versions::relative(&root, &target)?.replace('\\', "/"),
         )?;
@@ -518,6 +518,7 @@ impl Database {
         let current = self
             .directory_baseline(input.object(), input.version(), input.hash())
             .map_err(error)?;
+        require_document(&current.name).map_err(error)?;
         let target = PathBuf::from(&current.managed_path);
         let physical: file_versions::FileIdentity = serde_json::from_str(
             &self

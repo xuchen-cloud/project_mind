@@ -1,6 +1,20 @@
 //! Names reserved by external editors and the OS for transient working files.
 //! Sources and intentional omissions are recorded in the requirement document.
 
+/// Project and workspace Files use the same leaf-name policy. Keep directories
+/// and resources referenced from a document out of this classification.
+pub(crate) fn is_project_document(name: &str) -> bool {
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !name.starts_with('.')
+        && !is_temporary_file_name(name)
+        && matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "docx" | "xlsx" | "pptx" | "pdf" | "html" | "htm" | "md" | "markdown" | "txt"
+        )
+}
+
 pub(crate) fn is_temporary_file_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let extension = lower.rsplit_once('.').map(|(_, extension)| extension);
@@ -29,6 +43,40 @@ pub(crate) fn is_temporary_file_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_scope_uses_only_the_final_extension_and_ignores_office_locks() {
+        for name in [
+            "表.XLSX",
+            "a.PptX",
+            "b.docx",
+            "1.PDF",
+            "a.htm",
+            "a.HTML",
+            "note.md",
+            "x.Markdown",
+            "a.txt",
+        ] {
+            assert!(is_project_document(name), "{name}");
+        }
+        for name in [
+            "~$a.docx",
+            ".hidden.md",
+            ".TXT",
+            "a.doc",
+            "a.ppt",
+            "a.xls",
+            "a.asd",
+            "a.wbk",
+            "b.md.png",
+            "a.css",
+            "a.mdown",
+            "README",
+            "a.txt~",
+        ] {
+            assert!(!is_project_document(name), "{name}");
+        }
+    }
 
     #[test]
     fn temporary_file_patterns_cover_office_editors_and_system_caches() {

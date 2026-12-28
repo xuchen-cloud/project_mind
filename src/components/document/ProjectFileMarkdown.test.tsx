@@ -136,22 +136,24 @@ it('keeps the latest Markdown draft when saving before a version switch fails', 
 it.each(['ready', 'wrong-owner', 'oversize'] as const)('resolves a newly typed Markdown image through the managed File boundary (%s)', async (scenario) => {
     const view = await mount();
     await screen.findByText('原文');
-    const assetObject = { ...object, id: '8', scope: { kind: 'project' as const, projectId: scenario === 'wrong-owner' ? 9 : 2 } };
-    vi.mocked(projectFileApi.resolveRelated).mockResolvedValue({ ...resolved(), object: assetObject, name: 'new.png', relativePath: 'images/new.png', versionNumber: 1, contentHash: 'asset-hash' });
-    vi.mocked(projectFileApi.readBytes).mockResolvedValue({ object: assetObject, versionNumber: 1, contentHash: 'asset-hash', name: 'new.png', mime: 'image/png', byteLength: scenario === 'oversize' ? 4 * 1024 * 1024 + 1 : 1, base64: scenario === 'oversize' ? btoa('\0'.repeat(4 * 1024 * 1024 + 1)) : 'AA==' });
+    vi.mocked(projectFileApi.resolveRelated).mockResolvedValue({
+        parent: scenario === 'wrong-owner' ? { ...object, scope: { kind: 'project', projectId: 9 } } : object,
+        relativePath: 'images/new.png', mime: 'image/png', byteLength: scenario === 'oversize' ? 4 * 1024 * 1024 + 1 : 1,
+        base64: scenario === 'oversize' ? btoa('\0'.repeat(4 * 1024 * 1024 + 1)) : 'AA==',
+    });
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }));
     // Retained drafts remain editable after the original loading signal is aborted.
     view.rerender(view.wrap(false));
     view.rerender(view.wrap());
     fireEvent.click(screen.getByRole('button', { name: '读取新增图片' }));
-    const expected = scenario === 'ready' ? 'data:image/png;base64,AA==' : scenario === 'wrong-owner' ? '关联资源所属项目或版本不符' : '关联资源超过预览字节预算';
+    const expected = scenario === 'ready' ? 'data:image/png;base64,AA==' : scenario === 'wrong-owner' ? '关联资源不属于当前文档' : '关联资源超过预览字节预算';
     await waitFor(() => expect(screen.getByLabelText('关联图片结果')).toHaveTextContent(expected));
     expect(projectFileApi.resolveRelated).toHaveBeenCalledWith(binding, object, 'images/new.png');
     if (scenario === 'ready') {
         fireEvent.click(screen.getByRole('button', { name: '读取新增图片' }));
         await act(async () => { });
         expect(projectFileApi.resolveRelated).toHaveBeenCalledOnce();
-        expect(vi.mocked(projectFileApi.readBytes).mock.calls.filter(([, input]) => input.object.id === '8')).toHaveLength(1);
+        expect(projectFileApi.readBytes).not.toHaveBeenCalled();
     }
     view.unmount();
 });

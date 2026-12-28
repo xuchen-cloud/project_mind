@@ -86,26 +86,8 @@ fn validate_agent_file_name(project_id: Option<i64>, name: &str, binary: bool) -
             c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
         })
         || Path::new(name).components().count() != 1
-        || !(matches!(extension.as_str(), "md" | "txt" | "html" | "htm")
-            || binary
-                && matches!(
-                    extension.as_str(),
-                    "docx"
-                        | "xlsx"
-                        | "pptx"
-                        | "pdf"
-                        | "png"
-                        | "jpg"
-                        | "jpeg"
-                        | "gif"
-                        | "webp"
-                        | "bmp"
-                        | "tif"
-                        | "tiff"
-                        | "svg"
-                        | "heic"
-                        | "avif"
-                ))
+        || !crate::project_file_exclusions::is_project_document(name)
+        || (!binary && !matches!(extension.as_str(), "md" | "markdown" | "txt" | "html" | "htm"))
     {
         return Err(AgentError::new(
             ErrorCode::InvalidArgument,
@@ -1031,6 +1013,9 @@ impl Database {
                 return Ok(ImportOutcome::Agent(previous));
             }
         }
+        if !crate::project_file_exclusions::is_project_document(&name) {
+            bail!("仅支持 Word、Excel、PowerPoint、PDF、HTML、Markdown 和 TXT 文档");
+        }
         let root = if let Some(parent) = parent {
             validate_copy_leaf(&name)?;
             super::file_drop_plan::checked_parent(
@@ -1934,8 +1919,8 @@ mod tests {
             use base64::Engine;
             db.document_import_clipboard_image(crate::models::DocumentImportClipboardImageInput {
                 project_id: Some(project_id),
-                file_name: "capture.png".into(),
-                mime_type: "image/png".into(),
+                file_name: "capture.txt".into(),
+                mime_type: "text/plain".into(),
                 data_base64: base64::engine::general_purpose::STANDARD.encode(BYTES),
                 is_starred: false,
                 tag_ids: None,
@@ -2050,7 +2035,7 @@ mod tests {
                 assert_eq!(db.committed_change_watermark().unwrap(), before + count);
                 let target =
                     std::path::Path::new(&project.root_path).join(if kind == "clipboard" {
-                        "capture.png"
+                        "capture.txt"
                     } else {
                         "source.html"
                     });
@@ -2227,7 +2212,7 @@ mod tests {
         db.directory_schema().unwrap();
         for name in ["capture.tmp", "~$capture.png", "Desktop.ini", ".capture.png"] {
             let input = crate::models::DocumentImportClipboardImageInput {
-                project_id: Some(project.id), file_name: name.into(), mime_type: "image/png".into(),
+                project_id: Some(project.id), file_name: name.into(), mime_type: "text/plain".into(),
                 data_base64: base64::engine::general_purpose::STANDARD.encode(BYTES),
                 is_starred: false, tag_ids: None,
             };
@@ -2240,8 +2225,9 @@ mod tests {
             }
             assert_eq!(db.committed_change_watermark().unwrap(), before);
         }
+        // Exercise the shared clipboard-byte journal using a supported document.
         let file = db.document_import_clipboard_image(crate::models::DocumentImportClipboardImageInput {
-            project_id: Some(project.id), file_name: "capture.png".into(), mime_type: "image/png".into(),
+            project_id: Some(project.id), file_name: "capture.txt".into(), mime_type: "text/plain".into(),
             data_base64: base64::engine::general_purpose::STANDARD.encode(BYTES),
             is_starred: false, tag_ids: None,
         }).unwrap();
@@ -2263,8 +2249,8 @@ mod tests {
             .unwrap();
         let input = crate::models::DocumentImportClipboardImageInput {
             project_id: Some(project.id),
-            file_name: "capture.png".into(),
-            mime_type: "image/png".into(),
+            file_name: "capture.txt".into(),
+            mime_type: "text/plain".into(),
             data_base64: base64::engine::general_purpose::STANDARD.encode(BYTES),
             is_starred: true,
             tag_ids: None,
@@ -2273,7 +2259,7 @@ mod tests {
         db.conn.execute_batch("CREATE TRIGGER fail_import_outbox BEFORE INSERT ON agent_change_log WHEN NEW.operation='file.import' BEGIN SELECT RAISE(ABORT,'disk full'); END;").unwrap();
         assert!(db.document_import_clipboard_image(input.clone()).is_err());
         assert!(!std::path::Path::new(&project.root_path)
-            .join("capture.png")
+            .join("capture.txt")
             .exists());
         let existing = std::path::Path::new(&project.root_path).join("user.html");
         fs::write(&existing, BYTES).unwrap();
@@ -2679,3 +2665,99 @@ mod workspace_scope_tests {
 #[cfg(test)]
 #[path = "file_import_copy_to_tests.rs"]
 mod copy_to_tests;
+
+#[cfg(test)]
+mod document_scope_tests {
+    use super::*;
+    #[test]
+    fn document_import_accepts_all_supported_extensions_and_preserves_originals() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("test.sqlite"), temp.path(), None).unwrap();
+        db.bind_native_workspace("document-import").unwrap();
+        let project = db
+            .project_create(crate::models::ProjectCreateInput {
+                name: "Documents".into(),
+                summary: None,
+                status: None,
+            })
+            .unwrap();
+        for name in [
+            "file.DOCX",
+            "file.XLSX",
+            "file.PPTX",
+            "file.PDF",
+            "file.HTML",
+            "file.HTM",
+            "file.MD",
+            "file.Markdown",
+            "file.TXT",
+        ] {
+            let source = temp.path().join(name);
+            fs::write(&source, b"original").unwrap();
+            let file = db
+                .document_import(DocumentImportInput {
+                    project_id: Some(project.id),
+                    source_path: source.to_string_lossy().into(),
+                    is_starred: false,
+                    tag_ids: None,
+                })
+                .unwrap();
+            assert_eq!(file.current_version_number, 1);
+            assert_eq!(fs::read(&source).unwrap(), b"original");
+            assert_eq!(fs::read(file.managed_path).unwrap(), b"original");
+        }
+    }
+
+    #[test]
+    fn imports_reject_other_file_types_without_copies_or_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("test.sqlite"), temp.path(), None).unwrap();
+        db.bind_native_workspace("document-import").unwrap();
+        let project = db
+            .project_create(crate::models::ProjectCreateInput {
+                name: "Documents".into(),
+                summary: None,
+                status: None,
+            })
+            .unwrap();
+        for name in [
+            "image.png",
+            "backup.asd",
+            "backup.wbk",
+            "data.json",
+            "archive.zip",
+            "old.doc",
+        ] {
+            let source = temp.path().join(name);
+            fs::write(&source, b"original").unwrap();
+            assert!(
+                db.document_import(DocumentImportInput {
+                    project_id: Some(project.id),
+                    source_path: source.to_string_lossy().into(),
+                    is_starred: false,
+                    tag_ids: None
+                })
+                .is_err(),
+                "{name}"
+            );
+            assert_eq!(fs::read(source).unwrap(), b"original");
+            assert!(!Path::new(&project.root_path).join(name).exists());
+        }
+        let input = DocumentImportClipboardImageInput {
+            project_id: Some(project.id),
+            file_name: "capture.png".into(),
+            mime_type: "image/png".into(),
+            data_base64: STANDARD.encode(b"image"),
+            is_starred: false,
+            tag_ids: None,
+        };
+        assert!(db.document_import_clipboard_image(input).is_err());
+        assert!(!Path::new(&project.root_path).join("capture.png").exists());
+        assert_eq!(
+            db.conn
+                .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

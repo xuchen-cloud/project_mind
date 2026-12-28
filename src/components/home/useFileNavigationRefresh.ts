@@ -1,3 +1,4 @@
+import { isProjectDocument } from "../../lib/project-document";
 import { projectFileApi } from "../../services/projectFileApi";
 import { directoryQueryRelativePath, matchesDirectoryQueryBinding } from "../../lib/project-directory-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ export function useFileNavigationRefresh({ projectId, rootPath, workspaceRoot, e
   projectId: number | null; rootPath: string; workspaceRoot?: string; enabled: boolean;
   documents: ProjectSidebarDocumentItem[];
 }) {
+  documents = documents.filter(item => isProjectDocument(item.name));
   const client = useQueryClient();
   const scope = JSON.stringify([workspaceRoot, rootPath, projectId]);
   const generation = useRef(0);

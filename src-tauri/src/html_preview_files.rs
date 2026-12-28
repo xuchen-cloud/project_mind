@@ -78,17 +78,7 @@ impl PreparedFile {
         {
             bail!("资源超出网页目录");
         }
-        if related.state != "ready" {
-            bail!("网页资源尚不可用");
-        }
-        let bytes = db.project_file_read_bytes(&FileBytesInput {
-            object: related.object,
-            version_number: related.version_number,
-            expected_content_hash: related
-                .content_hash
-                .ok_or_else(|| anyhow::anyhow!("网页资源没有完整版本"))?,
-        })?;
-        Ok((bytes.mime, STANDARD.decode(bytes.base64)?))
+        Ok((related.mime, STANDARD.decode(related.base64)?))
     }
 }
 
@@ -130,11 +120,17 @@ mod tests {
     }
     #[test]
     fn html_site_reads_original_script_and_relative_project_file() {
-        let (_root, db, project, _path) = fixture();
+        let (_root, db, project, path) = fixture();
         let site = PreparedFile::read(&db, input(&db, project), false).unwrap();
         assert_eq!(site.bytes, b"<script src='app.js'></script>");
         let (mime, bytes) = site.read_related(&db, "app.js").unwrap();
         assert!(mime.contains("javascript"));
+        fs::write(path.join("网页 空格/main.css"), b"body{color:blue}").unwrap();
+        let (style_mime, css) = site.read_related(&db, "main.css").unwrap();
+        assert_eq!(style_mime, "text/css");
+        assert_eq!(css, b"body{color:blue}");
+        let conn = rusqlite::Connection::open(_root.path().join("test.sqlite")).unwrap();
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM documents", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(bytes, b"document.title = 'working'");
     }
     #[test]

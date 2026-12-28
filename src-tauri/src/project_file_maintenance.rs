@@ -129,7 +129,14 @@ impl Pending {
                 }
                 if !self.directory_full_scope {
                     let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
-                    self.directory_paths.insert(parent.to_owned());
+                    // A document can make every formerly empty ancestor
+                    // visible, or remove the last document from that branch.
+                    let mut ancestor = parent;
+                    loop {
+                        self.directory_paths.insert(ancestor.to_owned());
+                        if ancestor.is_empty() { break; }
+                        ancestor = ancestor.rsplit_once('/').map_or("", |(parent, _)| parent);
+                    }
                     // Entry additions/removals/renames may affect an expanded
                     // directory itself as well as its parent's child listing.
                     if path.is_dir() || matches!(event.kind,
@@ -339,7 +346,18 @@ fn business_event(root: &Path, event: &Event) -> bool {
             Err(_) => return true,
             Ok(false) => {}
         }
-        if (relative.as_os_str().is_empty() || path.is_dir())
+        let is_directory = path.is_dir();
+        let explicitly_file = matches!(event.kind,
+            EventKind::Create(notify::event::CreateKind::File)
+                | EventKind::Remove(notify::event::RemoveKind::File));
+        if !relative.as_os_str().is_empty() && !is_directory
+            && (explicitly_file || path.is_file())
+            && !path.file_name().and_then(|name| name.to_str())
+                .is_some_and(crate::project_file_exclusions::is_project_document)
+        {
+            return false;
+        }
+        if (relative.as_os_str().is_empty() || is_directory)
             && matches!(
                 event.kind,
                 EventKind::Modify(
@@ -1101,7 +1119,7 @@ mod tests {
         assert!(!pending.full_scan);
         assert!(pending.directory_dirty, "empty directory changes must invalidate the UI too");
         assert_eq!(pending.paths.len(), 1);
-        assert_eq!(pending.directory_paths, HashSet::from(["copied".to_string()]));
+        assert_eq!(pending.directory_paths, HashSet::from(["".to_string(), "copied".to_string()]));
         let directory = Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.path().join("copied"));
         pending.record_event(root.path(), &directory);
         assert_eq!(pending.paths.keys().collect::<Vec<_>>(), ["copied"]);
@@ -1126,12 +1144,12 @@ mod tests {
             let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content))).add_path(root.path().join(path));
             pending.record_event(root.path(), &event);
         }
-        assert_eq!(pending.directory_paths, HashSet::from(["a/nested".to_string(), "b".to_string()]));
+        assert_eq!(pending.directory_paths, HashSet::from(["".to_string(), "a".to_string(), "a/nested".to_string(), "b".to_string()]));
         assert!(!pending.directory_full_scope);
         let mut notices = HashMap::new();
         merge_directory_notice(&mut notices, Some(7), Some(pending.directory_paths));
         merge_directory_notice(&mut notices, Some(7), Some(HashSet::from(["a/nested".into(), "c".into()])));
-        assert_eq!(notices[&Some(7)].as_ref().unwrap().len(), 3);
+        assert_eq!(notices[&Some(7)].as_ref().unwrap().len(), 5);
         merge_directory_notice(&mut notices, Some(7), Some((0..257).map(|i| format!("wide-{i}")).collect()));
         assert!(notices[&Some(7)].is_none());
         merge_directory_notice(&mut notices, Some(7), Some(HashSet::from(["later".into()])));
@@ -1484,6 +1502,46 @@ mod tests {
         assert_eq!(removed.current_version_number, 1);
     }
 
+    #[test]
+    fn supported_document_events_invalidate_ancestors_and_skip_resources() {
+        use notify::event::{CreateKind, DataChange, RemoveKind, RenameMode};
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("a/nested")).unwrap();
+        for name in ["image.png", "styles.css", "archive.zip", "recovery.asd"] {
+            let path = root.path().join(name);
+            fs::write(&path, b"resource").unwrap();
+            assert!(!business_event(
+                root.path(),
+                &Event::new(EventKind::Create(CreateKind::File)).add_path(path.clone())
+            ));
+            fs::remove_file(&path).unwrap();
+            assert!(!business_event(
+                root.path(),
+                &Event::new(EventKind::Remove(RemoveKind::File)).add_path(path)
+            ));
+        }
+        let document = root.path().join("a/nested/document.md");
+        fs::write(&document, b"document").unwrap();
+        let mut pending = Pending::default();
+        assert!(pending.record_event(
+            root.path(),
+            &Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
+                .add_path(document)
+        ));
+        assert_eq!(
+            pending.directory_paths,
+            HashSet::from(["".into(), "a".into(), "a/nested".into()])
+        );
+        let old = root.path().join("a");
+        let new = root.path().join("renamed");
+        fs::rename(&old, &new).unwrap();
+        let rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(old)
+            .add_path(new);
+        assert!(pending.record_event(root.path(), &rename));
+        assert!(pending.directory_paths.contains("renamed"));
+        assert!(pending.directory_paths.contains("a"));
+    }
     #[test]
     fn business_event_preserves_real_temporary_named_directories() {
         let root = tempfile::tempdir().unwrap();

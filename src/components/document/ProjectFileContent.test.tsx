@@ -1017,14 +1017,13 @@ const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/
 function relatedFixture(rootText: string, rootName: string, rootMime: string, format: 'markdown' | 'html') {
   vi.mocked(projectFileApi.resolve).mockResolvedValue({object,name:rootName,relativePath:rootName,versionNumber:2,contentHash:'hash2',state:'ready',reason:null});
   if(format==='markdown')vi.mocked(fileWorkingApi.open).mockResolvedValue({...workingStatus(),sessionId:'session',name:rootName,base64:btoa(unescape(encodeURIComponent(rootText))),format,model:null});
-  const imageObject = { ...object, id: '8' }; const styleObject = { ...object, id: '9' };
-  vi.mocked(projectFileApi.resolveRelated).mockImplementation(async (_, _object, relativePath) => ({ object: relativePath.endsWith('.css') ? styleObject : imageObject, versionNumber: 3, contentHash: 'asset3', relativePath, state: 'ready', reason: null, name: relativePath, mime: relativePath.endsWith('.css') ? 'text/css' : 'image/png' }));
-  vi.mocked(projectFileApi.readBytes).mockImplementation(async (_, request) => {
-    const isRoot = request.object.id === '7';
-    const base64 = isRoot ? btoa(rootText) : request.object.id === '9' ? btoa('h1{color:red}') : pngBase64;
-    return { object: request.object, versionNumber: request.versionNumber, contentHash: request.expectedContentHash,
-      name: isRoot ? rootName : request.object.id === '9' ? 'style.css' : 'a.png', mime: isRoot ? rootMime : request.object.id === '9' ? 'text/css' : 'image/png', base64, byteLength: atob(base64).length };
-  });
+  vi.mocked(projectFileApi.resolveRelated).mockImplementation(async (_, parent, relativePath) => ({
+    parent, relativePath, mime: 'image/png', base64: pngBase64, byteLength: atob(pngBase64).length,
+  }));
+  vi.mocked(projectFileApi.readBytes).mockImplementation(async (_, request) => ({
+    object: request.object, versionNumber: request.versionNumber, contentHash: request.expectedContentHash,
+    name: rootName, mime: rootMime, base64: btoa(rootText), byteLength: rootText.length,
+  }));
   vi.mocked(fileDocumentApi.sourceRead).mockImplementation(async (_, request) => source(request.versionNumber, rootText, rootName, format));
 }
 it('loads current Markdown relative and reference images only through bound same-Project File resolution', async () => {
@@ -1035,7 +1034,7 @@ it('loads current Markdown relative and reference images only through bound same
   await waitFor(() => expect(rendered.container.querySelectorAll('img[src^="data:image/png"]')).toHaveLength(2));
   expect(projectFileApi.resolveRelated).toHaveBeenCalledOnce();
   expect(projectFileApi.resolveRelated).toHaveBeenCalledWith(binding, object, 'images/a.png');
-  expect(projectFileApi.readBytes).toHaveBeenLastCalledWith(binding, expect.objectContaining({ object: { ...object, id: '8' }, versionNumber: 3, expectedContentHash: 'asset3' }));
+  expect(projectFileApi.readBytes).not.toHaveBeenCalled();
 });
 it('does not mix current images into historical Markdown when dependent snapshots are unavailable', async () => {
   relatedFixture('![image](images/a.png)', 'sample.md', 'text/markdown', 'markdown');
@@ -1094,13 +1093,15 @@ it('shows ambiguity reason in latest and keeps retained history readable even wh
   await chooseVersion(1);
   await screen.findByText('version1');
 });
-it('refreshes current related resources on committed dependency changes and releases its subscription when hidden', async () => {
+it('refreshes linked images on demand without versioning assets or following unrelated version events', async () => {
   relatedFixture('![image](images/a.png)', 'sample.md', 'text/markdown', 'markdown');
   const rendered = view();
-  await waitFor(() => expect(rendered.container.querySelector('img')).not.toBeNull());
+  await waitFor(() => expect(rendered.container.querySelector('img[src^="data:image/png"]')).not.toBeNull());
   rendered.client.setQueryData(['documentVersions', 8], {});
   vi.mocked(projectFileApi.resolveRelated).mockClear();
   await act(async () => rendered.client.invalidateQueries({ queryKey: ['documentVersions', 8] }));
+  expect(projectFileApi.resolveRelated).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
   await waitFor(() => expect(projectFileApi.resolveRelated).toHaveBeenCalledOnce());
   rendered.rerender(rendered.wrap({ ...input, visible: false }));
   vi.mocked(projectFileApi.resolveRelated).mockClear();
@@ -1472,7 +1473,7 @@ it('does not continue image reads after its Markdown document has unmounted', as
   await screen.findByRole('heading', { name: 'Leaving', exact: true }, { timeout: 5000 });
   await waitFor(() => expect(projectFileApi.resolveRelated).toHaveBeenCalledOnce());
   rendered.unmount();
-  await act(async () => finish({ object: { ...object, id: '8' }, versionNumber: 3, contentHash: 'asset3', relativePath: 'images/a.png', state: 'ready', reason: null, name: 'a.png', mime: 'image/png' }));
+  await act(async () => finish({ parent: object, relativePath: 'images/a.png', mime: 'image/png', byteLength: 1, base64: 'AA==' }));
   expect(projectFileApi.readBytes).not.toHaveBeenCalled();
 });
 

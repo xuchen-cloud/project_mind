@@ -77,7 +77,9 @@ export function useNavigationTrash({ workspaceRoot, rootPath, projectId, binding
           if (!current() || !value) return;
           prepared.push({ item, value });
         }
-        const confirmed = await desktopApi.confirm(`将所选的 ${items.length} 项移入系统回收站？\n选中文件夹包含其中所有内容，包括尚未纳管的文件。文件身份、历史和恢复资料会保留。`, "删除所选项目");
+        const folderWarning = items.some(item => item.kind === "directory")
+          ? "选中文件夹包含其中所有内容，包括未显示的图片、样式等文件。" : "";
+        const confirmed = await desktopApi.confirm(`将所选的 ${items.length} 项移入系统回收站？\n${folderWarning}文件身份、历史和恢复资料会保留。`, "删除所选项目");
         if (!current() || !confirmed) return;
         // A changed member/type/session aborts before the first mutation. Each
         // native commit then performs its own final identity/CAS checks.

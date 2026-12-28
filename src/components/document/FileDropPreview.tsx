@@ -1,7 +1,8 @@
 import { Button as ChromeButton } from "../../ui/shadcn/button";
+import { PROJECT_DOCUMENT_FORMATS } from "../../lib/project-document";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { FileDropPlan } from "../../services/fileDropPlanApi";
-import { Dialog } from "../../ui/components";
+import { Button, Dialog } from "../../ui/components";
 import { HomeSidebarList } from "../home/HomeSidebarList";
 import "./file-drop-preview.css";
 
@@ -29,6 +30,15 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
     if (selection.issue !== undefined) viewport.current?.querySelector<HTMLElement>(`[data-preview-index="${selection.issue}"]`)?.focus();
   }, [page, selection.issue, plan]);
   const entries = plan?.entries ?? [];
+  if (!error && entries.length > 0 && entries.every(entry => entry.noDocuments)) {
+    return <Dialog open title="没有可导入的文档" onClose={onCancel}
+      footer={<>
+        <Button data-file-drop-block onClick={onRecheck}>重新检查</Button>
+        <Button variant="primary" data-file-drop-block onClick={onCancel}>关闭</Button>
+      </>}>
+      <p data-file-drop-block>仅支持 {PROJECT_DOCUMENT_FORMATS}。原文件都保留在原处。</p>
+    </Dialog>;
+  }
   const effective: Record<number, Choice> = {};
   const destinations: string[] = [];
   const controlled: boolean[] = [];
@@ -57,6 +67,8 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
       stack.push({ source, relative: entry.relativePath, destination, skip: effective[index] === "skip", controlsChildren: controlled[index] || !!entry.conflict || effective[index] === "skip" });
     }
   }
+  const resourceNotice = hasDirectory && entries.some(entry => !entry.directory && /\.(?:html?|md|markdown)$/i.test(entry.relativePath) && entry.problem === null)
+    && entries.some(entry => !entry.directory && entry.noDocuments);
   const executable = entries.length - skipped;
   const updates = Object.values(effective).filter(choice => choice === "update").length;
   const eligible = entries.filter((entry,index) => effective[index] !== "skip" && entry.canMove && entry.moveProof && !entry.directory).length;
@@ -81,7 +93,8 @@ export function FileDropPreview({ parentLabel, plan, error, onCancel, onRecheck,
       {move && plan && eligible < executable ? <p>目录、目录内文件和无法安全回收的来源只可复制。{!eligible ? "请改为仅复制，或取消后重新选择文件。" : ""}</p> : null}
       {!plan && !error ? <p role="status">正在检查目录与同名文件…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
-      {plan ? <><p>总计 {entries.length} 项 · 跳过 {skipped} 项 · 新增 {executable - updates} 项{updates ? ` · 更新 ${updates} 个文件，保留原版本` : ""}</p>{hasDirectory ? <p>同名目录整棵改名保留两份，不合并。子项随父目录处理。</p> : null}
+      {resourceNotice ? <p>图片、样式等资源不会一起导入。需要保持页面完整时，请在系统文件夹中复制完整目录。</p> : null}
+      {plan ? <><p>总计 {entries.length} 项 · 跳过 {skipped} 项 · 新增 {executable - updates} 项{updates ? ` · 更新 ${updates} 个文件，保留原版本` : ""}</p>{entries.some(entry => entry.directory && entry.conflict && !entry.problem) ? <p>选择保留两份时，整个文件夹会自动改名。</p> : null}
       {pageCount > 1 ? <nav className="file-drop-preview__pages" aria-label="预检分页"><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</ChromeButton><span>第 {page + 1} / {pageCount} 页</span><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>下一页</ChromeButton><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={!issues.length} onClick={nextIssue}>定位下个问题或同名项</ChromeButton></nav> : null}
       <div ref={viewport} className="file-drop-preview__viewport"><HomeSidebarList key={page} label="复制预检项目">
         <ol>{visible.map((entry, offset) => {

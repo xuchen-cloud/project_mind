@@ -1054,21 +1054,21 @@ fn imported_file_location_changed_before_first_snapshot_keeps_registered_head() 
 #[test]
 fn directory_file_register_is_idempotent_keeps_location_and_reads_binary_snapshot() {
     let (_root, db, project, path) = fixture();
-    fs::write(path.join("data.bin"), [0, 255, 128, 42]).unwrap();
+    fs::write(path.join("data.txt"), [0, 255, 128, 42]).unwrap();
     let first = db
-        .project_file_register("wp1-workspace", project, "data.bin")
+        .project_file_register("wp1-workspace", project, "data.txt")
         .unwrap();
     assert_eq!(first.state, "ready");
     assert_eq!(bytes(&db, &first), [0, 255, 128, 42]);
     let repeated = db
-        .project_file_register("wp1-workspace", project, "data.bin")
+        .project_file_register("wp1-workspace", project, "data.txt")
         .unwrap();
     assert_eq!(first.object, repeated.object);
     assert_eq!(repeated.version_number, 1);
-    assert_eq!(fs::read(path.join("data.bin")).unwrap(), [0, 255, 128, 42]);
-    fs::write(path.join("copy.bin"), [0, 255, 128, 42]).unwrap();
+    assert_eq!(fs::read(path.join("data.txt")).unwrap(), [0, 255, 128, 42]);
+    fs::write(path.join("copy.txt"), [0, 255, 128, 42]).unwrap();
     let copy = db
-        .project_file_register("wp1-workspace", project, "copy.bin")
+        .project_file_register("wp1-workspace", project, "copy.txt")
         .unwrap();
     assert_ne!(copy.object, first.object);
 }
@@ -1222,10 +1222,11 @@ fn directory_file_scan_is_resumable_reports_exclusions_errors_and_cancellation()
     fs::create_dir(path.join(".project-mind")).unwrap();
     fs::write(path.join(".project-mind/secret"), b"private").unwrap();
     fs::create_dir(path.join("sub")).unwrap();
-    fs::write(path.join("a.bin"), [0, 255]).unwrap();
+    fs::write(path.join("a.txt"), [0, 255]).unwrap();
     fs::write(path.join("sub/z.unknown"), b"unsupported preview").unwrap();
+    fs::write(path.join("sub/z.md"), b"retained document").unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(path.join("a.bin"), path.join("alias")).unwrap();
+    std::os::unix::fs::symlink(path.join("a.txt"), path.join("alias")).unwrap();
     let page = db
         .project_file_scan("wp1-workspace", project, None, 1, false)
         .unwrap();
@@ -1255,7 +1256,8 @@ fn directory_file_scan_is_resumable_reports_exclusions_errors_and_cancellation()
         .unwrap();
     assert!(next.complete);
     assert_eq!(next.files.len(), 1);
-    assert_eq!(next.files[0].relative_path, "sub/z.unknown");
+    assert_eq!(next.files[0].relative_path, "sub/z.md");
+    assert!(next.excluded.iter().any(|e| e.relative_path == "sub/z.unknown" && e.reason == "unsupported"));
     #[cfg(unix)]
     assert!(next.excluded.iter().any(|e| e.reason == "symlink"));
     let repeated = db
@@ -1274,23 +1276,23 @@ fn directory_file_scan_is_resumable_reports_exclusions_errors_and_cancellation()
 #[test]
 fn directory_file_budgets_preserve_identity_without_faking_initial_versions() {
     let (_root, db, project, path) = fixture();
-    let huge = fs::File::create(path.join("huge.bin")).unwrap();
+    let huge = fs::File::create(path.join("huge.txt")).unwrap();
     huge.set_len(crate::file_text_patch::MAX_FILE_BYTES as u64 + 1)
         .unwrap();
     let unavailable = db
-        .project_file_register("wp1-workspace", project, "huge.bin")
+        .project_file_register("wp1-workspace", project, "huge.txt")
         .unwrap();
     assert_eq!(unavailable.state, "unavailable");
     assert_eq!(unavailable.version_number, 0);
     assert_eq!(unavailable.content_hash, None);
     let repeated = db
-        .project_file_register("wp1-workspace", project, "huge.bin")
+        .project_file_register("wp1-workspace", project, "huge.txt")
         .unwrap();
     assert_eq!(repeated.object, unavailable.object);
-    let large = fs::File::create(path.join("large.bin")).unwrap();
+    let large = fs::File::create(path.join("large.txt")).unwrap();
     large.set_len(10 * 1024 * 1024 + 1).unwrap();
     let registered = db
-        .project_file_register("wp1-workspace", project, "large.bin")
+        .project_file_register("wp1-workspace", project, "large.txt")
         .unwrap();
     assert_eq!(registered.state, "ready");
     assert_eq!(registered.version_number, 1);
@@ -1338,9 +1340,9 @@ fn directory_file_existing_metadata_rename_preserves_history_and_applies_tags_at
 #[test]
 fn directory_file_fixed_bytes_reject_forged_owner_hash_and_missing_snapshot() {
     let (_root, mut db, project, path) = fixture();
-    fs::write(path.join("owned.bin"), [1, 2, 3]).unwrap();
+    fs::write(path.join("owned.txt"), [1, 2, 3]).unwrap();
     let file = db
-        .project_file_register("wp1-workspace", project, "owned.bin")
+        .project_file_register("wp1-workspace", project, "owned.txt")
         .unwrap();
     let read = |object: ObjectRef, hash: String| FileBytesInput {
         object,
@@ -1401,29 +1403,29 @@ fn directory_file_fixed_bytes_reject_forged_owner_hash_and_missing_snapshot() {
         .code,
         "snapshot_missing"
     );
-    assert!(path.join("owned.bin").exists());
+    assert!(path.join("owned.txt").exists());
 }
 #[test]
 fn directory_file_external_move_is_ambiguous_and_crossproject_physical_ownership_is_rejected() {
     let (_root, db, project, path) = fixture();
-    fs::write(path.join("old.bin"), b"same").unwrap();
+    fs::write(path.join("old.txt"), b"same").unwrap();
     let file = db
-        .project_file_register("wp1-workspace", project, "old.bin")
+        .project_file_register("wp1-workspace", project, "old.txt")
         .unwrap();
-    fs::rename(path.join("old.bin"), path.join("external.bin")).unwrap();
+    fs::rename(path.join("old.txt"), path.join("external.txt")).unwrap();
     assert_eq!(
         db.project_file_resolve(&file.object).unwrap().state,
         "missing"
     );
     let candidate = db
-        .project_file_register("wp1-workspace", project, "external.bin")
+        .project_file_register("wp1-workspace", project, "external.txt")
         .unwrap();
     assert_eq!(candidate.object, file.object);
     assert_eq!(candidate.state, "ambiguous");
     let confirmed = db
         .project_file_reconcile(
             &file.object,
-            "external.bin",
+            "external.txt",
             1,
             file.content_hash.as_deref(),
             "location",
@@ -1438,12 +1440,12 @@ fn directory_file_external_move_is_ambiguous_and_crossproject_physical_ownership
         })
         .unwrap();
     fs::hard_link(
-        path.join("external.bin"),
-        Path::new(&other.root_path).join("alias.bin"),
+        path.join("external.txt"),
+        Path::new(&other.root_path).join("alias.txt"),
     )
     .unwrap();
     let error = db
-        .project_file_register("wp1-workspace", other.id, "alias.bin")
+        .project_file_register("wp1-workspace", other.id, "alias.txt")
         .unwrap_err();
     assert_eq!(
         FileServiceError::from_error(error).code,
@@ -1457,7 +1459,7 @@ fn directory_file_external_move_is_ambiguous_and_crossproject_physical_ownership
         .unwrap();
     assert_eq!(
         FileServiceError::from_error(
-            db.project_file_register("wp1-workspace", project, "external.bin")
+            db.project_file_register("wp1-workspace", project, "external.txt")
                 .unwrap_err()
         )
         .code,
@@ -1479,7 +1481,17 @@ fn directory_file_related_resources_resolve_from_actual_parent_with_bound_projec
         .project_file_resolve_related(&file.object, "../images/pic.png?raw=1#anchor")
         .unwrap();
     assert_eq!(resource.relative_path, "images/pic.png");
-    assert_eq!(bytes(&db, &resource), [0, 255, 4]);
+    assert_eq!(resource.parent, file.object);
+    assert_eq!(resource.base64, "AP8E");
+    assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM documents", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    fs::write(path.join("images/pic.png"), b"changed").unwrap();
+    assert_eq!(db.project_file_resolve_related(&file.object, "../images/pic.png").unwrap().byte_length, 7);
+    assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM document_versions", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    for name in ["docs/page.html", "docs/plain.txt"] {
+        fs::write(path.join(name), b"document").unwrap();
+        let other = db.project_file_register("wp1-workspace", project, name).unwrap();
+        assert!(db.project_file_resolve_related(&other.object, "../images/pic.png").is_err());
+    }
     for reference in [
         "../../outside",
         "https://example.com/a",
@@ -1573,9 +1585,9 @@ fn directory_file_model_source_ref_matches_actual_fixed_history_and_enforces_sou
 #[test]
 fn directory_file_delete_unmanages_without_deleting_user_live_bytes_or_snapshots() {
     let (_root, mut db, project, path) = fixture();
-    fs::write(path.join("keep.bin"), b"user-owned").unwrap();
+    fs::write(path.join("keep.txt"), b"user-owned").unwrap();
     let file = db
-        .project_file_register("wp1-workspace", project, "keep.bin")
+        .project_file_register("wp1-workspace", project, "keep.txt")
         .unwrap();
     let versions = db
         .document_list_versions(crate::models::DocumentListVersionsInput {
@@ -1586,7 +1598,7 @@ fn directory_file_delete_unmanages_without_deleting_user_live_bytes_or_snapshots
         document_id: file.object.id.parse().unwrap(),
     })
     .unwrap();
-    assert_eq!(fs::read(path.join("keep.bin")).unwrap(), b"user-owned");
+    assert_eq!(fs::read(path.join("keep.txt")).unwrap(), b"user-owned");
     assert_eq!(fs::read(&versions[0].managed_path).unwrap(), b"user-owned");
     assert!(db.project_file_resolve(&file.object).is_err());
 }
@@ -1636,11 +1648,11 @@ fn restore_request(project: i64) -> crate::agent::access::RequestContext {
 #[test]
 fn directory_file_restore_a15_creates_new_head_at_original_location_and_keeps_immutable_history() {
     let (_root, mut db, project, path) = fixture();
-    fs::write(path.join("live.bin"), [0, 255, 1]).unwrap();
+    fs::write(path.join("live.txt"), [0, 255, 1]).unwrap();
     let first = db
-        .project_file_register("wp1-workspace", project, "live.bin")
+        .project_file_register("wp1-workspace", project, "live.txt")
         .unwrap();
-    fs::write(path.join("live.bin"), [2, 128, 0]).unwrap();
+    fs::write(path.join("live.txt"), [2, 128, 0]).unwrap();
     let second = db.project_file_resolve(&first.object).unwrap();
     let id = first.object.id.parse().unwrap();
     let before = db
@@ -1669,10 +1681,10 @@ fn directory_file_restore_a15_creates_new_head_at_original_location_and_keeps_im
         )
         .unwrap();
     assert_eq!(result.receipt.version_number, 3);
-    assert_eq!(fs::read(path.join("live.bin")).unwrap(), [0, 255, 1]);
+    assert_eq!(fs::read(path.join("live.txt")).unwrap(), [0, 255, 1]);
     let latest = db.project_file_resolve(&first.object).unwrap();
     assert_eq!(latest.object, first.object);
-    assert_eq!(latest.relative_path, "live.bin");
+    assert_eq!(latest.relative_path, "live.txt");
     assert_eq!(latest.version_number, 3);
     assert_eq!(bytes(&db, &first), [0, 255, 1]);
     assert_eq!(bytes(&db, &second), [2, 128, 0]);
@@ -1707,17 +1719,17 @@ fn directory_file_restore_a15_creates_new_head_at_original_location_and_keeps_im
 #[test]
 fn directory_file_same_bytes_replacement_keeps_registered_snapshot_path() {
     let (_root, mut db, project, path) = fixture();
-    fs::write(path.join("live.bin"), b"same").unwrap();
+    fs::write(path.join("live.txt"), b"same").unwrap();
     let first = db
-        .project_file_register("wp1-workspace", project, "live.bin")
+        .project_file_register("wp1-workspace", project, "live.txt")
         .unwrap();
     let before = db
         .document_list_versions(crate::models::DocumentListVersionsInput {
             document_id: first.object.id.parse().unwrap(),
         })
         .unwrap();
-    fs::write(path.join("atomic.bin"), b"same").unwrap();
-    fs::rename(path.join("atomic.bin"), path.join("live.bin")).unwrap();
+    fs::write(path.join("atomic.txt"), b"same").unwrap();
+    fs::rename(path.join("atomic.txt"), path.join("live.txt")).unwrap();
     let snapshot_dir = db
         .document_record(first.object.id.parse().unwrap())
         .unwrap()
@@ -1746,7 +1758,7 @@ fn directory_file_same_bytes_replacement_keeps_registered_snapshot_path() {
         .unwrap();
     assert_eq!(
         physical,
-        serde_json::to_string(&file_versions::path_identity(&path.join("live.bin")).unwrap())
+        serde_json::to_string(&file_versions::path_identity(&path.join("live.txt")).unwrap())
             .unwrap()
     );
     assert_eq!(bytes(&db, &first), b"same");
@@ -1761,22 +1773,22 @@ fn directory_file_same_bytes_replacement_keeps_registered_snapshot_path() {
 #[test]
 fn directory_file_open_local_uses_only_ready_live_file_and_ignores_preview_budget() {
     let (_root, db, project, path) = fixture();
-    fs::File::create(path.join("large.unknown"))
+    fs::File::create(path.join("large.docx"))
         .unwrap()
         .set_len(10 * 1024 * 1024 + 1)
         .unwrap();
     let file = db
-        .project_file_register("wp1-workspace", project, "large.unknown")
+        .project_file_register("wp1-workspace", project, "large.docx")
         .unwrap();
     db.project_file_open_local_with(&file.object, |actual| {
-        assert_eq!(actual, path.join("large.unknown"));
+        assert_eq!(actual, path.join("large.docx"));
         Ok(())
     })
     .unwrap();
     fs::write(path.join("replacement"), b"foreign").unwrap();
-    fs::rename(path.join("replacement"), path.join("large.unknown")).unwrap();
+    fs::rename(path.join("replacement"), path.join("large.docx")).unwrap();
     db.project_file_open_local_with(&file.object, |actual| {
-        assert_eq!(actual, path.join("large.unknown"));
+        assert_eq!(actual, path.join("large.docx"));
         assert_eq!(fs::read(actual).unwrap(), b"foreign");
         Ok(())
     })
@@ -1787,7 +1799,7 @@ fn directory_file_open_local_uses_only_ready_live_file_and_ignores_preview_budge
             .version_number,
         2
     );
-    fs::remove_file(path.join("large.unknown")).unwrap();
+    fs::remove_file(path.join("large.docx")).unwrap();
     assert!(db
         .project_file_open_local_with(&file.object, |_| panic!(
             "history must not replace missing live file"
@@ -1865,7 +1877,7 @@ fn directory_file_restore_failed_sql_commit_restores_original_live_and_can_retry
 #[test]
 fn directory_file_concurrent_registration_keeps_one_identity() {
     let (root, db, project, path) = fixture();
-    fs::write(path.join("same.bin"), b"identity").unwrap();
+    fs::write(path.join("same.txt"), b"identity").unwrap();
     drop(db);
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
     let workers: Vec<_> = (0..2)
@@ -1877,7 +1889,7 @@ fn directory_file_concurrent_registration_keeps_one_identity() {
             db.bind_native_workspace("wp1-workspace").unwrap();
             std::thread::spawn(move || {
                 barrier.wait();
-                db.project_file_register("wp1-workspace", project, "same.bin")
+                db.project_file_register("wp1-workspace", project, "same.txt")
                     .unwrap()
             })
         })
@@ -1895,11 +1907,11 @@ fn directory_file_concurrent_registration_keeps_one_identity() {
 fn directory_file_retained_agent_json_sources_protect_fixed_history_without_head_edges() {
     for owner in ["evidence", "output"] {
         let (_root, mut db, project, path) = fixture();
-        fs::write(path.join("cited.bin"), b"fixed original").unwrap();
+        fs::write(path.join("cited.txt"), b"fixed original").unwrap();
         let file = db
-            .project_file_register("wp1-workspace", project, "cited.bin")
+            .project_file_register("wp1-workspace", project, "cited.txt")
             .unwrap();
-        let source = serde_json::json!({"object":file.object,"revision":file.content_hash,"fileVersion":1,"title":"cited.bin","excerpt":""});
+        let source = serde_json::json!({"object":file.object,"revision":file.content_hash,"fileVersion":1,"title":"cited.txt","excerpt":""});
         if owner == "evidence" {
             db.conn.execute("INSERT INTO agent_evidence(id,owner_kind,owner_id,source_ref_json,excerpt) VALUES ('fixed','overview','saved',?1,'')",[source.to_string()]).unwrap();
         } else {
@@ -1932,7 +1944,7 @@ fn directory_file_retained_agent_json_sources_protect_fixed_history_without_head
             document_id: file.object.id.parse().unwrap(),
         })
         .unwrap();
-        assert_eq!(fs::read(path.join("cited.bin")).unwrap(), b"fixed original");
+        assert_eq!(fs::read(path.join("cited.txt")).unwrap(), b"fixed original");
     }
 }
 
@@ -1940,11 +1952,11 @@ fn directory_file_retained_agent_json_sources_protect_fixed_history_without_head
 fn directory_file_project_delete_rejects_fixed_references_without_losing_project_or_history() {
     for reference in ["head", "retained_json"] {
         let (_root, mut db, project, path) = fixture();
-        fs::write(path.join("cited.bin"), b"historical evidence").unwrap();
+        fs::write(path.join("cited.txt"), b"historical evidence").unwrap();
         let first = db
-            .project_file_register("wp1-workspace", project, "cited.bin")
+            .project_file_register("wp1-workspace", project, "cited.txt")
             .unwrap();
-        fs::write(path.join("cited.bin"), b"current evidence").unwrap();
+        fs::write(path.join("cited.txt"), b"current evidence").unwrap();
         let second = db.project_file_resolve(&first.object).unwrap();
         let id = first.object.id.parse().unwrap();
         let before = db
@@ -1953,7 +1965,7 @@ fn directory_file_project_delete_rejects_fixed_references_without_losing_project
         if reference == "head" {
             db.conn.execute("INSERT INTO content_reference_edges(source_object_key,target_object_key,relation,target_revision) VALUES ('consumer',?1,'internal_reference',?2)",params![first.object.key().unwrap(),first.content_hash]).unwrap();
         } else {
-            let source = serde_json::json!({"object":first.object,"revision":first.content_hash,"fileVersion":1,"title":"cited.bin","excerpt":""});
+            let source = serde_json::json!({"object":first.object,"revision":first.content_hash,"fileVersion":1,"title":"cited.txt","excerpt":""});
             db.conn.execute("INSERT INTO agent_evidence(id,owner_kind,owner_id,source_ref_json,excerpt) VALUES ('historical','overview','retained',?1,'')",[source.to_string()]).unwrap();
             assert_eq!(
                 db.conn
@@ -1986,7 +1998,7 @@ fn directory_file_project_delete_rejects_fixed_references_without_losing_project
         assert_eq!(bytes(&db, &first), b"historical evidence");
         assert_eq!(bytes(&db, &second), b"current evidence");
         assert_eq!(
-            fs::read(path.join("cited.bin")).unwrap(),
+            fs::read(path.join("cited.txt")).unwrap(),
             b"current evidence"
         );
         assert_eq!(db.committed_change_watermark().unwrap(), watermark);
@@ -2006,9 +2018,9 @@ fn directory_file_project_delete_rejects_fixed_references_without_losing_project
 #[test]
 fn directory_file_project_delete_without_fixed_references_keeps_existing_cleanup_behavior() {
     let (_root, mut db, project, path) = fixture();
-    fs::write(path.join("uncited.bin"), b"ordinary file").unwrap();
+    fs::write(path.join("uncited.txt"), b"ordinary file").unwrap();
     let file = db
-        .project_file_register("wp1-workspace", project, "uncited.bin")
+        .project_file_register("wp1-workspace", project, "uncited.txt")
         .unwrap();
     let id = file.object.id.parse().unwrap();
     let versions = db
@@ -2058,11 +2070,11 @@ fn directory_restore_crash_setup() -> (
     crate::file_version_restore::FileVersionRestore,
 ) {
     let (root, mut db, project, path) = fixture();
-    fs::write(path.join("live.bin"), RESTORE_OLD_BYTES).unwrap();
+    fs::write(path.join("live.txt"), RESTORE_OLD_BYTES).unwrap();
     let first = db
-        .project_file_register("wp1-workspace", project, "live.bin")
+        .project_file_register("wp1-workspace", project, "live.txt")
         .unwrap();
-    fs::write(path.join("live.bin"), RESTORE_CURRENT_BYTES).unwrap();
+    fs::write(path.join("live.txt"), RESTORE_CURRENT_BYTES).unwrap();
     let second = db.project_file_resolve(&first.object).unwrap();
     let versions = db
         .document_list_versions(crate::models::DocumentListVersionsInput {
@@ -2183,7 +2195,7 @@ fn directory_file_restore_process_crashes_recover_all_durable_boundaries_and_ret
             1,
             "durable intent at stage {stage}"
         );
-        let live = root.path().join("Project files/live.bin");
+        let live = root.path().join("Project files/live.txt");
         match stage {
             1 => assert_eq!(fs::read(&live).unwrap(), RESTORE_CURRENT_BYTES),
             2 => assert!(!live.exists()),
@@ -2290,9 +2302,9 @@ fn directory_file_restore_process_crashes_never_overwrite_foreign_live_files() {
             .unwrap();
         let journal: serde_json::Value = serde_json::from_str(&journal).unwrap();
         let backup = db.decode_path_ref(journal["backup"].as_str().unwrap());
-        let live = root.path().join("Project files/live.bin");
+        let live = root.path().join("Project files/live.txt");
         if live.exists() {
-            fs::rename(&live, root.path().join("Project files/displaced.bin")).unwrap();
+            fs::rename(&live, root.path().join("Project files/displaced.txt")).unwrap();
         }
         // An uncommitted recovery must not adopt a foreign physical identity.
         // After SQL committed, cleanup can finish before normal same-path
@@ -2326,7 +2338,7 @@ fn directory_file_restore_process_crashes_never_overwrite_foreign_live_files() {
                 (None, "registration"),
             ] {
                 let rejected = db
-                    .project_file_reconcile(&first.object, "live.bin", 2, hash, confirmation)
+                    .project_file_reconcile(&first.object, "live.txt", 2, hash, confirmation)
                     .unwrap_err();
                 assert_eq!(
                     FileServiceError::from_error(rejected).code,
@@ -2427,7 +2439,7 @@ fn directory_file_restore_process_kill_during_sql_transaction_recovers_and_retri
         2
     );
     assert_eq!(
-        fs::read(root.path().join("Project files/live.bin")).unwrap(),
+        fs::read(root.path().join("Project files/live.txt")).unwrap(),
         RESTORE_OLD_BYTES
     );
     child.kill().unwrap();
@@ -2446,7 +2458,7 @@ fn directory_file_restore_process_kill_during_sql_transaction_recovers_and_retri
     assert_eq!(recovered.state, "ready");
     assert_eq!(recovered.version_number, 2);
     assert_eq!(
-        fs::read(root.path().join("Project files/live.bin")).unwrap(),
+        fs::read(root.path().join("Project files/live.txt")).unwrap(),
         RESTORE_CURRENT_BYTES
     );
     assert_eq!(bytes(&db, &first), RESTORE_OLD_BYTES);
@@ -2496,7 +2508,7 @@ fn directory_file_restore_process_kill_during_sql_transaction_recovers_and_retri
         .committed
     );
     assert_eq!(
-        fs::read(root.path().join("Project files/live.bin")).unwrap(),
+        fs::read(root.path().join("Project files/live.txt")).unwrap(),
         RESTORE_OLD_BYTES
     );
 }
@@ -2536,7 +2548,7 @@ fn directory_scan_failure_does_not_starve_later_files() {
 #[test]
 fn directory_discovery_keeps_oversized_file_visible_and_continues_without_rewriting() {
     let (_root, db, project, path) = fixture();
-    fs::File::create(path.join("a.bin"))
+    fs::File::create(path.join("a.txt"))
         .unwrap()
         .set_len(100 * 1024 * 1024 + 1)
         .unwrap();
@@ -2832,13 +2844,13 @@ fn ds_store_legacy_record_hidden_without_deletion(relative: &str) {
 fn hidden_legacy_record_hidden_without_deletion(relative: &str, native: Option<&str>) {
     let (_root, mut db, project, path) = fixture();
     fs::create_dir(path.join("sub")).unwrap();
-    fs::write(path.join("legacy.bin"), b"retained metadata").unwrap();
+    fs::write(path.join("legacy.txt"), b"retained metadata").unwrap();
     let file = db
-        .project_file_register("wp1-workspace", project, "legacy.bin")
+        .project_file_register("wp1-workspace", project, "legacy.txt")
         .unwrap();
     let id: i64 = file.object.id.parse().unwrap();
     fs::create_dir_all(path.join(relative).parent().unwrap()).unwrap();
-    fs::rename(path.join("legacy.bin"), path.join(relative)).unwrap();
+    fs::rename(path.join("legacy.txt"), path.join(relative)).unwrap();
     #[cfg(any(target_os = "macos", windows))]
     if let Some(mark) = native {
         hidden_set_native_attribute(&path.join(mark));
@@ -3013,8 +3025,8 @@ fn directory_file_atomic_replacement_cannot_claim_another_files_physical_identit
                 } else {
                     (project, path.clone())
                 };
-                let live = path.join("target.bin");
-                let owner_path = owner_root.join("owner.bin");
+                let live = path.join("target.txt");
+                let owner_path = owner_root.join("owner.txt");
                 fs::write(&live, b"target").unwrap();
                 fs::write(
                     &owner_path,
@@ -3026,10 +3038,10 @@ fn directory_file_atomic_replacement_cannot_claim_another_files_physical_identit
                 )
                 .unwrap();
                 let target = db
-                    .project_file_register("wp1-workspace", project, "target.bin")
+                    .project_file_register("wp1-workspace", project, "target.txt")
                     .unwrap();
                 let owner = db
-                    .project_file_register("wp1-workspace", owner_project, "owner.bin")
+                    .project_file_register("wp1-workspace", owner_project, "owner.txt")
                     .unwrap();
                 let versions = db
                     .document_list_versions(crate::models::DocumentListVersionsInput {
@@ -3043,7 +3055,7 @@ fn directory_file_atomic_replacement_cannot_claim_another_files_physical_identit
                         "missing"
                     );
                 } else {
-                    let staged = path.join("replacement.bin");
+                    let staged = path.join("replacement.txt");
                     fs::hard_link(&owner_path, &staged).unwrap();
                     fs::rename(&staged, &live).unwrap();
                 }
@@ -3090,11 +3102,6 @@ fn temporary_scan_excludes_editor_files(only_new: bool) {
         "DESKTOP.INI",
         ".env",
         "sub/~$nested.docx",
-    ];
-    let mut retained = vec![
-        "report.docx",
-        "sheet.xlsx",
-        "slides.pptx",
         "recovery.asd",
         "backup.wbk",
         "backup.xlk",
@@ -3106,6 +3113,19 @@ fn temporary_scan_excludes_editor_files(only_new: bool) {
         "draft.swp",
         "draft.swo",
         "draft.swn",
+        "project.zip",
+        "style.css",
+    ];
+    let mut retained = vec![
+        "report.docx",
+        "sheet.xlsx",
+        "slides.pptx",
+        "A.TXT",
+        "note.Markdown",
+        "notes.md",
+        "project.PDF",
+        "page.HTM",
+        "home.html",
         "data.tmp/report.docx",
         "~$资料/report.docx",
     ];
@@ -3368,13 +3388,13 @@ fn directory_file_gui_registration_sql_failure_preserves_live_and_history_then_r
 fn directory_file_version_zero_replacement_requires_confirmation_before_initial_snapshot() {
     for publish_directly in [false, true] {
         let (_root, db, project, path) = fixture();
-        let live = path.join("pending.bin");
+        let live = path.join("pending.txt");
         fs::File::create(&live).unwrap()
             .set_len(crate::file_text_patch::MAX_FILE_BYTES as u64 + 1).unwrap();
-        let pending = db.project_file_register("wp1-workspace", project, "pending.bin").unwrap();
+        let pending = db.project_file_register("wp1-workspace", project, "pending.txt").unwrap();
         assert_eq!(pending.version_number, 0);
-        fs::write(path.join("new.bin"), b"replacement bytes").unwrap();
-        fs::rename(path.join("new.bin"), &live).unwrap();
+        fs::write(path.join("new.txt"), b"replacement bytes").unwrap();
+        fs::rename(path.join("new.txt"), &live).unwrap();
         let current = if publish_directly {
             db.directory_publish("wp1-workspace", Some(project), &live, &pending.object).unwrap()
         } else {
@@ -3385,7 +3405,7 @@ fn directory_file_version_zero_replacement_requires_confirmation_before_initial_
         assert_eq!(current.content_hash, None);
         let versions: i64 = db.conn.query_row("SELECT COUNT(*) FROM document_versions WHERE document_id=?1", [&pending.object.id], |r| r.get(0)).unwrap();
         assert_eq!(versions, 0);
-        let confirmed = db.project_file_reconcile(&pending.object, "pending.bin", 0, None, "replacement").unwrap();
+        let confirmed = db.project_file_reconcile(&pending.object, "pending.txt", 0, None, "replacement").unwrap();
         assert_eq!(confirmed.state, "ready");
         assert_eq!(confirmed.version_number, 1);
         assert_eq!(confirmed.object, pending.object);
@@ -3396,10 +3416,10 @@ fn directory_file_version_zero_replacement_requires_confirmation_before_initial_
 #[test]
 fn directory_file_version_zero_same_physical_file_can_recover_under_budget() {
     let (_root, db, project, path) = fixture();
-    let live = path.join("pending.bin");
+    let live = path.join("pending.txt");
     fs::File::create(&live).unwrap()
         .set_len(crate::file_text_patch::MAX_FILE_BYTES as u64 + 1).unwrap();
-    let pending = db.project_file_register("wp1-workspace", project, "pending.bin").unwrap();
+    let pending = db.project_file_register("wp1-workspace", project, "pending.txt").unwrap();
     let physical = file_versions::path_identity(&live).unwrap();
     fs::write(&live, b"same physical file now fits").unwrap();
     assert_eq!(file_versions::path_identity(&live).unwrap(), physical);
@@ -3489,8 +3509,8 @@ fn directory_file_claims_preserve_case_aliases_after_external_replacement() {
         fs::write(path.join(original), b"original").unwrap();
         let first = db.project_file_register("wp1-workspace", project, original).unwrap();
         if !path.join(alias).exists() { continue; } // This volume is case sensitive.
-        fs::write(path.join("external-replace.bin"), b"external").unwrap();
-        fs::rename(path.join("external-replace.bin"), path.join(original)).unwrap();
+        fs::write(path.join("external-replace.txt"), b"external").unwrap();
+        fs::rename(path.join("external-replace.txt"), path.join(original)).unwrap();
         let second = db.project_file_register("wp1-workspace", project, alias).unwrap();
         assert_eq!(second.object, first.object);
         assert_eq!(second.version_number, 2);
@@ -3660,12 +3680,12 @@ fn directory_targeted_event_refreshes_external_bytes_and_is_idempotent() {
 #[test]
 fn directory_targeted_event_retries_initial_oversized_snapshot() {
     let (_root, db, project, path) = fixture();
-    let live = path.join("budget.bin");
+    let live = path.join("budget.txt");
     fs::File::create(&live).unwrap().set_len(100 * 1024 * 1024 + 1).unwrap();
-    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.bin", None).unwrap();
+    let first = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.txt", None).unwrap();
     assert_eq!(first.files[0].state, "unavailable");
     fs::write(&live, b"fixed").unwrap();
-    let retried = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.bin", None).unwrap();
+    let retried = db.project_file_scan_new_at("wp1-workspace", Some(project), "budget.txt", None).unwrap();
     assert_eq!(retried.files[0].state, "ready");
     assert_eq!(retried.files[0].version_number, 1);
 }
@@ -3987,4 +4007,67 @@ fn check_location_reads_without_writing_and_rejects_changed_content() {
         )
         .unwrap();
     assert_eq!(file.version_number, 2);
+}
+
+#[test]
+fn document_scope_ignores_unsupported_events_and_rejects_registration_and_rename() {
+    let (_tmp, db, project, root) = fixture();
+    fs::write(root.join("asset.png"), b"image").unwrap();
+    let result = db
+        .project_file_scan_new_at("wp1-workspace", Some(project), "asset.png", None)
+        .unwrap();
+    assert!(result.files.is_empty() && result.failures.is_empty());
+    assert!(db
+        .project_file_register("wp1-workspace", project, "asset.png")
+        .is_err());
+    fs::write(root.join("a.TXT"), b"v1").unwrap();
+    let first = db
+        .project_file_register("wp1-workspace", project, "a.TXT")
+        .unwrap();
+    let hash = first.content_hash.as_deref().unwrap();
+    assert!(db
+        .project_file_move(&first.object, "a.zip", 1, hash)
+        .is_err());
+    assert_eq!(fs::read(root.join("a.TXT")).unwrap(), b"v1");
+    assert!(!root.join("a.zip").exists());
+    assert_eq!(
+        db.conn
+            .query_row("SELECT COUNT(*) FROM documents", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn document_scope_legacy_asset_keeps_fixed_history_without_new_versions_or_missing_alerts() {
+    let (_tmp, db, project, root) = fixture();
+    fs::write(root.join("old.txt"), b"first").unwrap();
+    let first = db
+        .project_file_register("wp1-workspace", project, "old.txt")
+        .unwrap();
+    let id = first.object.id.parse::<i64>().unwrap();
+    let asset = root.join("old.png");
+    fs::rename(root.join("old.txt"), &asset).unwrap();
+    db.conn
+        .execute(
+            "UPDATE documents SET name='old.png',base_name='old.png',managed_path=?1 WHERE id=?2",
+            params![db.encode_path_ref(&asset), id],
+        )
+        .unwrap();
+    fs::write(&asset, b"new").unwrap();
+    assert!(db
+        .fetch_project_documents_for_project(project)
+        .unwrap()
+        .is_empty());
+    assert!(db.project_file_resolve(&first.object).is_err());
+    assert_eq!(bytes(&db, &first), b"first");
+    fs::remove_file(asset).unwrap();
+    let page = db
+        .project_file_observe_page("wp1-workspace", Some(project), None, "")
+        .unwrap();
+    assert!(page.observed.is_empty() && page.failures.is_empty());
+    let retained = db.document_record(id).unwrap();
+    assert_eq!(retained.current_version_number, 1);
+    assert_eq!(retained.health, "normal");
 }

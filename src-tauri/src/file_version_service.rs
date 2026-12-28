@@ -3097,7 +3097,7 @@ mod tests {
         use crate::{agent::access::Caller, source_service::SourcePolicyUpdate};
         let original = b"\0\xfforiginal binary\r\n";
         let (_root, store, binding, input, mut request, restore) =
-            file_restore_case("source.bin", original, b"\0\xfechanged binary\n");
+            file_restore_case("source.pdf", original, b"\0\xfechanged binary\n");
         request.caller = Caller::Gui;
         request.scope_grant.operations = vec![
             "source.read".into(),

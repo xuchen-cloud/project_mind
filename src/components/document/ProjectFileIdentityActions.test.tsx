@@ -428,3 +428,17 @@ it("retires a changed selection and requires a fresh comparison before retrying"
   await select();
   expect(projectFileApi.checkLocation).toHaveBeenCalledTimes(2);
 });
+
+it("rejects a recovery image before resolving or comparing it", async () => {
+  vi.mocked(desktopApi.pickFile).mockResolvedValue("C:\\project\\image.png");
+  await missing();
+  fireEvent.click(screen.getByRole("button", { name: "选择文件" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("仅支持 Word");
+  expect(projectDirectoryApi.resolveReference).not.toHaveBeenCalled();
+  expect(projectFileApi.checkLocation).not.toHaveBeenCalled();
+});
+it("does not offer unsupported files from a stale recovery candidate page", async () => {
+  vi.mocked(projectFileApi.locationCandidates).mockResolvedValue({ candidates: [candidate, {...candidate,relativePath:"saved.asd"}], nextCursor:null, skipped:0, claimed:0 });
+  await missing(); await search();
+  expect(screen.queryByRole("button", { name: "选择 saved.asd" })).toBeNull();
+});

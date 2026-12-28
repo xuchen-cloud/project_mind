@@ -1,4 +1,5 @@
 import { Button as ChromeButton } from "../../ui/shadcn/button";
+import { isProjectDocument, PROJECT_DOCUMENT_FORMATS } from "../../lib/project-document";
 import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -186,6 +187,7 @@ function IdentityActions({
       if (!path) {
         const picked = await desktopApi.pickFile({ title: "选择要找回的文件" });
         if (!picked) return;
+        if (!isProjectDocument(picked)) throw new Error(`仅支持 ${PROJECT_DOCUMENT_FORMATS}，请选择文档。`);
         await checkBinding(controller, resolved.binding);
         path = await projectDirectoryApi.resolveReference(projectId, picked);
         await checkBinding(controller, resolved.binding);
@@ -301,7 +303,8 @@ function IdentityActions({
         throw failure;
       }
       cursorLease.current = lease;
-      setCandidates((previous) => (cursor === null ? page.candidates : [...previous, ...page.candidates]));
+      const supported = page.candidates.filter(item => isProjectDocument(item.relativePath));
+      setCandidates(previous => cursor === null ? supported : [...previous, ...supported]);
       setPages((previous) => (cursor === null ? 1 : previous + 1));
       setScanCounts((previous) => ({
         skipped: (cursor === null ? 0 : previous.skipped) + page.skipped,

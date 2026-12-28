@@ -53,6 +53,7 @@ it("confirms the whole folder goes to system Trash, reprepares and commits once"
   fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "移入回收站" }));
   await waitFor(() => expect(api.trash).toHaveBeenCalledExactlyOnceWith({ binding, projectId: null, relativePath: "folder", token: "before", confirmed: true, requestId: expect.any(String) }));
   expect(api.confirm).toHaveBeenCalledWith(expect.stringContaining("整个文件夹“folder”及其中所有内容移入系统回收站"), "移入回收站");
+  expect(api.confirm.mock.calls[0][0]).toContain("包括未显示的图片、样式等文件");
   expect(api.prepare).toHaveBeenCalledTimes(2);
   expect(api.confirm.mock.invocationCallOrder[0]).toBeGreaterThan(api.prepare.mock.invocationCallOrder[0]);
   expect(api.trash.mock.invocationCallOrder[0]).toBeGreaterThan(api.prepare.mock.invocationCallOrder[1]);

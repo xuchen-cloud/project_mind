@@ -909,7 +909,7 @@ it("refreshes a reopened same-path binding, synchronizes flat/tree and retains t
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
   native.listen.mockResolvedValue(vi.fn());
   native.binding.mockResolvedValue({ workspaceId: "w", generation: "first" });
-  const documents = [{ id: 1, managedPath: "/project/gone.txt", health: "normal" }] as import("../layout/ProjectSidebar").ProjectSidebarDocumentItem[];
+  const documents = [{ id: 1, name: "gone.txt", managedPath: "/project/gone.txt", health: "normal" }] as import("../layout/ProjectSidebar").ProjectSidebarDocumentItem[];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   useProjectFileNavigation.getState().open({ projectId: 7, workspaceRoot: "/workspace", path: "gone.txt" });
   const request = useProjectFileNavigation.getState().request;
@@ -1114,4 +1114,17 @@ it("lets users collapse a search ancestor without overwriting their normal expan
   expect(screen.queryByRole("button",{name:"result.txt"})).toBeNull();
   view.rerender(wrap("result"));
   expect(await screen.findByRole("button", { name: "result.txt" })).toBeVisible();
+});
+
+it("does not display unsupported leaves while preserving directories with document-like names", async () => {
+  vi.mocked(projectDirectoryApi.list).mockImplementation(async (_id, path) => path === "" ? [
+    { name: "report.docx", relativePath: "report.docx", kind: "directory", bytes: 0 },
+    { name: "photo.png", relativePath: "photo.png", kind: "file", bytes: 1 },
+    { name: "~$report.docx", relativePath: "~$report.docx", kind: "file", bytes: 1 },
+  ] : [{ name: "readme.TXT", relativePath: "report.docx/readme.TXT", kind: "file", bytes: 1 }]);
+  panel(); tree();
+  fireEvent.click(await screen.findByRole("button", { name: "report.docx" }));
+  expect(await screen.findByRole("button", { name: "readme.TXT" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "photo.png" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "~$report.docx" })).toBeNull();
 });
