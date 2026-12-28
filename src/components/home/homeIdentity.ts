@@ -1,5 +1,5 @@
 export interface HomeIdentityValue {
-  cover: "alpine" | "forest" | "custom";
+  cover: "default" | "none" | "alpine" | "forest" | "custom";
   customDataUrl?: string;
   positionX: number;
   positionY: number;
@@ -25,7 +25,7 @@ export async function readHomeIdentity(key: string): Promise<HomeIdentityValue |
     const request = transaction.objectStore(STORE_NAME).get(key);
     request.onsuccess = () => {
       const value = request.result as HomeIdentityValue | undefined;
-      if (!value || !["alpine", "forest", "custom"].includes(value.cover) || !Number.isFinite(value.positionX) || !Number.isFinite(value.positionY)) { resolve(null); return; }
+      if (!value || !["default", "none", "alpine", "forest", "custom"].includes(value.cover) || !Number.isFinite(value.positionX) || !Number.isFinite(value.positionY)) { resolve(null); return; }
       resolve({ ...value, positionX: Math.max(0, Math.min(100, value.positionX)), positionY: Math.max(0, Math.min(100, value.positionY)) });
     };
     request.onerror = () => reject(request.error);

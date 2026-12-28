@@ -15,6 +15,7 @@ import { AgentWorkspacePanel } from "./components/agent/AgentWorkspacePanel";
 import { setDshWorkspaceRoot, showDshBusyFeedback } from "./lib/dsh-host-events";
 import { useAgentPanelStore } from "./state/agent-panel-store";
 import { useSidebarTextFade } from "./hooks/useSidebarTextFade";
+import { useWorkspaceStatusQuery } from "./hooks/useWorkspaceStatusQuery";
 import { useWorkspaceBusinessChanges } from "./hooks/useWorkspaceBusinessChanges";
 import {useFileWorkingErrors} from './hooks/useFileWorkingErrors';
 import { useSourceMaintenanceSelection } from "./hooks/useSourceMaintenanceSelection";
@@ -332,14 +333,7 @@ export function WorkspaceLayout({
     routeSaveBlocker.reset();
   }, [routeSaveBlocker, setStatus]);
 
-  const workspaceStatusQuery = useQuery({
-    queryKey: queryKeys.workspaceStatus,
-    queryFn: async ({ signal }) => {
-      const status = await projectMindApi.workspaceStatusGet();
-      signal.throwIfAborted();
-      return status;
-    },
-  });
+  const workspaceStatusQuery = useWorkspaceStatusQuery();
   const currentWorkspace = workspaceStatusQuery.data?.currentWorkspace ?? null;
   useEffect(() => {
     setPickerOpen(false);

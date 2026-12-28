@@ -1,8 +1,9 @@
 import { fileOwnerScope } from "../../lib/file-types";
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
-import type { DocumentRecord, WorkspaceStatusSnapshot } from "../../lib/types";
+import type { DocumentRecord } from "../../lib/types";
+import { useWorkspaceStatusQuery } from "../../hooks/useWorkspaceStatusQuery";
 import { queryKeys } from "../../lib/queryKeys";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { commitDocumentVersion } from "../../services/documentVersionAction";
@@ -14,7 +15,7 @@ import FileVersions from "./FileVersions";
 /** The existing version menu mounts this only after an explicit history action. */
 export default function FileVersionHistory({ document, onClose }: { document: DocumentRecord; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const workspace = useQuery<WorkspaceStatusSnapshot>({ queryKey: queryKeys.workspaceStatus, enabled: false });
+  const workspace = useWorkspaceStatusQuery({ enabled: false });
   const root = workspace.data?.currentWorkspace?.rootPath;
   const [binding, setBinding] = useState<AgentWorkspaceBinding | null>(null);
   const [error, setError] = useState<string | null>(null);

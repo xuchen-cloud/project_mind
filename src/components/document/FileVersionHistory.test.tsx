@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { DocumentRecord, WorkspaceStatusSnapshot } from "../../lib/types";
 import { queryKeys } from "../../lib/queryKeys";
@@ -34,4 +34,24 @@ it("does not mount history from an old binding response after Workspace switches
   client.setQueryData(queryKeys.workspaceStatus, { ...status, currentWorkspace: { ...status.currentWorkspace!, rootPath: "/next" } });
   await screen.findByText("opened:12"); oldBinding({ workspaceId: "old", generation: "obsolete" });
   expect(screen.queryByText("obsolete:12")).not.toBeInTheDocument();
+});
+
+it("subscribes to late workspace cache and follows workspace changes without query warnings or workspace requests", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    vi.mocked(recordDocumentApi.bindingGet).mockImplementation(async root => ({ workspaceId: root, generation: root }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><FileVersionHistory document={document} onClose={vi.fn()} /></QueryClientProvider>);
+    expect(screen.getByRole("status")).toHaveTextContent("请先打开工作区");
+    expect(recordDocumentApi.bindingGet).not.toHaveBeenCalled();
+    expect(client.isFetching({ queryKey: queryKeys.workspaceStatus })).toBe(0);
+    act(() => { client.setQueryData(queryKeys.workspaceStatus, status); });
+    await screen.findByText("/workspace:12");
+    act(() => { client.setQueryData(queryKeys.workspaceStatus, { ...status, currentWorkspace: { ...status.currentWorkspace!, rootPath: "/next" } }); });
+    await screen.findByText("/next:12");
+    expect(recordDocumentApi.bindingGet).toHaveBeenCalledTimes(2);
+    expect(recordDocumentApi.bindingGet).toHaveBeenLastCalledWith("/next");
+    expect(client.isFetching({ queryKey: queryKeys.workspaceStatus })).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  } finally { errors.mockRestore(); }
 });
