@@ -51,7 +51,7 @@ fn genuine_lateness_keeps_the_480_frame_boundary() {
     );
     assert_eq!(
         clock.position(STARTED, STARTED + 300_000, STARTED + 200_000, 960, 1_441),
-        Err(TimingFault::Late(960))
+        Err(PositionError::Late(960))
     );
 }
 
@@ -75,7 +75,7 @@ fn foreign_qpc_cannot_turn_an_impossible_device_position_into_silence() {
     let mut clock = PacketClock::default();
     assert_eq!(
         clock.position(STARTED, STARTED + 300_000, FOREIGN_TIMESTAMP, u64::MAX, 960),
-        Err(TimingFault::InvalidDevicePosition)
+        Err(PositionError::InvalidDevicePosition)
     );
 }
 
@@ -137,11 +137,11 @@ fn reported_microphone_packet_is_not_late_with_continuous_device_frames() {
 }
 
 #[test]
-fn device_clock_still_rejects_real_late_audio() {
+fn device_clock_detects_a_stale_reported_position() {
     let mut clock = PacketClock::default();
     assert_eq!(
         clock.position(STARTED, STARTED + 300_000, FOREIGN_TIMESTAMP, 0, 960),
-        Err(TimingFault::Late(0))
+        Err(PositionError::Late(0))
     );
 }
 
@@ -156,4 +156,140 @@ fn delayed_stream_start_and_recovery_of_qpc_do_not_move_the_track() {
         clock.position(STARTED, STARTED + 400_000, STARTED, 480, 1_440),
         Ok(1_440)
     );
+}
+
+// Real Windows startup packet (0x1). Subsequent packets below are synthetic.
+const FIRST: PacketTime = PacketTime {
+    started: 48_689_017_724_336,
+    now: 48_689_017_804_198,
+    timestamp: 11_482_162_819_164,
+    device_frame: 31_128_326_880,
+    frames: 480,
+    discontinuity: true,
+    timestamp_error: false,
+};
+
+#[test]
+fn both_foreign_clocks_keep_one_hour_of_pcm_contiguous() {
+    let mut clock = PacketClock::default();
+    assert_eq!(clock.place(FIRST, 0), Ok(0));
+    assert!(clock.uses_local_time());
+    for i in 1..360_000 {
+        let packet = PacketTime {
+            now: FIRST.now + i * PACKET_TICKS,
+            timestamp: FIRST.timestamp + 2 * i * PACKET_TICKS,
+            device_frame: match i % 4 {
+                0 => FIRST.device_frame + i * PACKET_FRAMES,
+                1 => FIRST.device_frame,
+                2 => 0,
+                _ => u64::MAX,
+            },
+            discontinuity: false,
+            ..FIRST
+        };
+        let next = i * PACKET_FRAMES;
+        assert_eq!(clock.place(packet, next), Ok(next), "packet {i}");
+    }
+}
+
+#[test]
+fn buffered_packets_use_pcm_length_and_resume_after_loopback_silence() {
+    let mut clock = PacketClock::default();
+    assert_eq!(clock.place(FIRST, 0), Ok(0));
+    let packet = PacketTime {
+        now: FIRST.now + 6 * PACKET_TICKS,
+        frames: 240,
+        discontinuity: false,
+        ..FIRST
+    };
+    assert_eq!(clock.place(packet, 480), Ok(480));
+    assert_eq!(clock.place(packet, 720), Ok(720));
+    let resumed = PacketTime {
+        now: FIRST.started + 60 * 10_000_000,
+        ..packet
+    };
+    assert_eq!(clock.place(resumed, 60 * RATE - 4_800), Ok(60 * RATE - 240));
+    let mut new_session = PacketClock::default();
+    assert_eq!(new_session.place(FIRST, 0), Ok(0));
+}
+
+#[test]
+fn untrusted_timestamp_does_not_mask_data_loss() {
+    let mut clock = PacketClock::default();
+    let packet = PacketTime {
+        timestamp_error: true,
+        ..FIRST
+    };
+    assert_eq!(clock.place(packet, 0), Ok(0));
+    assert_eq!(clock.place(packet, 480), Err(TimingFault::Interrupted));
+}
+
+#[test]
+fn frozen_metadata_switches_to_pcm_but_corroborated_late_packets_fail() {
+    let packet = PacketTime {
+        timestamp: FIRST.started,
+        device_frame: 0,
+        discontinuity: false,
+        ..FIRST
+    };
+    let mut clock = PacketClock::default();
+    assert_eq!(clock.place(packet, 0), Ok(0));
+    assert_eq!(clock.place(packet, 480), Ok(480));
+    assert_eq!(clock.place(packet, 960), Ok(960));
+    let mut delayed = PacketClock::default();
+    assert_eq!(delayed.place(packet, 0), Ok(0));
+    let late = PacketTime {
+        now: FIRST.now + 5 * PACKET_TICKS,
+        timestamp: FIRST.started + PACKET_TICKS,
+        device_frame: 480,
+        ..packet
+    };
+    assert_eq!(delayed.place(late, 1920), Err(TimingFault::Late(480)));
+}
+
+#[test]
+fn continuously_delivered_pcm_survives_drift_in_both_reported_clocks() {
+    let mut mic = PacketClock::default();
+    let mut system = PacketClock::new(FIRST.started, FIRST.started + 2 * PACKET_TICKS);
+    for i in 0..2_000 {
+        let next = i * PACKET_FRAMES;
+        let packet = PacketTime {
+            now: FIRST.now + i * PACKET_TICKS,
+            timestamp: FIRST.started + i * 99_000,
+            device_frame: i * 475,
+            discontinuity: false,
+            ..FIRST
+        };
+        assert_eq!(mic.place(packet, next), Ok(next));
+        let system_packet = PacketTime {
+            now: packet.now + 2 * PACKET_TICKS,
+            timestamp: FIRST.started + (i + 2) * PACKET_TICKS,
+            device_frame: next,
+            ..packet
+        };
+        let system_next = if i == 0 { 0 } else { next + 960 };
+        assert_eq!(system.place(system_packet, system_next), Ok(next + 960));
+    }
+}
+
+// The earlier sequence=2 report did not include the device position.
+// Exercise both a progressing counter and one that stays at zero.
+#[test]
+fn third_packet_with_foreign_qpc_keeps_pcm_with_either_counter() {
+    for stride in [0, PACKET_FRAMES] {
+        let mut clock = PacketClock::default();
+        for i in 0..3 {
+            let packet = PacketTime {
+                started: STARTED,
+                now: STARTED + (i + 1) * PACKET_TICKS,
+                timestamp: FOREIGN_TIMESTAMP - (2 - i) * PACKET_TICKS,
+                device_frame: i * stride,
+                discontinuity: false,
+                ..FIRST
+            };
+            let next = i * PACKET_FRAMES;
+            assert_eq!(clock.place(packet, next), Ok(next));
+        }
+        assert_eq!(clock.uses_local_time(), stride == 0);
+    }
 }

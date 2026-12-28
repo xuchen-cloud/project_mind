@@ -2,7 +2,7 @@
 //! independent bounded queues. Real Windows device/installer acceptance is pending.
 use super::{
     bounded_activity_frames, bounded_audio_frames,
-    wasapi_clock::{PacketClock, TimingFault, RATE, TIMING_TOLERANCE_SAMPLES},
+    wasapi_clock::{PacketClock, PacketTime, TimingFault, RATE},
     ActivityFrameSink, ActivityHealth, AudioFrame, AudioFrameSink, AudioFrameStream, AudioSource,
 };
 use anyhow::{anyhow, Context, Result};
@@ -161,7 +161,6 @@ struct Track {
     clock: PacketClock,
     next_sample: u64,
     sequence: u64,
-    seen: bool,
     last_packet: Instant,
 }
 impl Drop for Track {
@@ -226,7 +225,6 @@ impl Track {
                 clock: PacketClock::default(),
                 next_sample: 0,
                 sequence: 0,
-                seen: false,
                 last_packet: Instant::now(),
             })
         }
@@ -303,34 +301,36 @@ impl Track {
                 self.capture
                     .ReleaseBuffer(frames)
                     .with_context(|| format!("WASAPI {:?} ReleaseBuffer", self.source))?;
-                if flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0
-                    || (self.seen && flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0)
-                {
-                    return Err(anyhow!(
-                        "{:?} audio timeline interrupted (flags={flags:#x}, frames={frames}, sequence={}, qpc_100ns={timestamp}, start_qpc_100ns={started}, next_sample={})",
-                        self.source,
-                        self.sequence,
-                        self.next_sample
-                    ));
-                }
                 let now = qpc(frequency)?;
-                let position = self.clock
-                    .position(started, now, timestamp, device_frame, self.next_sample)
+                let packet = PacketTime {
+                    started,
+                    now,
+                    timestamp,
+                    device_frame,
+                    frames,
+                    discontinuity: flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0,
+                    timestamp_error: flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0,
+                };
+                let was_local = self.clock.uses_local_time();
+                let position = self.clock.place(packet, self.next_sample)
                     .map_err(|fault| {
-                        let (reason, detail) = match fault {
-                            TimingFault::Late(position) => ("late audio packet", format!("position={position}")),
-                            TimingFault::InvalidDevicePosition => ("invalid device position", format!("now_qpc_100ns={now}")),
+                        let reason = match fault {
+                            TimingFault::Interrupted => "audio timeline interrupted".into(),
+                            TimingFault::Late(position) => format!("late audio packet at {position}"),
                         };
                         anyhow!(
-                            "{:?} {reason} ({detail}, next_sample={}, frames={frames}, flags={flags:#x}, sequence={}, qpc_100ns={timestamp}, start_qpc_100ns={started}, device_frame={device_frame})",
+                            "{:?} {reason} (now_qpc_100ns={now}, next_sample={}, frames={frames}, flags={flags:#x}, sequence={}, qpc_100ns={timestamp}, start_qpc_100ns={started}, device_frame={device_frame})",
                             self.source, self.next_sample, self.sequence
                         )
                     })?;
-                if position > self.next_sample + TIMING_TOLERANCE_SAMPLES {
-                    self.silence_to(epoch, position)?;
+                if !was_local && self.clock.uses_local_time() {
+                    use std::io::Write;
+                    let _ = writeln!(std::io::stderr(),
+                        "WASAPI {:?} using local audio clock (flags={flags:#x}, sequence={}, device_frame={device_frame}, next_sample={}, qpc_100ns={timestamp}, now_qpc_100ns={now})",
+                        self.source, self.sequence, self.next_sample);
                 }
+                self.silence_to(epoch, position)?;
                 self.send(epoch, &samples)?;
-                self.seen = true;
                 self.last_packet = Instant::now();
             }
         }
