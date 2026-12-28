@@ -488,3 +488,64 @@ test('staging materializes the pinned remote-only Office kit and retains its lic
   await linkDirectory(path.join(f.source, vendor), path.join(f.production, location));
   await assert.rejects(stageDshRuntime(f.repository, fixtureTarget, f.production), /escapes/);
 });
+
+test('release staging excludes unused UI assets, compiled package sources and foreign CUA binaries', async t => {
+  const f = await fixture(t);
+  const ui = ['@deepseek-ai/dsh-client-ui-settings-account', '@deepseek-ai/dsh-client-ui-brand-official', '@deepseek-ai/dsh-client-ui-chat'];
+  const sdks = ['openai', 'zod', '@anthropic-ai/sdk'];
+  const packages = [...ui, ...sdks, '@deepseek-ai/dsh-sandbox-windows-acl'];
+  if (process.platform !== 'win32') packages.push('@deepseek-ai/dsh-cua-macos');
+  const omittedAssets = [];
+  const omittedSources = [];
+  const retained = [];
+  for (const name of packages) {
+    const location = `node_modules/${name}`;
+    f.lock.packages[location] = { version: '1.0.0' };
+    await json(path.join(f.production, location, 'package.json'), { name, version: '1.0.0', license: 'MIT' });
+    retained.push(`${location}/LICENSE`, `${location}/lib/client.js`, `${location}/src/runtime.js`);
+    if (ui.includes(name)) {
+      for (const ext of ['ts', 'tsx', 'css']) omittedSources.push(`${location}/src/client/view.${ext}`);
+      for (const directory of ['src/client/assets', 'lib/assets']) {
+        for (const ext of ['webp', 'svg']) {
+          (name === ui[2] ? retained : omittedAssets).push(`${location}/${directory}/nested/image.${ext}`);
+        }
+      }
+    } else if (sdks.includes(name)) {
+      for (const ext of ['ts', 'cts']) omittedSources.push(`${location}/src/nested/client.${ext}`);
+    } else if (name.endsWith('dsh-sandbox-windows-acl')) {
+      retained.push(`${location}/src/runner.ts`);
+    }
+  }
+  const cua = 'node_modules/@deepseek-ai/dsh-cua-macos/native';
+  const helper = `${cua}/bin/darwin-x64/${'a'.repeat(64)}/DSH Computer Use.app/Contents/MacOS/dsh-cua-native`;
+  const foreignBinaries = [];
+  if (process.platform !== 'win32') {
+    await json(path.join(f.production, cua, 'bin/darwin-x64/current.json'), { bundle: 'a'.repeat(64) });
+    retained.push(`${cua}/LICENSE`, helper, `${cua}/bin/darwin-x64/resources/aux.bin`);
+    for (const target of ['darwin-arm64', 'linux-x64', 'win32-x64']) foreignBinaries.push(`${cua}/bin/${target}/helper`);
+  }
+  for (const root of [f.source, f.production]) await json(path.join(root, 'package-lock.json'), f.lock);
+  for (const file of [...retained, ...omittedAssets, ...omittedSources, ...foreignBinaries]) await put(path.join(f.production, file), file);
+  if (process.platform !== 'win32') await chmod(path.join(f.production, helper), 0o755);
+  await stageDshRuntime(f.repository, fixtureTarget, f.production);
+  const { manifest } = await verifyDshDistribution(f.destination, fixtureTarget);
+  await t.test('retains runtime files, licenses and other UI assets', async () => {
+    for (const file of retained) {
+      assert.equal(await readFile(path.join(f.destination, file), 'utf8'), file);
+      assert.ok(manifest.files.some(entry => entry.file === file), file);
+    }
+  });
+  for (const [name, files] of [['unused UI assets', omittedAssets], ['compiled package sources', omittedSources]]) {
+    await t.test(name, async () => {
+      for (const file of files) {
+        await assert.rejects(lstat(path.join(f.destination, file)), { code: 'ENOENT' }, file);
+        assert.ok(!manifest.files.some(entry => entry.file === file), file);
+        assert.equal(await readFile(path.join(f.production, file), 'utf8'), file);
+      }
+    });
+  }
+  await t.test('CUA retains the complete current architecture directory only', { skip: process.platform === 'win32' }, async () => {
+    assert.deepEqual(await readdir(path.join(f.destination, cua, 'bin')), ['darwin-x64']);
+    for (const file of foreignBinaries) await assert.rejects(lstat(path.join(f.destination, file)), { code: 'ENOENT' }, file);
+  });
+});
