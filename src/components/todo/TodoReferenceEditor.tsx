@@ -16,6 +16,7 @@ import {
   readInternalReferenceElement,
   splitInternalReferenceText,
 } from "../../lib/internalReferences";
+import { buildContactMentionToken, readContactMentionElement, splitContactMentionText } from "../../lib/contactMentions";
 import { cn } from "../../ui/lib/cn";
 
 interface TodoReferenceEditorProps
@@ -53,6 +54,7 @@ export function TodoReferenceEditor({
 }: TodoReferenceEditorProps) {
   const localRef = useRef<HTMLDivElement | null>(null);
   const didAutoFocusRef = useRef(false);
+  const composingRef = useRef(false);
 
   const handleRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -65,7 +67,7 @@ export function TodoReferenceEditor({
   useLayoutEffect(() => {
     const root = localRef.current;
 
-    if (!root) {
+    if (!root || composingRef.current) {
       return;
     }
 
@@ -118,7 +120,7 @@ export function TodoReferenceEditor({
   const handleInput = useCallback(() => {
     const root = localRef.current;
 
-    if (!root) {
+    if (!root || composingRef.current) {
       return;
     }
 
@@ -217,7 +219,14 @@ export function TodoReferenceEditor({
         onPaste={handlePaste}
         onFocus={handleFocus}
         onBlur={onBlur}
-        onKeyDown={onKeyDown}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={() => { composingRef.current = false; handleInput(); }}
+        onKeyDown={(event) => {
+          if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+            return;
+          }
+          onKeyDown?.(event);
+        }}
         onKeyUp={handleKeyUp}
         onClick={handleClick}
         onMouseUp={handleMouseUp}
@@ -228,9 +237,19 @@ export function TodoReferenceEditor({
 
 function renderTodoReferenceEditorValue(root: HTMLDivElement, value: string) {
   root.replaceChildren(
-    ...splitInternalReferenceText(value).map((segment) => {
+    ...splitInternalReferenceText(value).flatMap((segment) => {
       if (segment.type === "text") {
-        return document.createTextNode(segment.text);
+        return splitContactMentionText(segment.text).map((part) => {
+          if (part.type === "text") return document.createTextNode(part.text);
+          const chip = document.createElement("span");
+          chip.dataset.type = "contact-mention";
+          chip.dataset.contactId = String(part.mention.contactId);
+          chip.dataset.label = part.mention.label;
+          chip.className = "contact-mention-chip contact-mention-chip--todo-editor";
+          chip.setAttribute("contenteditable", "false");
+          chip.textContent = part.mention.label;
+          return chip;
+        });
       }
 
       const reference = buildInternalReferenceTarget(segment.reference);
@@ -267,11 +286,8 @@ function serializeTodoReferenceNode(node: Node): string {
   }
 
   if (node instanceof HTMLElement) {
-    const reference = readInternalReferenceElement(node);
-
-    if (reference) {
-      return buildInternalReferenceToken(reference);
-    }
+    const token = readAtomicToken(node);
+    if (token) return token;
 
     if (node.tagName === "BR") {
       return node.dataset.editorPlaceholder ? "" : " ";
@@ -361,11 +377,8 @@ function getPartialSerializedLength(node: Node, offset: number) {
   }
 
   if (node instanceof HTMLElement) {
-    const reference = readInternalReferenceElement(node);
-
-    if (reference) {
-      return offset > 0 ? buildInternalReferenceToken(reference).length : 0;
-    }
+    const token = readAtomicToken(node);
+    if (token) return offset > 0 ? token.length : 0;
 
     return Array.from(node.childNodes)
       .slice(0, offset)
@@ -381,11 +394,8 @@ function getSerializedLength(node: Node): number {
   }
 
   if (node instanceof HTMLElement) {
-    const reference = readInternalReferenceElement(node);
-
-    if (reference) {
-      return buildInternalReferenceToken(reference).length;
-    }
+    const token = readAtomicToken(node);
+    if (token) return token.length;
 
     if (node.tagName === "BR") {
       return node.dataset.editorPlaceholder === "true" ? 0 : 1;
@@ -397,8 +407,17 @@ function getSerializedLength(node: Node): number {
   return 0;
 }
 
+function readAtomicToken(node: HTMLElement) {
+  if (node.dataset.type === "contact-mention") {
+    const mention = readContactMentionElement(node);
+    return mention ? buildContactMentionToken(mention) : null;
+  }
+  const reference = readInternalReferenceElement(node);
+  return reference ? buildInternalReferenceToken(reference) : null;
+}
+
 function isSerializedAtomicNode(node: Node) {
-  return node instanceof HTMLElement && Boolean(readInternalReferenceElement(node));
+  return node instanceof HTMLElement && Boolean(readAtomicToken(node));
 }
 
 export function setTodoReferenceEditorSelection(root: HTMLDivElement, targetOffset: number) {
@@ -444,10 +463,10 @@ function resolveSelectionPoint(
       const length = getSerializedLength(node);
       return { node: node.parentNode, offset: index + (remaining > 0 ? 1 : 0), remaining: Math.max(0, remaining - length) };
     }
-    const reference = readInternalReferenceElement(node);
+    const token = readAtomicToken(node);
 
-    if (reference) {
-      const tokenLength = buildInternalReferenceToken(reference).length;
+    if (token) {
+      const tokenLength = token.length;
       const parent = node.parentNode;
 
       if (!parent) {

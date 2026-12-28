@@ -176,14 +176,57 @@ describe("TodoListItem", () => {
   it("keeps priority editing available after text blur without a project selector", async () => {
     const user = userEvent.setup();
     const onUpdatePriority = vi.fn();
-    renderItem({}, { allowInlineEdit: true, onUpdatePriority });
+    const onToggleStatus = vi.fn();
+    renderItem({}, { allowInlineEdit: true, onUpdatePriority, onToggleStatus });
     await user.click(screen.getByRole("button", { name: "Review the contract draft" }));
     expect(screen.queryByRole("combobox", { name: "Todo 归属" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "P1 · 紧急且重要" }));
     expect(onUpdatePriority).toHaveBeenCalledWith(7, "urgent_important");
-    expect(screen.getByRole("button", { name: "完成" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "完成" }));
+    expect(screen.getByRole("button", { name: "收起" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "收起" }));
     expect(screen.queryByRole("button", { name: "P1 · 紧急且重要" })).not.toBeInTheDocument();
+    expect(onToggleStatus).not.toHaveBeenCalled();
+  });
+
+  it.each(["pointer", "keyboard"])("closes editing once after a %s save without completing the task", async (mode) => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue(undefined);
+    const status = vi.fn();
+    renderItem({ content: "培训 @[contact:17|林岚]" }, { allowInlineEdit: true, onUpdateContent: save, onToggleStatus: status });
+    await user.click(screen.getByRole("button", { name: /培训/ }));
+    const editor = screen.getByRole("textbox");
+    editor.firstChild!.textContent = "核对：培训 ";
+    fireEvent.input(editor);
+    const close = screen.getByRole("button", { name: "收起" });
+    if (mode === "keyboard") {
+      act(() => close.focus());
+      await user.keyboard("{Enter}");
+    } else {
+      await user.pointer({ target: close, keys: "[MouseLeft>]" });
+      expect(editor).toHaveFocus();
+      await user.pointer({ target: close, keys: "[/MouseLeft]" });
+    }
+    await waitFor(() => expect(screen.queryByRole("button", { name: "收起" })).toBeNull());
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(7, "核对：培训 @[contact:17|林岚]", undefined);
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it("keeps the exact draft editable after collapsing fails and retries once", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    renderItem({ content: "培训 @[contact:17|林岚]" }, { allowInlineEdit: true, onUpdateContent: save });
+    await user.click(screen.getByRole("button", { name: /培训/ }));
+    const editor = screen.getByRole("textbox");
+    editor.firstChild!.textContent = "核对：培训 ";
+    fireEvent.input(editor);
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    expect(await screen.findByRole("textbox")).toHaveTextContent("核对：培训 林岚");
+    expect(screen.getByRole("button", { name: "收起" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "收起" })).toBeNull());
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
   });
 
   it("adds an explicit Workspace Tag while editing an untagged Workspace Todo", async () => {

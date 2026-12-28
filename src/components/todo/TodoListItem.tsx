@@ -37,7 +37,7 @@ import { commitListLayoutChange } from "../../ui/listLayoutMotion";
 import {
   InternalReferenceInlineText,
 } from "../internal-reference";
-import { TodoInlineContentEditor } from "./TodoInlineContentEditor";
+import { TodoInlineContentEditor, type TodoInlineContentEditorHandle } from "./TodoInlineContentEditor";
 import { TodoInlineProgressEditor } from "./TodoInlineProgressEditor";
 import { TodoProgressTextEditor } from "./TodoProgressTextEditor";
 import { EntityTagEditor } from "../tags/EntityTagEditor";
@@ -108,6 +108,7 @@ export function TodoListItem({
   const queryClient = useQueryClient();
   const [contentEditing, setContentEditing] = useState(false);
   const [cardEditing, setCardEditing] = useState(false);
+  const contentEditorRef = useRef<TodoInlineContentEditorHandle | null>(null);
   const cardEditRef = useDismissOnOutside<HTMLElement>({ enabled: cardEditing, onDismiss: () => setCardEditing(false), listenFocusIn: false });
   const [tagEditing, setTagEditing] = useState(false);
   const completionRequests = useRef(new Map<number, symbol>());
@@ -431,6 +432,7 @@ export function TodoListItem({
             <div className="todo-card__headline">
               <div className="todo-card__content">
                 <TodoInlineContentEditor
+                  ref={contentEditorRef}
                   value={todo.content}
                   progress={modern ? { finished: finishedSubItems.length, total: sortedProgresses.length, expanded, onToggle: () => commitExpanded() } : undefined}
                   dueDate={todo.dueDate}
@@ -562,7 +564,12 @@ export function TodoListItem({
               </div>
             ) : null}
           {!cardEditing && (!modern || expanded || inlineProgressEditing) ? subitemControls : null}
-          {cardEditing ? <Button className="todo-card__finish-edit" size="sm" onClick={() => setCardEditing(false)}>完成</Button> : null}
+          {cardEditing ? <Button className="todo-card__finish-edit" size="sm"
+            onMouseDown={(event) => { if (contentEditing) event.preventDefault(); }}
+            onClick={async () => {
+              // Commit before collapsing; keep the draft and controls available on failure.
+              if (await contentEditorRef.current?.commit()) setCardEditing(false);
+            }}>收起</Button> : null}
         </div>
       </div>
     </article>
