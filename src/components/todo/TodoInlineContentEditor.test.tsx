@@ -36,6 +36,27 @@ describe("TodoInlineContentEditor", () => {
     expect(screen.getByRole("textbox")).toBeVisible();
   });
 
+  it("preserves an existing contact on text save and cancels edits without changing its association", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    const { container } = render(<TodoInlineContentEditor editable onSave={onSave}
+      value="请 @[contact:17|林岚] 确认" />);
+    await user.click(container.querySelector(".todo-inline-content")!);
+    let textbox = screen.getByRole("textbox");
+    expect(textbox).toHaveTextContent("请 林岚 确认");
+    textbox.firstChild!.textContent = "请尽快 ";
+    fireEvent.input(textbox);
+    await user.keyboard("{Escape}");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container).toHaveTextContent("请 @林岚 确认");
+    await user.click(container.querySelector(".todo-inline-content")!);
+    textbox = screen.getByRole("textbox");
+    textbox.firstChild!.textContent = "请尽快 ";
+    fireEvent.input(textbox);
+    await user.keyboard("{Enter}");
+    expect(onSave).toHaveBeenCalledWith("请尽快 @[contact:17|林岚] 确认");
+  });
+
   it("moves consecutive trailing mentions together and keeps mentions inside sentences inline", () => {
     const props = { editable: true, onSave: vi.fn(), progress: { finished: 0, total: 0, expanded: false, onToggle: vi.fn() } };
     const { container } = render(<>
@@ -276,6 +297,9 @@ describe("TodoInlineContentEditor", () => {
     expect(await screen.findByRole("option", { name: /张三/u })).toBeInTheDocument();
 
     await user.keyboard("{Enter}");
+    expect(screen.getByRole("textbox")).toHaveTextContent("联系 张三");
+    expect(screen.getByRole("textbox")).not.toHaveTextContent("contact:");
+    expect(screen.getByRole("textbox").querySelector('[data-contact-id="7"]')).not.toBeNull();
     await user.keyboard("{Enter}");
 
     expect(onSave).toHaveBeenCalledWith("联系 @[contact:7|张三]");

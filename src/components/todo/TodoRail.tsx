@@ -878,6 +878,7 @@ export function TodoRail({
           {showViewModeSwitch ? (
             <label className="todo-rail__scope-picker">
               <select aria-label="待办范围" value={viewMode}
+                title={viewMode === "workspace" ? "工作区" : modern && hosted?.projectName || "当前项目"}
                 onChange={(event) => {
                   const nextViewMode = event.currentTarget.value as "workspace" | "current-project";
                   event.currentTarget.blur();
@@ -903,9 +904,6 @@ export function TodoRail({
                   onSelect: () => setTab(tab === "unfinished" ? "finished" : "unfinished") },
                 { label: "按时间排序", selected: sortMode === "time", onSelect: () => setSortMode("time") },
                 { label: "按优先级排序", selected: sortMode === "priority", onSelect: () => setSortMode("priority") },
-                { label: todoRailMode === "pinned" ? "取消固定右侧栏" : "固定右侧栏",
-                  icon: todoRailMode === "pinned" ? PinOff : Pin,
-                  onSelect: () => setTodoRailMode(todoRailMode === "pinned" ? "floating" : "pinned") },
               ]} />, document.body)}
           </> : <>
           <IconButton
@@ -928,14 +926,14 @@ export function TodoRail({
               <option value="priority">按优先级</option>
             </select>
           </label>
-          {hosted ? <IconButton type="button" size="sm" variant="ghost"
+          </>}
+          {hosted ? <IconButton type="button" size="sm" variant="ghost" className="todo-rail__pin"
             aria-label={todoRailMode === "pinned" ? "取消固定右侧栏" : "固定右侧栏"}
             title={todoRailMode === "pinned" ? "取消固定，悬浮显示" : "固定右侧栏"}
             aria-pressed={todoRailMode === "pinned"}
             onClick={() => setTodoRailMode(todoRailMode === "pinned" ? "floating" : "pinned")}>
-            {todoRailMode === "pinned" ? <PinOff size={14} /> : <Pin size={14} />}
+            {todoRailMode === "pinned" ? <PinOff size={16} /> : <Pin size={16} />}
           </IconButton> : null}
-          </>}
           <IconButton
             ref={addTodoButtonRef}
             type="button"

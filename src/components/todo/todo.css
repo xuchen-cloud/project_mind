@@ -388,3 +388,22 @@
 .todo-rail .todo-card .todo-card__primary[data-pinned] { padding-right:44px; }
 .todo-rail .todo-card--editing .todo-card__primary[data-pinned] { padding-right:20px; }
 .todo-rail .todo-card__primary[data-pinned] .todo-card__priority-mark { right:22px; }
+
+/* Keep the pin directly beside the other tools; long project names yield space first. */
+.mind-modern .todo-rail .todo-rail__header .todo-rail__header-actions { gap: var(--space-2); }
+.mind-modern .todo-rail .todo-rail__header { gap: var(--space-4); }
+.mind-modern .todo-rail .todo-rail__heading { gap: var(--space-2); }
+.mind-modern .todo-rail .todo-rail__scope-picker select { text-overflow: ellipsis; }
+.mind-modern .todo-rail .todo-rail__pin[aria-pressed="true"] { color: var(--color-accent); }
+.todo-editor-field .contact-mention-chip--todo-editor {
+  /* Inline-flex traps Chromium's caret inside the noneditable label. */
+  display: inline;
+  white-space: nowrap;
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-active);
+  color: var(--color-accent);
+  cursor: text;
+}
+@media (max-width: 760px) {
+  .mind-modern .todo-rail .todo-rail__pin { display: none; }
+}

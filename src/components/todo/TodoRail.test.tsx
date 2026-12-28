@@ -172,6 +172,29 @@ describe("TodoRail", () => {
     }
   });
 
+  it("exposes a direct modern pin toggle and preserves the shared mode across closing", async () => {
+    const user = userEvent.setup();
+    useLayoutMode.setState({ mode: "modern" });
+    try {
+      useUiStore.setState({ todoRailCollapsed: false, todoRailMode: "floating" });
+      renderRail({ showViewModeSwitch: true, viewMode: "current-project" }, true);
+      const pin = screen.getByRole("button", { name: "固定右侧栏" });
+      expect(pin.closest(".todo-rail__header")).not.toBeNull();
+      expect(pin).toHaveAttribute("aria-pressed", "false");
+      await user.click(pin);
+      expect(useUiStore.getState().todoRailMode).toBe("pinned");
+      const unpin = screen.getByRole("button", { name: "取消固定右侧栏" });
+      expect(unpin).toHaveAttribute("aria-pressed", "true");
+      await user.click(screen.getByRole("button", { name: "关闭待办" }));
+      await user.click(screen.getByRole("button", { name: "打开右栏" }));
+      expect(screen.getByRole("button", { name: "取消固定右侧栏" })).toHaveAttribute("aria-pressed", "true");
+      await user.click(screen.getByRole("button", { name: "取消固定右侧栏" }));
+      expect(useUiStore.getState().todoRailMode).toBe("floating");
+    } finally {
+      useLayoutMode.setState({ mode: "classic" });
+    }
+  });
+
   async function selectOwnership(user: ReturnType<typeof userEvent.setup>, name: string) {
     const selector = screen.getByRole("combobox", { name: "Todo 归属" });
     await user.click(selector);

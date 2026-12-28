@@ -1,6 +1,6 @@
 import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { ListChecks } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { splitContactMentionText, type ContactMentionTarget } from "../../lib/contactMentions";
 import type { InternalReferenceTarget } from "../../lib/internalReferences";
@@ -30,7 +30,12 @@ import {
   useTodoEditorController,
 } from "./todo-editor-controller";
 
+export interface TodoInlineContentEditorHandle {
+  commit: () => Promise<boolean>;
+}
+
 export function TodoInlineContentEditor({
+  ref,
   value,
   progress,
   dueDate,
@@ -42,6 +47,7 @@ export function TodoInlineContentEditor({
   onOpenContactMention,
   onEditingChange,
 }: {
+  ref?: Ref<TodoInlineContentEditorHandle>;
   value: string;
   progress?: { finished: number; total: number; expanded: boolean; onToggle: () => void };
   dueDate?: string | null;
@@ -61,7 +67,7 @@ export function TodoInlineContentEditor({
   const [optimisticValue, setOptimisticValue] = useState<string | null>(null);
   const [optimisticDueDate, setOptimisticDueDate] = useState<string | null | undefined>(undefined);
   const contactMentionOptions = useContactMentionOptions();
-  const saveInFlightRef = useRef(false);
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null);
   const skipBlurSaveRef = useRef(false);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const displayValue = optimisticValue ?? value;
@@ -127,27 +133,33 @@ export function TodoInlineContentEditor({
     return () => window.clearTimeout(timer);
   }, [savedPulse]);
 
-  async function handleSave() {
-    if (saveInFlightRef.current) {
-      return;
-    }
+  useImperativeHandle(ref, () => ({ commit: handleSave }));
+
+  function handleSave(): Promise<boolean> {
+    if (saveInFlightRef.current) return saveInFlightRef.current;
+    if (!editing) return Promise.resolve(true);
+    const request = performSave().finally(() => { saveInFlightRef.current = null; });
+    saveInFlightRef.current = request;
+    return request;
+  }
+
+  async function performSave(): Promise<boolean> {
     const next = draft.replace(/\r?\n+/gu, " ").trim();
     const currentValue = displayValue.trim();
     if (!next) {
       setDraft(displayValue);
       setEditing(false);
-      return;
+      return true;
     }
     const parsed = parseDueDateInput(next, new Date(), dueDate);
     if (!parsed.ok) {
       onError?.(parsed.error);
-      return;
+      return false;
     }
     if (parsed.content === currentValue && parsed.dueDate === (dueDate ?? null)) {
       setEditing(false);
-      return;
+      return true;
     }
-    saveInFlightRef.current = true;
     setSaving(true);
     setOptimisticValue(parsed.content);
     setOptimisticDueDate(parsed.dueDate);
@@ -162,13 +174,14 @@ export function TodoInlineContentEditor({
       setOptimisticValue(null);
       setOptimisticDueDate(undefined);
       setSavedPulse(true);
+      return true;
     } catch {
       // The mutation owner has reported the failure; preserve the exact input for retry.
       setOptimisticValue(null);
       setOptimisticDueDate(undefined);
       setEditing(true);
+      return false;
     } finally {
-      saveInFlightRef.current = false;
       setSaving(false);
     }
   }
