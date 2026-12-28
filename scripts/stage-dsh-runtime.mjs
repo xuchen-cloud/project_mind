@@ -81,17 +81,37 @@ export async function dshNoticeAssets(roots) {
 
 const developmentArtifact = /\.(?:[cm]?js\.map|d\.[cm]?ts(?:\.map)?)$/;
 
-async function copyClean(source, destination, { dependency = false, nodePtyTarget } = {}) {
+const macComputerUse = '@deepseek-ai/dsh-cua-macos';
+const compiledSdks = new Set(['openai', '@anthropic-ai/sdk', 'zod']);
+// Disabled by config/desktop.patch.yml. The composed roster is checked in ui-roster.test.mjs.
+const inactiveArtwork = new Set([
+  '@deepseek-ai/dsh-client-ui-settings-account',
+  '@deepseek-ai/dsh-client-ui-brand-official',
+]);
+
+function omitDependencyFile(name, relative) {
+  if (developmentArtifact.test(relative)) return true;
+  // Other packages can load src at runtime (e.g. the Windows sandbox runner).
+  if (relative.startsWith('src/')) {
+    if (compiledSdks.has(name) && /\.c?ts$/.test(relative)) return true;
+    if (name.startsWith('@deepseek-ai/dsh-client-ui-') && /\.(?:tsx?|css)$/.test(relative)) return true;
+  }
+  return inactiveArtwork.has(name) && /^(?:lib|src\/client)\/assets\/.*\.(?:webp|svg)$/.test(relative);
+}
+
+async function copyClean(source, destination, dependency, target) {
   await cp(source, destination, { recursive: true, filter: async file => {
     const parts = path.relative(source, file).split(path.sep);
     if (parts.some(part => excluded.has(part) || part === 'node_modules')) return false;
-    const prebuild = nodePtyTarget && parts[0] === 'prebuilds';
-    if (prebuild && parts.length > 1 && parts[1] !== nodePtyTarget) return false;
     const info = await lstat(file);
     if (info.isSymbolicLink()) throw new Error(`Unexpected DSH source symlink: ${file}`);
-    // Keep the entire selected PTY prebuild and app-owned assets (including skills).
-    if (dependency && !prebuild && info.isFile() && developmentArtifact.test(file)) return false;
-    return true;
+    if (!dependency) return true;
+    // Keep complete native trees, including helper executables and receipts.
+    if (dependency === 'node-pty' && parts[0] === 'prebuilds' && parts.length > 1)
+      return parts[1] === `${target.platform}-${target.arch}`;
+    if (dependency === macComputerUse && parts[0] === 'native' && parts[1] === 'bin' && parts.length > 2)
+      return parts[2] === target.runtimeTarget;
+    return !info.isFile() || !omitDependencyFile(dependency, parts.join('/'));
   } });
 }
 
@@ -137,10 +157,7 @@ async function copyDependencies(source, destination, target, lock) {
         if (!pinned.optional) throw new Error(`Required DSH dependency does not support ${target.runtimeTarget}: ${pkg.name}`);
         continue;
       }
-      await copyClean(root, copied, {
-        dependency: true,
-        nodePtyTarget: pkg.name === 'node-pty' ? `${target.platform}-${target.arch}` : undefined,
-      });
+      await copyClean(root, copied, pkg.name, target);
       roots.push(copied);
       try { await lstat(path.join(root, 'node_modules')); }
       catch (error) { if (error.code === 'ENOENT') continue; throw error; }
@@ -209,6 +226,15 @@ async function validateAssets(directory, target) {
     for (const name of names) await regularFile(path.join(prebuilt, name));
     if (target.platform === 'darwin' && !((await lstat(path.join(prebuilt, 'spawn-helper'))).mode & 0o111)) throw new Error('DSH node-pty spawn-helper requires executable permissions');
     if ((await readdir(path.join(pty, 'prebuilds'))).some(name => name !== prebuildTarget)) throw new Error('DSH distribution contains non-target node-pty prebuilds');
+  }
+  if (target.platform === 'darwin' && lock.packages[`node_modules/${macComputerUse}`]) {
+    const bin = path.join(directory, 'node_modules', macComputerUse, 'native/bin', target.runtimeTarget);
+    const receipt = path.join(bin, 'current.json');
+    await regularFile(receipt);
+    const { bundle } = JSON.parse(await readFile(receipt));
+    if (!/^[a-f0-9]{64}$/.test(bundle)) throw new Error('Invalid macOS Computer Use bundle receipt');
+    const helper = await regularFile(path.join(bin, bundle, 'DSH Computer Use.app/Contents/MacOS/dsh-cua-native'));
+    if (!(helper.mode & 0o111)) throw new Error('macOS Computer Use helper requires executable permissions');
   }
   if (lock.packages['node_modules/koffi']) {
     const location = `node_modules/@koromix/koffi-${target.platform}-${target.arch}`;
