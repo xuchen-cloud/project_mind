@@ -10,6 +10,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { DocumentRecord, DocumentTagRecord, DocumentVersionRecord, WorkspaceStatusSnapshot } from "../../lib/types";
+import { useWorkspaceStatusQuery } from "../../hooks/useWorkspaceStatusQuery";
 import { tagColorValue } from "../../lib/constants";
 import { queryKeys } from "../../lib/queryKeys";
 import { openFilePreview } from "../../state/file-preview-store";
@@ -142,7 +143,7 @@ export function DocumentVersionDropdown({ document, onOpenVersion }: {
 }) {
   const [open, setOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const workspace = useQuery<WorkspaceStatusSnapshot>({ queryKey: queryKeys.workspaceStatus, enabled: false });
+  const workspace = useWorkspaceStatusQuery({ enabled: false });
   const root = workspace.data?.currentWorkspace?.rootPath;
   const bindingQuery = useQuery({
     queryKey: queryKeys.projectContentBinding(root ?? ""),
