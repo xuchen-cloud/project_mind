@@ -455,6 +455,7 @@
   flex:1}
 .home-cover-dialog__choices {
   display:flex;
+  flex-wrap:wrap;
   gap:10px;
   margin-top:10px}
 .home-cover-dialog__choices button {
@@ -1006,6 +1007,9 @@ body:has(.workspace-topbar button[aria-label="切换右侧栏"]) .home-rail.is-c
   background-size:cover; background-position:center,var(--home-cover-position);
   filter:blur(24px);
 }
+.home-cover[data-plain="true"] { height:calc(var(--space-32) * 2); }
+.home-cover[data-plain="true"] .home-cover__scenery,
+.home-cover[data-plain="true"] .home-cover__blur { display:none; }
 .home-cover__scenery, .home-cover__blur { opacity:var(--cover-scenery-opacity,1); }
 .home-cover__identity { bottom:0; left:0; right:0; gap:12px; }
 .home-cover__icon { width:32px; height:32px; justify-items:start; }
