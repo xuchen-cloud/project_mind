@@ -1,6 +1,8 @@
 //! Native capture boundary — VR-02, VR-05, VR-06.
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(test, target_os = "windows"))]
+mod wasapi_clock;
 #[cfg(target_os = "windows")]
 pub mod windows;
 

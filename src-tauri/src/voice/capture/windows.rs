@@ -1,8 +1,9 @@
 //! WASAPI shared capture. COM objects stay on one owner thread; raw tracks have
 //! independent bounded queues. Real Windows device/installer acceptance is pending.
 use super::{
-    bounded_activity_frames, bounded_audio_frames, ActivityFrameSink, ActivityHealth, AudioFrame,
-    AudioFrameSink, AudioFrameStream, AudioSource,
+    bounded_activity_frames, bounded_audio_frames,
+    wasapi_clock::{PacketClock, TimingFault, RATE, TIMING_TOLERANCE_SAMPLES},
+    ActivityFrameSink, ActivityHealth, AudioFrame, AudioFrameSink, AudioFrameStream, AudioSource,
 };
 use anyhow::{anyhow, Context, Result};
 use std::{
@@ -18,12 +19,7 @@ use windows::Win32::{
     System::{Com::*, Performance::*},
 };
 
-const RATE: u64 = 48_000;
 const CHANNELS: u16 = 2;
-/// Timing tolerance for WASAPI packet position checks (10ms @ 48kHz).
-/// Shared-mode WASAPI timestamps can be unstable when other applications
-/// (e.g., WeLink meetings) are using the audio device.
-const TIMING_TOLERANCE_SAMPLES: u64 = 480;
 
 pub type WindowsCaptureFault = String;
 pub struct WindowsCaptureOutputs {
@@ -162,6 +158,7 @@ struct Track {
     device_id: String,
     source: AudioSource,
     sinks: Sinks,
+    clock: PacketClock,
     next_sample: u64,
     sequence: u64,
     seen: bool,
@@ -226,6 +223,7 @@ impl Track {
                 device_id: device_id(&device)?,
                 source,
                 sinks,
+                clock: PacketClock::default(),
                 next_sample: 0,
                 sequence: 0,
                 seen: false,
@@ -269,7 +267,7 @@ impl Track {
         }
         Ok(())
     }
-    fn drain(&mut self, epoch: u64, started: u64) -> Result<()> {
+    fn drain(&mut self, epoch: u64, started: u64, frequency: i64) -> Result<()> {
         unsafe {
             while self
                 .capture
@@ -277,14 +275,14 @@ impl Track {
                 .with_context(|| format!("WASAPI {:?} GetNextPacketSize", self.source))?
                 > 0
             {
-                let (mut data, mut frames, mut flags, mut timestamp) =
-                    (std::ptr::null_mut(), 0, 0, 0);
+                let (mut data, mut frames, mut flags, mut device_frame, mut timestamp) =
+                    (std::ptr::null_mut(), 0, 0, 0, 0);
                 self.capture
                     .GetBuffer(
                         &mut data,
                         &mut frames,
                         &mut flags,
-                        None,
+                        Some(&mut device_frame),
                         Some(&mut timestamp),
                     )
                     .with_context(|| format!("WASAPI {:?} GetBuffer", self.source))?;
@@ -315,15 +313,19 @@ impl Track {
                         self.next_sample
                     ));
                 }
-                let position = timestamp.saturating_sub(started) * RATE / 10_000_000;
-                if position + TIMING_TOLERANCE_SAMPLES < self.next_sample {
-                    return Err(anyhow!(
-                        "{:?} late audio packet (position={position}, next_sample={}, frames={frames}, flags={flags:#x}, sequence={}, qpc_100ns={timestamp}, start_qpc_100ns={started})",
-                        self.source,
-                        self.next_sample,
-                        self.sequence
-                    ));
-                }
+                let now = qpc(frequency)?;
+                let position = self.clock
+                    .position(started, now, timestamp, device_frame, self.next_sample)
+                    .map_err(|fault| {
+                        let (reason, detail) = match fault {
+                            TimingFault::Late(position) => ("late audio packet", format!("position={position}")),
+                            TimingFault::InvalidDevicePosition => ("invalid device position", format!("now_qpc_100ns={now}")),
+                        };
+                        anyhow!(
+                            "{:?} {reason} ({detail}, next_sample={}, frames={frames}, flags={flags:#x}, sequence={}, qpc_100ns={timestamp}, start_qpc_100ns={started}, device_frame={device_frame})",
+                            self.source, self.next_sample, self.sequence
+                        )
+                    })?;
                 if position > self.next_sample + TIMING_TOLERANCE_SAMPLES {
                     self.silence_to(epoch, position)?;
                 }
@@ -362,6 +364,7 @@ fn run(
     let started = qpc(frequency)?;
     unsafe {
         mic.client.Start().context("WASAPI Microphone Start")?;
+        sys.clock = PacketClock::new(started, qpc(frequency)?);
         sys.client.Start().context("WASAPI System Start")?;
     }
     ready
@@ -376,8 +379,8 @@ fn run(
             ));
         }
         last_tick = Instant::now();
-        mic.drain(epoch, started)?;
-        sys.drain(epoch, started)?;
+        mic.drain(epoch, started, frequency)?;
+        sys.drain(epoch, started, frequency)?;
         // Render endpoints may emit no callbacks while silent. Leave 100 ms for packet delivery.
         let elapsed = qpc(frequency)?.saturating_sub(started);
         sys.silence_to(epoch, elapsed.saturating_sub(1_000_000) * RATE / 10_000_000)?;
@@ -415,7 +418,7 @@ fn run(
         }
         thread::sleep(Duration::from_millis(10));
     }
-    mic.drain(epoch, started)?;
-    sys.drain(epoch, started)?;
+    mic.drain(epoch, started, frequency)?;
+    sys.drain(epoch, started, frequency)?;
     Ok(())
 }
