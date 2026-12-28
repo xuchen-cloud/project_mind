@@ -197,6 +197,38 @@ test('node-pty staging retains only target prebuilds and preserves all other pac
     ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']);
 });
 
+test('production staging strips dependency maps and declarations only, including nested dependencies', async t => {
+  const f = await fixture(t);
+  const nested = 'node_modules/node-pty/node_modules/fixture-nested';
+  f.lock.packages[nested] = { version: '2.0.0' };
+  for (const root of [f.source, f.production]) await json(path.join(root, 'package-lock.json'), f.lock);
+  await json(path.join(f.production, nested, 'package.json'), { name: 'fixture-nested', version: '2.0.0', license: 'MIT' });
+  const omitted = ['index.js.map', 'index.mjs.map', 'index.cjs.map', 'index.d.ts', 'index.d.mts', 'index.d.cts', 'index.d.ts.map', 'index.d.mts.map', 'index.d.cts.map'];
+  const retained = ['index.js', 'index.mjs', 'index.cjs', 'index.ts', 'index.mts', 'index.cts', 'data.map', 'LICENSE'];
+  const dependencies = ['node_modules/@deepseek-ai/dsh-web-frontend', nested];
+  const resources = ['skills/future-builtin/assets', `node_modules/node-pty/prebuilds/${fixtureTarget}/resources`];
+  for (const location of [...dependencies, ...resources]) {
+    for (const name of [...omitted, ...retained]) await put(path.join(f.production, location, name), `${location}/${name}`);
+  }
+  await stageDshRuntime(f.repository, fixtureTarget, f.production);
+  const { manifest } = await verifyDshDistribution(f.destination, fixtureTarget);
+  for (const location of dependencies) {
+    for (const name of omitted) {
+      const file = `${location}/${name}`;
+      await assert.rejects(lstat(path.join(f.destination, file)), { code: 'ENOENT' }, file);
+      assert.ok(!manifest.files.some(entry => entry.file === file), file);
+      assert.equal(await readFile(path.join(f.production, file), 'utf8'), file);
+    }
+  }
+  for (const location of [...dependencies, ...resources]) {
+    for (const name of resources.includes(location) ? [...omitted, ...retained] : retained) {
+      const file = `${location}/${name}`;
+      assert.equal(await readFile(path.join(f.destination, file), 'utf8'), file);
+      assert.ok(manifest.files.some(entry => entry.file === file), file);
+    }
+  }
+});
+
 test('arm64 and Linux staging select the release target and fail if its node-pty prebuild is missing', async t => {
   for (const target of ['darwin-arm64', 'linux-x64']) await t.test(target, {
     skip: target.startsWith('darwin-') && process.platform === 'win32'

@@ -79,14 +79,18 @@ export async function dshNoticeAssets(roots) {
   } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
-async function copyClean(source, destination, omitDependencies = false, nodePtyTarget) {
+const developmentArtifact = /\.(?:[cm]?js\.map|d\.[cm]?ts(?:\.map)?)$/;
+
+async function copyClean(source, destination, { dependency = false, nodePtyTarget } = {}) {
   await cp(source, destination, { recursive: true, filter: async file => {
     const parts = path.relative(source, file).split(path.sep);
-    if (parts.some(part => excluded.has(part)) || (omitDependencies && parts.includes('node_modules'))) return false;
-    // Keep the complete selected prebuild (including ConPTY helpers), and
-    // leave node-pty's JS, sources and notices outside prebuilds untouched.
-    if (nodePtyTarget && parts[0] === 'prebuilds' && parts.length > 1 && parts[1] !== nodePtyTarget) return false;
-    if ((await lstat(file)).isSymbolicLink()) throw new Error(`Unexpected DSH source symlink: ${file}`);
+    if (parts.some(part => excluded.has(part) || part === 'node_modules')) return false;
+    const prebuild = nodePtyTarget && parts[0] === 'prebuilds';
+    if (prebuild && parts.length > 1 && parts[1] !== nodePtyTarget) return false;
+    const info = await lstat(file);
+    if (info.isSymbolicLink()) throw new Error(`Unexpected DSH source symlink: ${file}`);
+    // Keep the entire selected PTY prebuild and app-owned assets (including skills).
+    if (dependency && !prebuild && info.isFile() && developmentArtifact.test(file)) return false;
     return true;
   } });
 }
@@ -95,7 +99,7 @@ async function copyClean(source, destination, omitDependencies = false, nodePtyT
 // Never reuse the source node_modules or execute host-native lifecycle scripts.
 export async function prepareDshProduction(source, destination, target, run) {
   await mkdir(destination);
-  for (const name of sourceNames) await copyClean(path.join(source, name), path.join(destination, name), true);
+  for (const name of sourceNames) await copyClean(path.join(source, name), path.join(destination, name));
   await run(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--ignore-scripts',
     '--no-audit', '--no-fund', `--os=${target.platform}`, `--cpu=${target.arch}`], destination);
   // dsh-subprocess-local's postinstall only repairs this helper's mode. Apply
@@ -133,7 +137,10 @@ async function copyDependencies(source, destination, target, lock) {
         if (!pinned.optional) throw new Error(`Required DSH dependency does not support ${target.runtimeTarget}: ${pkg.name}`);
         continue;
       }
-      await copyClean(root, copied, true, pkg.name === 'node-pty' ? `${target.platform}-${target.arch}` : undefined);
+      await copyClean(root, copied, {
+        dependency: true,
+        nodePtyTarget: pkg.name === 'node-pty' ? `${target.platform}-${target.arch}` : undefined,
+      });
       roots.push(copied);
       try { await lstat(path.join(root, 'node_modules')); }
       catch (error) { if (error.code === 'ENOENT') continue; throw error; }
@@ -250,7 +257,7 @@ export async function stageDshRuntime(repository, runtimeTarget, production) {
   const lock = JSON.parse(lockBytes);
   const staging = await mkdtemp(path.join(resources, '.dsh-runtime-'));
   try {
-    for (const name of sourceNames) await copyClean(path.join(production, name), path.join(staging, name), true);
+    for (const name of sourceNames) await copyClean(path.join(production, name), path.join(staging, name));
     const roots = await copyDependencies(production, staging, target, lock);
     await validateAssets(staging, target);
     const { notices, packages } = await dshNoticeAssets(roots);
