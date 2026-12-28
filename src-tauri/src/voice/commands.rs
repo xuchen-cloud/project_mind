@@ -72,8 +72,15 @@ fn with_voice_db<T>(state: &AppState, workspace: &crate::WorkspaceRuntime, opera
             }
             Ok(())
         },
-        |voice, db| crate::committed_changes::capture_native_committed(
-            &workspace.agent_binding, db, &request_id, |db| action(voice, db)),
+        |voice, db| {
+            if matches!(operation, "pause" | "end" | "snapshot_get") {
+                Ok(crate::committed_changes::capture_native_committed_best_effort(
+                    &workspace.agent_binding, db, &request_id, |db| action(voice, db)))
+            } else {
+                crate::committed_changes::capture_native_committed(
+                    &workspace.agent_binding, db, &request_id, |db| action(voice, db))
+            }
+        },
     ).map_err(|error| failed(operation, error))?;
     if operation != "snapshot_get" { super::supervision::wake(); }
     if let Some(changes) = changes {

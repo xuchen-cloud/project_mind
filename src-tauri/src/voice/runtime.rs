@@ -319,7 +319,7 @@ impl VoiceRuntime {
                 return Err(error);
             }
         }
-        let result = snapshot_active(db, &active);
+        let result = snapshot_after_capture_start(db, &mut active);
         self.active = Some(active);
         result
     }
@@ -416,7 +416,7 @@ impl VoiceRuntime {
                 return Err(error);
             }
         }
-        snapshot_active(db, active)
+        snapshot_after_capture_start(db, active)
     }
 
     pub fn end(
@@ -676,6 +676,27 @@ fn verify(active: &ActiveSession, session_id: &str, expected_revision: u64) -> R
         return Err(anyhow!("voice session revision conflict"));
     }
     Ok(())
+}
+
+/// A newly opened capture must not outlive a failed start/resume response.
+/// Stop before retrying persistence so a database read failure cannot hide an
+/// active microphone. The supervisor retains and retries the stopped audio.
+fn snapshot_after_capture_start(
+    db: &Database,
+    active: &mut ActiveSession,
+) -> Result<VoiceSessionSnapshot> {
+    match snapshot_active(db, active) {
+        Ok(snapshot) => Ok(snapshot),
+        Err(error) => {
+            let reason = format!("storage_fault: {error:#}");
+            if let Err(stop_error) = stop_for_save(active, "paused", &reason) {
+                return Err(error.context(format!(
+                    "failed to stop newly started capture: {stop_error:#}"
+                )));
+            }
+            Err(error)
+        }
+    }
 }
 
 fn snapshot_active(db: &Database, active: &ActiveSession) -> Result<VoiceSessionSnapshot> {
@@ -1424,6 +1445,72 @@ mod tests {
             },
             fault_send,
         )
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn failed_started_snapshot_stops_capture_and_keeps_audio_for_save_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("voice.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let (mut runtime, _faults) = stopped_capture_runtime(&mut db, root.path(), false, 0);
+        let fault = rusqlite::Connection::open(&path).unwrap();
+        fault
+            .execute_batch(
+                "ALTER TABLE voice_timeline_events RENAME TO hidden_voice_timeline_events",
+            )
+            .unwrap();
+        let active = runtime.active.as_mut().unwrap();
+        active.recording_since = Some(Instant::now());
+        let error = snapshot_after_capture_start(&db, active).unwrap_err();
+        assert!(error.to_string().contains("voice_timeline_events"));
+        assert!(active.run.is_none());
+        assert!(active.recording_since.is_none());
+        assert_eq!(active.persisted.lifecycle, "paused");
+        assert!(active
+            .persisted
+            .pause_reason
+            .as_deref()
+            .unwrap()
+            .contains("voice_timeline_events"));
+        let saved = active.pending_save.as_ref().unwrap();
+        assert_eq!(saved.manifests.len(), 2);
+        assert!(saved
+            .manifests
+            .iter()
+            .all(|manifest| manifest.sample_count == 480));
+        assert!(runtime.needs_supervision());
+
+        fault
+            .execute_batch(
+                "ALTER TABLE hidden_voice_timeline_events RENAME TO voice_timeline_events",
+            )
+            .unwrap();
+        let paused = runtime.snapshot(&mut db, root.path()).unwrap().unwrap();
+        assert_eq!(paused.phase, "paused");
+        assert_eq!(db.voice_saved_duration_ms("fault").unwrap(), 30);
+        let active = runtime.active.as_ref().unwrap();
+        assert!(active.run.is_none());
+        assert!(active.pending_save.is_none());
+        assert!(!runtime.needs_supervision());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn successful_started_snapshot_keeps_capture_running() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("voice.sqlite"), root.path(), None).unwrap();
+        let (mut runtime, _faults) = stopped_capture_runtime(&mut db, root.path(), false, 0);
+        let active = runtime.active.as_mut().unwrap();
+        active.recording_since = Some(Instant::now());
+        assert_eq!(
+            snapshot_after_capture_start(&db, active).unwrap().phase,
+            "recording"
+        );
+        assert!(active.run.is_some());
+        assert!(active.recording_since.is_some());
+        assert!(active.pending_save.is_none());
+        stop_for_save(active, "paused", "user").unwrap();
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]

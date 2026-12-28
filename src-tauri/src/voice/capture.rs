@@ -3,6 +3,8 @@
 pub mod macos;
 #[cfg(any(test, target_os = "windows"))]
 mod wasapi_clock;
+#[cfg(any(test, target_os = "windows"))]
+mod wasapi_process;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
