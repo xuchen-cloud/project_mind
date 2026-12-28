@@ -9,9 +9,25 @@ pub(crate) struct PreparedFile {
     input: FileBytesInput,
     relative_path: Option<String>,
 }
+fn matches_current(
+    current: &crate::db::project_directory_files::DirectoryFile,
+    input: &FileBytesInput,
+) -> bool {
+    match &current.working_hash {
+        Some(hash) => input.version_number == 0 && *hash == input.expected_content_hash,
+        None => {
+            current.version_number == input.version_number
+                && current.content_hash.as_ref() == Some(&input.expected_content_hash)
+        }
+    }
+}
+
 impl PreparedFile {
     pub fn read(db: &Database, input: FileBytesInput, historical: bool) -> Result<Self> {
-        let original = db.project_file_read_bytes(&input)?;
+        if historical && input.version_number == 0 {
+            bail!("历史版本不能引用当前工作内容");
+        }
+        let original = db.project_file_preview_bytes(&input)?;
         if !original.name.to_ascii_lowercase().ends_with(".html")
             && !original.name.to_ascii_lowercase().ends_with(".htm")
             && original.mime != "text/html"
@@ -22,10 +38,7 @@ impl PreparedFile {
             None
         } else {
             let current = db.project_file_resolve(&input.object)?;
-            if current.state != "ready"
-                || current.version_number != input.version_number
-                || current.content_hash.as_deref() != Some(&input.expected_content_hash)
-            {
+            if current.state != "ready" || !matches_current(&current, &input) {
                 bail!("网页文件已变化，请刷新后打开");
             }
             Some(current.relative_path)
@@ -46,8 +59,7 @@ impl PreparedFile {
             let current = db.project_file_resolve(&self.input.object)?;
             if current.state != "ready"
                 || current.relative_path != *path
-                || current.version_number != self.input.version_number
-                || current.content_hash.as_deref() != Some(&self.input.expected_content_hash)
+                || !matches_current(&current, &self.input)
             {
                 bail!("网页文件已变化，请刷新后打开");
             }
@@ -130,9 +142,39 @@ mod tests {
         assert_eq!(style_mime, "text/css");
         assert_eq!(css, b"body{color:blue}");
         let conn = rusqlite::Connection::open(_root.path().join("test.sqlite")).unwrap();
-        assert_eq!(conn.query_row("SELECT COUNT(*) FROM documents", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM documents", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
         assert_eq!(bytes, b"document.title = 'working'");
     }
+    #[test]
+    fn pending_html_uses_current_bytes_only_for_live_previews() {
+        let (_root, db, project, path) = fixture();
+        let first = input(&db, project);
+        let page = path.join("网页 空格/index.html");
+        fs::write(&page, b"<h1>new</h1>").unwrap();
+        let live = db.project_file_resolve(&first.object).unwrap();
+        let pending = FileBytesInput {
+            object: first.object.clone(),
+            version_number: 0,
+            expected_content_hash: live.working_hash.unwrap(),
+        };
+        assert!(PreparedFile::read(&db, pending.clone(), true).is_err());
+        assert!(PreparedFile::read(&db, first.clone(), false).is_err());
+        let site = PreparedFile::read(&db, pending, false).unwrap();
+        assert_eq!(site.bytes, b"<h1>new</h1>");
+        site.validate(&db).unwrap();
+        assert_eq!(
+            PreparedFile::read(&db, first, true).unwrap().bytes,
+            b"<script src='app.js'></script>"
+        );
+        fs::write(&page, b"next").unwrap();
+        assert!(site.validate(&db).is_err());
+    }
+
     #[test]
     fn historical_html_never_loads_current_dependencies() {
         let (_root, db, project, path) = fixture();

@@ -24,6 +24,8 @@ export interface FileBytesResult {
   base64: string;
 }
 export interface ProjectDirectoryFile {
+  /** Ready, unarchived current content; versionNumber/contentHash remain the latest archive. */
+  workingHash?: string | null;
   object: AgentObjectRef;
   relativePath: string;
   name: string;

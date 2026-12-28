@@ -253,7 +253,8 @@ mod tests {
             .project_file_register(&metadata.workspace_id, project.id, "live.pdf")
             .unwrap();
         std::fs::write(&live, [2, 128, 0]).unwrap();
-        let second = db.project_file_resolve(&first.object).unwrap();
+        let pending = db.project_file_resolve(&first.object).unwrap();
+        assert!(pending.working_hash.is_some());
         let history = db
             .document_list_versions(DocumentListVersionsInput {
                 document_id: first.object.id.parse().unwrap(),
@@ -263,12 +264,6 @@ mod tests {
             .iter()
             .find(|version| version.version_number == 1)
             .unwrap();
-        let input = crate::file_version_restore::FileVersionRestore {
-            object: first.object.clone(),
-            version_id: old.id.to_string(),
-            expected_version_number: 2,
-            expected_content_hash: second.content_hash.unwrap(),
-        };
         let binding = WorkspaceBinding {
             workspace_id: metadata.workspace_id,
             generation: "opened".into(),
@@ -284,6 +279,16 @@ mod tests {
                 project_ids: vec![project.id],
                 operations: vec!["source.read".into(), "file.restore".into()],
             },
+        };
+        let mut save = request.clone();
+        save.scope_grant.operations.push("file.update".into());
+        db.file_working_archive(&save, &binding, &first.object, 0, true).unwrap();
+        let second = db.project_file_resolve(&first.object).unwrap();
+        let input = crate::file_version_restore::FileVersionRestore {
+            object: first.object.clone(),
+            version_id: old.id.to_string(),
+            expected_version_number: 2,
+            expected_content_hash: second.content_hash.unwrap(),
         };
         let store = Store {
             db,

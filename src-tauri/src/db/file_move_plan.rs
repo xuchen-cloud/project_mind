@@ -105,13 +105,15 @@ impl Database {
                 if self.conn.query_row("SELECT EXISTS(SELECT 1 FROM file_working_sessions WHERE document_id=?1 AND generation=?2)",params![id,binding.generation],|row|row.get::<_,bool>(0))? {
                     bail!("请先保存并关闭文件编辑器，再重新检查。");
                 }
-                self.file_working_require_archived(id)
-                    .map_err(|_| anyhow!("请先保留当前编辑版本，再重新检查。"))?;
+                self.file_working_require_recovered(id)
+                    .map_err(|_| anyhow!("请先恢复未完成的保存，再重新检查。"))?;
                 let row:Option<(String,String,String)>=self.conn.query_row(
                     "SELECT p.physical_identity,p.state,h.content_hash FROM project_directory_files p JOIN document_versions v ON v.document_id=p.document_id JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE p.document_id=?1 AND v.version_number=?2",
                     params![id,source.expected_version_number],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
                 let (physical, state, hash) =
                     row.ok_or_else(|| anyhow!("请先在文件列表核对当前版本。"))?;
+                let hash = self.working_state(id).map_err(|e| anyhow!(e.message))?
+                    .filter(|s| s.pending).map_or(hash, |s| s.hash);
                 let stamp = source_stamp(&live)?;
                 if fs::metadata(&live)?.len() > crate::file_content::MAX_CONTENT
                     || serde_json::to_string(&file_versions::path_identity(&live)?)? != physical

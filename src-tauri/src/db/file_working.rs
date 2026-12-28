@@ -19,12 +19,12 @@ fn io(e: impl std::fmt::Display) -> crate::agent::errors::AgentError {
         &format!("Cannot persist File working content: {e}"),
     )
 }
-struct Durable<'a> {
+pub(super) struct Durable<'a> {
     conn: &'a rusqlite::Connection,
     previous: i64,
 }
 impl<'a> Durable<'a> {
-    fn new(conn: &'a rusqlite::Connection) -> AgentResult<Self> {
+    pub(super) fn new(conn: &'a rusqlite::Connection) -> AgentResult<Self> {
         let previous = conn
             .pragma_query_value(None, "synchronous", |r| r.get::<_, i64>(0))
             .map_err(io)?;
@@ -40,7 +40,7 @@ impl Drop for Durable<'_> {
         }
     }
 }
-fn read_bounded(path: &Path, expected_hash: &str) -> AgentResult<Vec<u8>> {
+pub(super) fn read_bounded(path: &Path, expected_hash: &str) -> AgentResult<Vec<u8>> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let file = crate::source_file_snapshot::open_regular(path)?;
@@ -90,13 +90,62 @@ fn working_move(from: &Path, to: &Path) -> anyhow::Result<()> {
     })?;
     files::move_exclusive(from, to)
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct State {
-    revision: i64,
-    hash: String,
+// Remove only this attempt's owned snapshot when its transaction fails.
+struct ArchiveSnapshot {
+    path: std::path::PathBuf,
     identity: files::FileIdentity,
-    activity: Option<i64>,
-    pending: bool,
+    committed: bool,
+}
+impl ArchiveSnapshot {
+    fn write(history: &Path, bytes: &[u8], hash: &str) -> AgentResult<Self> {
+        use std::io::Write;
+        let path = history.join(files::token());
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(io)?;
+        let snapshot = Self {
+            path,
+            identity: files::identity(&file).map_err(io)?,
+            committed: false,
+        };
+        file.write_all(bytes).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        drop(file);
+        if files::checksum(&snapshot.path).map_err(io)? != hash
+            || files::path_identity(&snapshot.path).map_err(io)? != snapshot.identity
+        {
+            return Err(error(
+                ErrorCode::IoFailed,
+                "Archive snapshot integrity verification failed",
+            ));
+        }
+        files::sync_directory(history).map_err(io)?;
+        Ok(snapshot)
+    }
+}
+impl Drop for ArchiveSnapshot {
+    fn drop(&mut self) {
+        if !self.committed && files::path_identity(&self.path).ok().as_ref() == Some(&self.identity)
+        {
+            if let Err(error) = fs::remove_file(&self.path).and_then(|_| {
+                files::sync_directory(self.path.parent().unwrap()).map_err(std::io::Error::other)
+            }) {
+                eprintln!("Working archive snapshot cleanup failed: {error}");
+            }
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct State {
+    pub(super) revision: i64,
+    pub(super) hash: String,
+    pub(super) identity: files::FileIdentity,
+    pub(super) activity: Option<i64>,
+    pub(super) pending: bool,
+    #[serde(default)]
+    pub(super) external: bool,
 }
 pub(super) fn stored_working_revision(value: &str) -> anyhow::Result<i64> {
     Ok(serde_json::from_str::<State>(value)?.revision)
@@ -171,7 +220,7 @@ impl Database {
         crate::file_version_service::validate_binding(&request.binding, binding)?;
         self.file_version_registered_target(request, binding, object)
     }
-    fn working_state(&self, id: i64) -> AgentResult<Option<State>> {
+    pub(super) fn working_state(&self, id: i64) -> AgentResult<Option<State>> {
         self.conn
             .query_row(
                 "SELECT state FROM file_working_contents WHERE document_id=?1",
@@ -241,6 +290,7 @@ impl Database {
                     identity: live_identity,
                     activity: None,
                     pending: false,
+                    external: false,
                 };
                 self.working_check_disk(path, &next)?;
                 let tx = self.conn.unchecked_transaction().map_err(io)?;
@@ -272,6 +322,7 @@ impl Database {
             identity: files::path_identity(path).map_err(io)?,
             activity: None,
             pending: false,
+            external: false,
         };
         self.working_check_disk(path, &state)?;
         // Legacy managed copies keep their existing File ID and original live
@@ -724,6 +775,7 @@ impl Database {
             identity: files::identity(&file).map_err(io)?,
             activity: Some(old.activity.unwrap_or(now).max(now)),
             pending: archived_hash.as_deref() != Some(&hash),
+            external: false,
         };
         drop(file);
         files::sync_directory(&staging_parent).map_err(io)?;
@@ -893,6 +945,8 @@ impl Database {
         let _locks = self.file_recovery_write_locks(document.id).map_err(io)?;
         let _permit = self.file_commit_permit()?;
         self.working_recover_locked(object)?;
+        let document =
+            self.working_archive_authorize(request, binding, object, source_checkpoint)?;
         if let Some((_, baseline)) = drop_intent {
             let actual = self.move_baseline_locked(document.id)?;
             if actual != *baseline {
@@ -917,17 +971,9 @@ impl Database {
         let target = Path::new(&document.managed_path);
         let history = Path::new(&document.history_dir_path);
         files::create_owned_directories(&self.workspace_root, history).map_err(io)?;
-        let snapshot = history.join(files::token());
-        let (hash, identity, _) =
-            files::snapshot_bounded(target, &snapshot, Some(crate::file_content::MAX_CONTENT))
-                .map_err(io)?;
-        if hash != state.hash || identity != state.identity {
-            return Err(error(
-                ErrorCode::FileChangedUnregistered,
-                "File changed while archiving working content",
-            ));
-        }
-        files::sync_directory(history).map_err(io)?;
+        let bytes = read_bounded(target, &state.hash)?;
+        let mut cleanup = ArchiveSnapshot::write(history, &bytes, &state.hash)?;
+        let snapshot = &cleanup.path;
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
@@ -941,7 +987,7 @@ impl Database {
             .filter(|v| *v <= u32::MAX as i64)
             .ok_or_else(|| error(ErrorCode::BudgetExceeded, "File version exhausted"))?;
         let timestamp = super::now_iso();
-        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,'working')",params![document.id,version,document.name,self.encode_path_ref(target),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
+        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,?7)",params![document.id,version,document.name,self.encode_path_ref(target),self.encode_path_ref(snapshot),timestamp,if state.external { "external" } else { "working" }]).map_err(io)?;
         let version_id = tx.last_insert_rowid();
         tx.execute("INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)",params![version_id,state.hash]).map_err(io)?;
         let changed=tx.execute("UPDATE documents SET current_version_number=?1,version_count=version_count+1,updated_at=?2 WHERE id=?3 AND current_version_number=?4",params![version,timestamp,document.id,document.current_version_number]).map_err(io)?;
@@ -970,6 +1016,7 @@ impl Database {
             )?;
         }
         tx.commit().map_err(io)?;
+        cleanup.committed = true;
         self.working_status(object, &state)
     }
     fn working_drop_marker(
@@ -1037,7 +1084,14 @@ impl Database {
         workspace: &str,
         now: i64,
     ) -> AgentResult<Vec<ObjectRef>> {
-        let mut stmt=self.conn.prepare("SELECT d.id,d.project_id,w.state FROM file_working_contents w JOIN documents d ON d.id=w.document_id").map_err(io)?;
+        // Missing or conflicted files keep their saved copy for recovery.
+        // Rejoining a ready path makes overdue work eligible again.
+        let mut stmt = self.conn.prepare(
+            "SELECT d.id,d.project_id,w.state FROM file_working_contents w
+             JOIN documents d ON d.id=w.document_id
+             LEFT JOIN project_directory_files f ON f.document_id=d.id
+             WHERE f.state IS NULL OR f.state='ready'",
+        ).map_err(io)?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -1050,11 +1104,16 @@ impl Database {
         let mut result = Vec::new();
         for row in rows {
             let (id, project, state) = row.map_err(io)?;
-            let state: State = serde_json::from_str(&state).map_err(io)?;
-            if state.pending
-                && state
-                    .activity
-                    .is_some_and(|at| at.saturating_add(IDLE_MS) <= now)
+            // Invalid state must surface as a per-file archive failure rather
+            // than preventing healthy files from reaching the archive loop.
+            if serde_json::from_str::<State>(&state)
+                .map(|state| {
+                    state.pending
+                        && state
+                            .activity
+                            .is_some_and(|at| at.saturating_add(IDLE_MS) <= now)
+                })
+                .unwrap_or(true)
             {
                 result.push(ObjectRef {
                     workspace_id: workspace.into(),
@@ -1160,8 +1219,11 @@ impl Database {
         let id: i64 = object.id.parse()?;
         self.working_recover_locked(object)
             .map_err(|e| anyhow::anyhow!(e.message))?;
-        let Some(state) = self.working_state(id).map_err(|e| anyhow::anyhow!(e.message))?
-            .filter(|state| state.pending) else {
+        let Some(state) = self
+            .working_state(id)
+            .map_err(|e| anyhow::anyhow!(e.message))?
+            .filter(|state| state.pending)
+        else {
             return Ok(None);
         };
         let document = self.document_record(id)?;
@@ -1174,9 +1236,10 @@ impl Database {
             }
             Ok(_) => {}
         }
-        Ok(Some(files::path_identity(path)? == state.identity && files::checksum(path)? == state.hash))
+        Ok(Some(
+            files::path_identity(path)? == state.identity && files::checksum(path)? == state.hash,
+        ))
     }
-
 }
 #[cfg(test)]
 thread_local! {
@@ -1278,7 +1341,6 @@ impl Database {
         binding: &WorkspaceBinding,
         input: &crate::file_working::WorkingRecoveryArchive,
     ) -> AgentResult<WorkingStatus> {
-        use std::io::Write;
         let _durable = Durable::new(&self.conn)?;
         let object = &input.object;
         let document = self.working_authorize(request, binding, object)?;
@@ -1310,21 +1372,8 @@ impl Database {
         let bytes = self.working_saved_bytes(document.id, &state)?;
         let history = Path::new(&document.history_dir_path);
         files::create_owned_directories(&self.workspace_root, history).map_err(io)?;
-        let snapshot = history.join(files::token());
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&snapshot)
-            .map_err(io)?;
-        file.write_all(&bytes).map_err(io)?;
-        file.sync_all().map_err(io)?;
-        if files::checksum(&snapshot).map_err(io)? != state.hash {
-            return Err(error(
-                ErrorCode::IoFailed,
-                "Recovery snapshot integrity verification failed",
-            ));
-        }
-        files::sync_directory(history).map_err(io)?;
+        let mut cleanup = ArchiveSnapshot::write(history, &bytes, &state.hash)?;
+        let snapshot = &cleanup.path;
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
@@ -1351,7 +1400,7 @@ impl Database {
             .filter(|v| *v <= u32::MAX as i64)
             .ok_or_else(|| error(ErrorCode::BudgetExceeded, "File version exhausted"))?;
         let timestamp = super::now_iso();
-        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,'working')", params![document.id,version,document.name,self.encode_path_ref(Path::new(&document.managed_path)),self.encode_path_ref(&snapshot),timestamp]).map_err(io)?;
+        tx.execute("INSERT INTO document_versions(document_id,version_number,name,source_path,managed_path,created_at,origin) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![document.id,version,document.name,self.encode_path_ref(Path::new(&document.managed_path)),self.encode_path_ref(snapshot),timestamp,if state.external { "external" } else { "working" }]).map_err(io)?;
         tx.execute("INSERT INTO source_file_version_hashes(document_version_id,content_hash) VALUES (?1,?2)", params![tx.last_insert_rowid(),state.hash]).map_err(io)?;
         if tx.execute("UPDATE documents SET current_version_number=?1,version_count=version_count+1,updated_at=?2 WHERE id=?3 AND current_version_number=?4",params![version,timestamp,document.id,input.expected_version_number]).map_err(io)? != 1 { return Err(error(ErrorCode::RevisionConflict, "History changed before recovery archive")); }
         state.pending = false;
@@ -1379,6 +1428,7 @@ impl Database {
             },
         )?;
         tx.commit().map_err(io)?;
+        cleanup.committed = true;
         Ok(saved)
     }
     #[cfg(test)]
@@ -1425,10 +1475,14 @@ impl Database {
         let (saved_preview, external_preview) = if metadata_only || !comparison {
             (None, None)
         } else {
-            let oversized: bool = self.conn.query_row(
-                "SELECT length(bytes)>?2 FROM file_working_contents WHERE document_id=?1",
-                params![document.id, RECOVERY_PREVIEW_LIMIT as i64], |r| r.get(0),
-            ).map_err(io)?;
+            let oversized: bool = self
+                .conn
+                .query_row(
+                    "SELECT length(bytes)>?2 FROM file_working_contents WHERE document_id=?1",
+                    params![document.id, RECOVERY_PREVIEW_LIMIT as i64],
+                    |r| r.get(0),
+                )
+                .map_err(io)?;
             let saved = if oversized {
                 crate::file_working::RecoveryPreview {
                     text: None,
@@ -1436,7 +1490,10 @@ impl Database {
                     modified_at_ms: state.activity,
                 }
             } else {
-                recovery_preview(self.working_saved_bytes(document.id, &state)?, state.activity)
+                recovery_preview(
+                    self.working_saved_bytes(document.id, &state)?,
+                    state.activity,
+                )
             };
             (
                 Some(saved),
@@ -1509,7 +1566,9 @@ impl Database {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|t| t.as_millis() as i64);
         let mut bytes = Vec::new();
-        file.take(RECOVERY_PREVIEW_LIMIT + 1).read_to_end(&mut bytes).map_err(io)?;
+        file.take(RECOVERY_PREVIEW_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
         if bytes.len() as u64 > RECOVERY_PREVIEW_LIMIT {
             return Ok(unavailable("too_large"));
         }

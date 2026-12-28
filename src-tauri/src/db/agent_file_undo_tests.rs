@@ -187,7 +187,9 @@ fn register_manual_edit(db: &Database, f: &Fixture, bytes: &[u8]) {
     fs::write(&current.managed_path, bytes).unwrap();
     let updated = db.project_file_resolve(&f.object).unwrap();
     assert_eq!(updated.state, "ready");
-    assert_eq!(i64::from(updated.version_number), current.current_version_number + 1);
+    assert_eq!(i64::from(updated.version_number), current.current_version_number);
+    let saved = db.file_working_archive(&f.request, &f.request.binding, &f.object, 0, true).unwrap();
+    assert_eq!(saved.archived_version_number, current.current_version_number + 1);
 }
 
 fn modify(f: &Fixture) -> OperationEntry {

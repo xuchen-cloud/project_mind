@@ -8,6 +8,7 @@ import { fileDocumentApi } from "../../services/fileDocumentApi";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { projectFileApi } from "../../services/projectFileApi";
 import { htmlPreviewApi } from "../../services/htmlPreviewApi";
+import { queryKeys } from "../../lib/queryKeys";
 import { ProjectFileContent } from "./ProjectFileContent";
 import { ProjectFileIdentityActions } from "./ProjectFileIdentityActions";
 import { ProjectContentMoveContext } from "../../lib/project-content-move-context";
@@ -804,7 +805,7 @@ it('previews without Session or model; latest and fixed version share the same F
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><ProjectFileContent {...input} onViewChange={change} /></QueryClientProvider>);
   await screen.findByText('version2');
-  expect(screen.getByRole('button', { name: '文件查看版本' }).textContent).toBe('v2');
+  expect(screen.getByRole('button', { name: '文件查看版本' }).textContent).toBe('当前内容');
   await chooseVersion(1);
   await screen.findByText('version1');
   expect(change).toHaveBeenCalledWith({ versionNumber: 1, sourceLocator: undefined, line: undefined, page: undefined });
@@ -1609,4 +1610,95 @@ it("rechecks pending edits before offering file location actions after refresh",
   expect(await screen.findByRole("button", { name: "选择文件" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "保存到历史版本" })).toBeNull();
   expect(fileWorkingApi.recoveryRead).toHaveBeenCalledTimes(2);
+});
+
+it('reads unarchived latest text with a working hash, keeps history fixed and emits no invented source', async () => {
+  const onSourceReady = vi.fn();
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({...await projectFileApi.resolve(binding, object), workingHash:'working'});
+  vi.mocked(projectFileApi.readBytes).mockImplementation(async (_, request) => ({object,versionNumber:request.versionNumber,contentHash:request.expectedContentHash,name:'sample.txt',mime:'text/plain',byteLength:request.versionNumber===0?7:8,base64:btoa(request.versionNumber===0?'current':'version1')}));
+  vi.mocked(fileDocumentApi.sourceRead).mockImplementation(async (_, request) => ({...source(request.versionNumber,request.versionNumber===0?'current':'version1'),contentHash:request.expectedContentHash}));
+  const rendered = view({...input,onSourceReady} as typeof input);
+  await screen.findByText('current');
+  expect(projectFileApi.readBytes).toHaveBeenLastCalledWith(binding,{object,versionNumber:0,expectedContentHash:'working'});
+  expect(fileDocumentApi.sourceRead).not.toHaveBeenCalled();
+  expect(onSourceReady.mock.calls.every(([value])=>value===null)).toBe(true);
+  expect(screen.getByRole('button',{name:'文件查看版本'})).toHaveTextContent('当前内容');
+  expect(screen.queryByText('v0')).toBeNull();
+  await chooseVersion(1);
+  await screen.findByText('version1');
+  expect(projectFileApi.readBytes).toHaveBeenLastCalledWith(binding,{object,versionNumber:1,expectedContentHash:'hash1'});
+  expect(onSourceReady).toHaveBeenLastCalledWith(expect.objectContaining({fileVersion:1,revision:'hash1'}));
+  rendered.unmount();
+  expect(fileWorkingApi.archive).not.toHaveBeenCalled();
+});
+
+it('passes latest working HTML to the native preview without using history version bytes', async () => {
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({object,relativePath:'sample.html',name:'sample.html',versionNumber:2,contentHash:'hash2',workingHash:'working',state:'ready',reason:null});
+  vi.mocked(projectFileApi.readBytes).mockResolvedValue({object,versionNumber:0,contentHash:'working',name:'sample.html',mime:'text/html',byteLength:7,base64:btoa('current')});
+  vi.mocked(fileDocumentApi.sourceRead).mockResolvedValue({...source(0,'current','sample.html','html'),contentHash:'working'});
+  view();
+  await waitFor(()=>expect(htmlPreviewApi.create).toHaveBeenCalledWith(binding,{object,versionNumber:0,expectedContentHash:'working'},false));
+});
+
+it('refreshes latest unarchived content after an invalidation without archiving it', async () => {
+  let hash='working1';
+  vi.mocked(projectFileApi.resolve).mockImplementation(async()=>({object,relativePath:'sample.txt',name:'sample.txt',versionNumber:2,contentHash:'hash2',workingHash:hash,state:'ready',reason:null}));
+  vi.mocked(projectFileApi.readBytes).mockImplementation(async (_, request) => ({object,versionNumber:request.versionNumber,contentHash:request.expectedContentHash,name:'sample.txt',mime:'text/plain',byteLength:hash.length,base64:btoa(hash)}));
+  vi.mocked(fileDocumentApi.sourceRead).mockImplementation(async (_, request) => ({...source(0,hash),contentHash:request.expectedContentHash}));
+  const rendered=view();
+  await screen.findByText('working1');
+  hash='working2';
+  await act(async()=>{await rendered.client.invalidateQueries({queryKey:queryKeys.documentVersions(7)});});
+  await screen.findByText('working2');
+  fireEvent.click(screen.getByRole('button',{name:'刷新'}));
+  await waitFor(()=>expect(projectFileApi.readBytes).toHaveBeenCalledTimes(3));
+  rendered.unmount();
+  expect(fileWorkingApi.archive).not.toHaveBeenCalled();
+});
+
+it('reads latest unarchived PDF bytes while keeping archive metadata fixed',async()=>{
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({object,relativePath:'sample.pdf',name:'sample.pdf',versionNumber:2,contentHash:'hash2',workingHash:'working',state:'ready',reason:null});
+  vi.mocked(projectFileApi.readBytes).mockResolvedValue({object,name:'sample.pdf',mime:'application/pdf',versionNumber:0,contentHash:'working',base64:btoa('binary'),byteLength:6});
+  view();
+  await waitFor(()=>expect(projectFileApi.readBytes).toHaveBeenCalledWith(binding,{object,versionNumber:0,expectedContentHash:'working'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'文件查看版本'})).toHaveTextContent('当前内容'));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('allows explicitly retaining latest unarchived text without opening an editor session',async()=>{
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({object,relativePath:'sample.txt',name:'sample.txt',versionNumber:2,contentHash:'hash2',workingHash:'working',state:'ready',reason:null});
+  vi.mocked(projectFileApi.readBytes).mockResolvedValue({object,versionNumber:0,contentHash:'working',name:'sample.txt',mime:'text/plain',byteLength:7,base64:btoa('current')});
+  vi.mocked(fileWorkingApi.archive).mockImplementation(async()=>{
+    vi.mocked(projectFileApi.resolve).mockResolvedValue({object,relativePath:'sample.txt',name:'sample.txt',versionNumber:3,contentHash:'working',state:'ready',reason:null});
+    vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({object,currentVersionNumber:3,currentContentHash:'working',versions:[{...version(3),contentHash:'working'},version(2)],nextCursor:null});
+    vi.mocked(projectFileApi.readBytes).mockResolvedValue({object,versionNumber:3,contentHash:'working',name:'sample.txt',mime:'text/plain',byteLength:7,base64:btoa('current')});
+    vi.mocked(fileDocumentApi.sourceRead).mockResolvedValue({...source(3,'current'),contentHash:'working'});
+    return {...workingStatus(),revision:3,contentHash:'working',archivedVersionNumber:3};
+  });
+  view();await screen.findByText('current');
+  keepVersion();
+  await waitFor(()=>expect(fileWorkingApi.archive).toHaveBeenCalledWith(binding,object));
+  await waitFor(()=>expect(screen.queryByRole('menu')).toBeNull());
+  expect(fileWorkingApi.open).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it("refreshes a clean editor when an external write precedes the watcher without forcing an archive", async () => {
+  relatedFixture("# Original", "sample.md", "text/markdown", "markdown");
+  view();
+  await screen.findByRole("heading", { name: "Original" });
+  vi.mocked(fileWorkingApi.tick).mockRejectedValueOnce(new AgentApiError({
+    code: "FILE_CHANGED_UNREGISTERED", message: "External edit", retryable: false,
+  }));
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({
+    object, name: "sample.md", relativePath: "sample.md", versionNumber: 2, contentHash: "hash2",
+    workingHash: "changed", state: "ready", reason: null,
+  });
+  vi.mocked(fileWorkingApi.open).mockResolvedValue({
+    ...workingStatus(), sessionId: "new-session", name: "sample.md", base64: btoa("# Changed"),
+    format: "markdown", model: null, revision: 3, contentHash: "changed", pendingArchive: true,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  expect(await screen.findByRole("heading", { name: "Changed" })).toBeVisible();
+  expect(fileWorkingApi.archive).not.toHaveBeenCalled();
 });

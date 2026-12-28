@@ -1312,3 +1312,108 @@ fn unsupported_drop_sources_do_not_stage_or_consume_the_original() {
             .exists());
     }
 }
+
+#[test]
+fn saved_pending_drop_plan_reaches_explicit_archive_without_mutating_preview() {
+    let mut f = fixture();
+    let file = import(&mut f);
+    let session = saved_pending(&mut f, &file);
+    let source = source(&f, &file.name, b"replacement");
+    let plan =
+        f.db.file_drop_plan(None, "", vec![source.to_string_lossy().into_owned()])
+            .unwrap();
+    let target = plan.entries[0]
+        .conflict
+        .as_ref()
+        .unwrap()
+        .update
+        .clone()
+        .expect("saved pending work can be archived by explicit overwrite preparation");
+    assert_eq!(
+        f.db.document_record(file.id)
+            .unwrap()
+            .current_version_number,
+        1
+    );
+    assert!(
+        f.db.file_working_open_status(&f.request, &f.binding, &session.object)
+            .unwrap()
+            .pending_archive
+    );
+    f.db.file_drop_prepare(
+        &f.request,
+        &f.binding,
+        &source,
+        target,
+        Some(SourceDisposition::Copy),
+    )
+    .unwrap();
+    assert_eq!(
+        f.db.document_record(file.id)
+            .unwrap()
+            .current_version_number,
+        2
+    );
+}
+
+#[test]
+fn saved_pending_catalogue_removal_is_blocked_until_explicit_archive() {
+    for directory in [false, true] {
+        let mut f = fixture();
+        let file = if directory {
+            let root = f.db.file_scope_root(None).unwrap();
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join("registered.md"), b"original").unwrap();
+            let registered =
+                f.db.project_file_register(&f.binding.workspace_id, None, "registered.md")
+                    .unwrap();
+            f.db.document_record(registered.object.id.parse().unwrap())
+                .unwrap()
+        } else {
+            import(&mut f)
+        };
+        let session = saved_pending(&mut f, &file);
+        let error =
+            f.db.document_delete(crate::models::DocumentDeleteInput {
+                document_id: file.id,
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("归档"), "{error}");
+        assert_eq!(fs::read(&file.managed_path).unwrap(), b"saved pending");
+        assert!(f.db.document_record(file.id).is_ok());
+        assert!(
+            f.db.file_working_open_status(&f.request, &f.binding, &session.object)
+                .unwrap()
+                .pending_archive
+        );
+        f.db.file_working_archive(&f.request, &f.binding, &session.object, 101, true)
+            .unwrap();
+        f.db.document_delete(crate::models::DocumentDeleteInput {
+            document_id: file.id,
+        })
+        .unwrap();
+        assert!(f.db.document_record(file.id).is_err());
+        if directory {
+            assert_eq!(fs::read(&file.managed_path).unwrap(), b"saved pending");
+        }
+    }
+}
+
+#[test]
+fn saved_pending_drop_plan_refuses_unregistered_live_change() {
+    let mut f = fixture();
+    let file = import(&mut f);
+    saved_pending(&mut f, &file);
+    fs::write(&file.managed_path, b"external edit after saved pending").unwrap();
+    let source = source(&f, &file.name, b"replacement");
+    let plan =
+        f.db.file_drop_plan(None, "", vec![source.to_string_lossy().into_owned()])
+            .unwrap();
+    assert!(plan.entries[0].conflict.as_ref().unwrap().update.is_none());
+    assert_eq!(
+        f.db.document_record(file.id)
+            .unwrap()
+            .current_version_number,
+        1
+    );
+}

@@ -61,7 +61,7 @@ export function projectFilePreviewKind(name: string, mime: string): Kind {
   if (/^(text\/|application\/(json|xml))/u.test(mime) || /\.(txt|log|csv)$/iu.test(name) || /^(readme|license)$/iu.test(name)) return "text";
   return "unsupported";
 }
-interface Loaded { working?:FileWorkingOpen; resourceController?: AbortController; resolveResource?: (reference:string) => Promise<string|undefined>; binding: AgentWorkspaceBinding; object: AgentObjectRef; resources: Record<string,string>; warnings:string[]; name: string; renderName: string; kind: Kind; text?: string; bytes?: Uint8Array; version: number; contentHash: string; rendererId: number; reload: number; versions: FileVersionMetadata[]; signal: AbortSignal }
+interface Loaded { currentContent?: boolean; working?:FileWorkingOpen; resourceController?: AbortController; resolveResource?: (reference:string) => Promise<string|undefined>; binding: AgentWorkspaceBinding; object: AgentObjectRef; resources: Record<string,string>; warnings:string[]; name: string; renderName: string; kind: Kind; text?: string; bytes?: Uint8Array; version: number; contentHash: string; rendererId: number; reload: number; versions: FileVersionMetadata[]; signal: AbortSignal }
 function archivedWorkingSource(file:Pick<Loaded,'object'|'name'|'versions'>,working?:FileWorkingStatus):AgentSourceRef|null {
   return working&&!working.pendingArchive&&file.versions.some(item=>item.versionNumber===working.archivedVersionNumber&&item.contentHash===working.contentHash)
     ?{object:file.object,revision:working.contentHash,fileVersion:working.archivedVersionNumber,recordVersion:null,blockId:null,locator:null,title:file.name,excerpt:""}:null;
@@ -322,7 +322,12 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
               if (status.revision === latestLoaded.current.working.revision && status.contentHash === latestLoaded.current.working.contentHash) acknowledgeWorkingStatus(context,status,false);
               else if (!editorDirty.current) setReload(value => value + 1);
             }
-          } else if ((history.currentVersionNumber !== retained.version || history.currentContentHash !== retained.contentHash) && !editorDirty.current) setReload(value => value + 1);
+          } else {
+            const current = await projectFileApi.resolve(binding, object);
+            signal.throwIfAborted();
+            if (isCurrentRenderer(context) && !editorDirty.current && (current.state !== "ready"
+              || current.versionNumber !== retained.version || (current.workingHash ?? current.contentHash) !== retained.contentHash)) setReload(value => value + 1);
+          }
         }
       }
       return {...history,versions};
@@ -391,7 +396,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
   }, [versionNumber]);
   useEffect(() => {
     sourceCallback.current?.(null);
-    const retainEditorOrHtml = (previous: Loaded | undefined) => (previous?.kind === "office" || previous?.kind === "markdown" || (previous?.kind === "html" && !sourceMode.current)) && (selection === undefined || (!previous.working && previous.version === selection)) ? previous : undefined;
+    const retainEditorOrHtml = (previous: Loaded | undefined) => (previous?.kind === "office" || previous?.kind === "markdown" || (previous?.kind === "html" && !sourceMode.current)) && (selection === undefined || (!previous.working && !previous.currentContent && previous.version === selection)) ? previous : undefined;
     if (editorDirty.current && selection === undefined) { setReading(false); return; }
     const retained=latestLoaded.current;
     if(selection===undefined && retained?.working && retained.reload===reload){
@@ -427,7 +432,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       prepareOffice(live?.name);
       if (live && !sameObject(live.object, object)) throw new Error("当前文件所属项目不符。");
       setRecoveryFile(live && live.state !== "ready" ? live : undefined);
-      if (live) setLoaded(previous => (previous?.kind === "office" || previous?.kind === "markdown") ? retainEditorOrHtml(previous) : previous?.kind === "html" && live.state === "ready" && previous.version === live.versionNumber && previous.contentHash === live.contentHash ? previous : undefined);
+      if (live) setLoaded(previous => (previous?.kind === "office" || previous?.kind === "markdown") ? retainEditorOrHtml(previous) : previous?.kind === "html" && live.state === "ready" && previous.version === live.versionNumber && previous.contentHash === (live.workingHash ?? live.contentHash) ? previous : undefined);
       const history = await fileDocumentApi.versionsList(binding, { object, limit: 50 });
       signal.throwIfAborted();
       if (!sameObject(history.object, object)) throw new Error("文件版本所属项目不符。");
@@ -456,6 +461,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         }
       }else if(openedWorking.current){await releaseWorking();signal.throwIfAborted();}
       const version = selection ?? working?.archivedVersionNumber ?? live!.versionNumber;
+      const currentContent = !working && selection === undefined && !!live?.workingHash;
       let selected = working ? {id:String(version),versionNumber:version,name:working.name,createdAt:"",contentHash:working.contentHash,isCurrent:true} : history.versions.find(item => item.versionNumber === version);
       let versions = history.versions;
       if (!selected && selection !== undefined) {
@@ -469,8 +475,8 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       if (!selected) throw new Error("此历史版本不存在或已不可用；不会替换为最新版本。");
       if (!working && live && (live.versionNumber !== history.currentVersionNumber || live.contentHash !== selected.contentHash)) throw new Error("文件在对账后发生变化，请刷新。");
       if (!selected.contentHash) throw new Error("此版本尚未登记完整原件校验信息。");
-      setLoaded(previous => (previous?.kind === "office" || previous?.kind === "markdown") ? retainEditorOrHtml(previous) : previous?.kind === "html" && previous.version === version && previous.contentHash === selected.contentHash ? previous : undefined);
-      const input = { object, versionNumber: version, expectedContentHash: selected.contentHash };
+      setLoaded(previous => (previous?.kind === "office" || previous?.kind === "markdown") ? retainEditorOrHtml(previous) : previous?.kind === "html" && previous.version === version && previous.contentHash === (currentContent ? live!.workingHash : selected.contentHash) ? previous : undefined);
+      const input = { object, versionNumber: currentContent ? 0 : version, expectedContentHash: currentContent ? live!.workingHash! : selected.contentHash };
       // The Office command reads and verifies the fixed original natively.
       // Avoid the generic 10 MiB preview read and a second base64 round trip.
       if (projectFilePreviewKind(selected.name, "") === "office") {
@@ -482,13 +488,13 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       }
       const result = working ? {object,name:working.name,mime:"text/markdown",base64:working.base64,byteLength:Uint8Array.from(atob(working.base64),c=>c.charCodeAt(0)).length,versionNumber:version,contentHash:working.contentHash} : await projectFileApi.readBytes(binding, input);
       signal.throwIfAborted();
-      if (!sameObject(result.object, object) || result.versionNumber !== version || result.contentHash !== (working?.contentHash ?? selected.contentHash)) throw new Error("文件字节与请求的固定版本不一致。");
+      if (!sameObject(result.object, object) || result.versionNumber !== (working ? version : input.versionNumber) || result.contentHash !== (working?.contentHash ?? input.expectedContentHash)) throw new Error("文件字节与请求的固定版本不一致。");
       const bytes = fileBytes(result);
       if (bytes.byteLength !== result.byteLength) throw new Error("文件字节不完整。");
       const kind = projectFilePreviewKind(result.name, result.mime);
       let text: string | undefined;
       // Native source pagination verifies the same immutable version/hash on every page.
-      if (working) text = new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes);
+      if (working || (currentContent && (kind === "text" || kind === "html"))) text = new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes);
       else if (kind === "text" || kind === "markdown" || kind === "html") text = (await readCompleteFileSource(binding, input, signal)).text;
       else if (kind === "code") text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       signal.throwIfAborted();
@@ -537,7 +543,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       // Its fixed baseline must survive that asynchronous read until CAS save.
       if (editorDirty.current && selection === undefined) return;
       if(working)sourceCallback.current?.(archivedWorkingSource({object,name:working.name,versions:history.versions},working));
-      else sourceCallback.current?.({ object: result.object, revision: result.contentHash, fileVersion: result.versionNumber, recordVersion: null, blockId: null, locator: null, title: result.name, excerpt: "" });
+      else sourceCallback.current?.(currentContent ? null : { object: result.object, revision: result.contentHash, fileVersion: result.versionNumber, recordVersion: null, blockId: null, locator: null, title: result.name, excerpt: "" });
       const rendererId = ++rendererSequence.current;
       const resourceController = kind === "markdown" && selection === undefined ? new AbortController() : undefined;
       const resolveResource = resourceController ? async (reference: string) => {
@@ -559,12 +565,12 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       } : undefined;
       setLoaded(previous => {
         const sameHtml = previous?.kind === "html" && kind === "html" && previous.version === version && previous.contentHash === result.contentHash && previous.reload === reload && previous.binding.workspaceId === binding.workspaceId && previous.binding.generation === binding.generation;
-        return { working,binding, object: result.object, name: live?.name ?? result.name, renderName: result.name, kind, text, resources, resolveResource, resourceController, warnings, bytes: kind === "image" || kind === "pdf" ? bytes : undefined, version, contentHash: result.contentHash, rendererId: sameHtml ? previous.rendererId : rendererId, reload, versions, signal };
+        return { currentContent,working,binding, object: result.object, name: live?.name ?? result.name, renderName: result.name, kind, text, resources, resolveResource, resourceController, warnings, bytes: kind === "image" || kind === "pdf" ? bytes : undefined, version, contentHash: result.contentHash, rendererId: sameHtml ? previous.rendererId : rendererId, reload, versions, signal };
       });
     })().catch(failure => { if (!signal.aborted) { if (!editorDirty.current) setLoaded(undefined); setError(message(failure)); sourceCallback.current?.(null); } }).finally(() => { if (!signal.aborted) setReading(false); });
     return () => { lifetime.abort(); sourceCallback.current?.(null); };
   }, [workspaceRoot, projectId, fileId, selection, reload, visible]);
-  const valid = loaded && (!(loaded.kind==="office"||loaded.kind==="markdown")||(selection===undefined?!!loaded.working:!loaded.working)) && (!loaded.signal.aborted || ((loaded.kind === "html" && !source) || loaded.kind === "office" || loaded.kind === "markdown")) && (selection === undefined || loaded.version === selection) ? loaded : undefined;
+  const valid = loaded && (!(loaded.kind==="office"||loaded.kind==="markdown")||(selection===undefined?!!loaded.working:!loaded.working)) && (!loaded.signal.aborted || ((loaded.kind === "html" && !source) || loaded.kind === "office" || loaded.kind === "markdown")) && (selection === undefined || (!loaded.currentContent && loaded.version === selection)) ? loaded : undefined;
   moveContext.current = valid;
   editorContext.current = valid?.kind === "office" || valid?.kind === "markdown" ? valid : undefined;
   function editorDirtyChanged(context: Loaded, dirty: boolean) {
@@ -614,7 +620,17 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     }
   }
   async function archiveNow(signal: AbortSignal) {
-    const context = editorContext.current;
+    const context = moveContext.current;
+    if (context && !context.working && selectionRef.current === undefined) {
+      const status = await fileWorkingApi.archive(context.binding, context.object);
+      if (signal.aborted || !isCurrentRenderer(context) || selectionRef.current !== undefined) return;
+      if (!sameObject(status.object, context.object) || status.pendingArchive || status.contentHash !== context.contentHash
+        || status.archivedVersionNumber < context.version) throw new Error("返回的版本与当前内容不符，请刷新后重新核对。");
+      sourceCallback.current?.(null);
+      setReload(value => value + 1);
+      useFeedbackStore.getState().pushToast({tone:"success",title:`已保留 v${status.archivedVersionNumber}`,detail:context.name});
+      return;
+    }
     if (!context?.working || !editorFlush.current || editorReady.current !== editorIdentity(context)) {
       throw new Error("编辑器尚未就绪，请稍后重试。");
     }
@@ -646,10 +662,15 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       if(editorFlush.current)await editorFlush.current();
       const current=latestLoaded.current;
       if(current?.working){
-        const status=await fileWorkingApi.tick(current.binding,current.object);
+        const status = await fileWorkingApi.tick(current.binding, current.object).catch(failure => {
+          // A manual refresh can beat the directory watcher. Let the normal
+          // resolve path capture the change or present both copies for recovery.
+          if (failure instanceof AgentApiError && failure.code === "FILE_CHANGED_UNREGISTERED" && !editorDirty.current) return null;
+          throw failure;
+        });
         const retained=latestLoaded.current;
-        if(retained?.working?.sessionId!==current.working.sessionId)return;
-        if(status.revision===retained.working.revision&&status.contentHash===retained.working.contentHash){
+        if(retained?.working?.sessionId!==current.working.sessionId || editorDirty.current)return;
+        if(status && status.revision===retained.working.revision&&status.contentHash===retained.working.contentHash){
           acknowledgeWorkingStatus(current,status);
           // Linked images no longer have their own version events. A manual
           // refresh must read them again even if the Markdown text is unchanged.
@@ -688,11 +709,11 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
     <header className="project-file-content__toolbar">
       {(valid?.kind === "office" || valid?.kind === "markdown") ? <span ref={setEditorMenu} inert={!sameBinding(registeredBinding, editorBinding)} className="project-file-content__file-menu" /> : null}
       <strong title={valid?.name}>{valid?.name ?? "文件"}</strong>
-      <FileVersionMenu label="文件查看版本" triggerLabel={selection === undefined ? (valid?.working ? "当前内容" : valid ? `v${valid.version}` : "版本") : `v${selection}`}
+      <FileVersionMenu label="文件查看版本" triggerLabel={selection === undefined ? (valid ? "当前内容" : "版本") : `v${selection}`}
         versions={availableVersions.some(item => item.versionNumber === selection) || selection === undefined ? availableVersions : [...availableVersions, { id: String(selection), versionNumber: selection }]}
-        selectedVersion={selection} includeLatest latestLabel={valid?.kind === "office" || valid?.kind === "markdown" ? "当前内容" : undefined} latestVersion={selection === undefined ? valid?.version : availableVersions.find(item => item.isCurrent)?.versionNumber}
+        selectedVersion={selection} includeLatest latestLabel="当前内容" latestVersion={selection === undefined ? valid?.version : availableVersions.find(item => item.isCurrent)?.versionNumber}
         visible={visible} onSelect={choose}
-        onArchive={selection === undefined && valid?.working && sameBinding(registeredBinding, editorBinding) ? archiveNow : undefined} />
+        onArchive={selection === undefined && (valid?.working || valid?.currentContent) && sameBinding(registeredBinding, editorBinding) ? archiveNow : undefined} />
       {valid?.kind === "html" ? <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</ChromeButton> : null}
       {(valid?.kind === "office" || valid?.kind === "markdown") ? <span ref={setEditorToolbar} inert={!sameBinding(registeredBinding, editorBinding)} className="project-file-content__office-actions" /> : null}
       <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></ChromeButton>
@@ -737,7 +758,7 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
       {!valid && reading && visible ? <EditorLoading fileName={fileName} stage="resolve" /> : valid?.kind === "unsupported" ? <p role="status">此格式暂不支持应用内预览或编辑；文件身份和版本仍保留。可使用工具栏在外部应用打开当前原件。</p>
         : valid?.kind === "office" ? (officeHostError ? <div>{hostErrorDismissed ? null : <><p role="alert">{officeHostError}</p><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => setHostErrorDismissed(true)}>关闭提示</ChromeButton></>}<ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={() => { setOfficeHostError(undefined); setReload(value => value + 1); }}>重试加载编辑器</ChromeButton></div> : OfficeFileContent ? <OfficeFileContent visible={visible} fileName={valid.renderName} toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty => editorDirtyChanged(valid, dirty)} onSaved={editorSaved} /> : <EditorLoading fileName={valid.renderName} stage="runtime" />)
         : valid?.kind === "markdown" ? <Suspense fallback={<EditorLoading format="markdown" stage="runtime" />}><MarkdownFileContent toolbar={editorToolbar} menuToolbar={editorMenu} binding={valid.binding} working={valid.working} baseline={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} text={valid.text!} resources={valid.resources} resolveResource={valid.resolveResource} line={line} sourceMode={source} initialView={initialView || views.current.has(valid.version) ? {...initialView,...views.current.get(valid.version)} : undefined} onViewChange={viewChanged} readOnly={selection !== undefined} registerFlush={registerEditorFlush} onDirtyChange={dirty=>editorDirtyChanged(valid, dirty)} onSaved={editorSaved}/></Suspense>
-        : valid?.kind === "html" && !showSource ? <HtmlWebviewContent key={`${valid.version}:${valid.rendererId}`} binding={valid.binding} input={{object:valid.object,versionNumber:valid.version,expectedContentHash:valid.contentHash}} historical={selection !== undefined} visible={visible} />
+        : valid?.kind === "html" && !showSource ? <HtmlWebviewContent key={`${valid.version}:${valid.rendererId}`} binding={valid.binding} input={{object:valid.object,versionNumber:valid.currentContent ? 0 : valid.version,expectedContentHash:valid.contentHash}} historical={selection !== undefined} visible={visible} />
         : valid ? <DshFilePreview key={`${valid.version}:${valid.rendererId}:${valid.kind}:${showSource}`} kind={showSource ? "text" : valid.kind} name={valid.renderName} text={valid.text} bytes={showSource ? undefined : valid.bytes} resources={valid.resources} signal={valid.signal} line={line} page={page} initialView={initialView || views.current.has(valid.version) ? { ...initialView, ...views.current.get(valid.version) } : undefined} onViewChange={viewChanged} /> : null}
     </div>
   </section>;
