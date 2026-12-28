@@ -52,6 +52,7 @@ export interface VoiceSessionSnapshot {
   activityWarning: string | null;
   projectId: number | null;
   recognitionError?: string | null;
+  recognitionReconnecting?: boolean;
   projectNoteId: number | null;
   workspaceNoteId: number | null;
 }
@@ -70,6 +71,7 @@ export interface VoicePlaybackSnapshot {
   phase: string;
   chunks: VoicePlaybackChunk[];
   recognitionError?: string | null;
+  captureWarning?: string | null;
 }
 export interface VoiceTranscriptSegment {
   id: string;

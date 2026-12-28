@@ -158,7 +158,7 @@ export function VoiceCaptionWindow() {
       setSession(next.phase === "ended" ? null : next);
       setError(null);
       if (next.phase === "ended") {
-        await closeWindow();
+        if (!next.pauseReason?.startsWith("storage_fault:") && !next.pauseReason?.startsWith("capture_fault:")) await closeWindow();
         return;
       }
     } catch (cause) {
@@ -199,6 +199,8 @@ export function VoiceCaptionWindow() {
     }
   }
 
+  const captureWarning = savedRecord?.pauseReason?.startsWith("storage_fault:") || savedRecord?.pauseReason?.startsWith("capture_fault:") ? savedRecord.pauseReason : null;
+  const savedLabel = captureWarning ? "部分原音已保存" : "录音已保存";
   const paused = session?.phase === "paused";
   const ending = session?.phase === "ending";
   const togglePause = () => {
@@ -215,13 +217,15 @@ export function VoiceCaptionWindow() {
     <main aria-label="语音记录浮窗" className={`voice-caption-shell ${collapsed ? "voice-caption-shell--collapsed" : ""}`}>
       <div className="voice-caption-header" data-tauri-drag-region>
         <div title={session?.pauseReason ?? undefined} className="voice-caption-status" data-tauri-drag-region>
-          <span className={`voice-caption-status-dot ${savedRecord ? "voice-caption-status-dot--saved" : ending || paused ? "voice-caption-status-dot--paused" : ""}`} role={collapsed ? "img" : undefined} aria-label={collapsed ? (savedRecord ? "录音已保存" : ending ? "音频待保存" : paused ? "已暂停" : "正在录音") : undefined} aria-hidden={collapsed ? undefined : true} />
-          {!collapsed ? <span>{savedRecord ? "录音已保存" : ending ? "音频待保存" : paused ? "已暂停" : session ? "正在录音" : ""}</span> : null}
+          <span className={`voice-caption-status-dot ${savedRecord ? "voice-caption-status-dot--saved" : ending || paused ? "voice-caption-status-dot--paused" : ""}`} role={collapsed ? "img" : undefined} aria-label={collapsed ? (savedRecord ? savedLabel : ending ? "音频待保存" : paused ? "已暂停" : "正在录音") : undefined} aria-hidden={collapsed ? undefined : true} />
+          {!collapsed ? <span>{savedRecord ? savedLabel : ending ? "音频待保存" : paused ? "已暂停" : session ? "正在录音" : ""}</span> : null}
           {session ? <span className="voice-caption-clock" aria-label="录音时间">{duration(session.activeMs)}</span> : null}
         </div>
         <div className="voice-caption-header-actions">
           {collapsed && (commandError || error) ? <span role="img" aria-label="语音状态更新失败" title={commandError || error || undefined} className="text-danger"><AlertTriangle size={14} aria-hidden="true" /></span> : null}
-          {collapsed && !ending && session?.recognitionError ? <span role="img" aria-label="转写已中断，录音继续" title={`实时转写已中断，录音继续保存。${session.recognitionError}`} className="text-danger"><AlertTriangle size={14} aria-hidden="true" /></span> : null}
+          {collapsed && !session?.recognitionReconnecting && session?.recognitionError ? <span role="img" aria-label={paused ? "转写已中断，录音已暂停" : ending ? "转写已中断，原音待保存" : "转写已中断，录音继续"} title={`${paused ? "录音已暂停。" : ending ? "原音待保存。" : "录音继续保存。"}${session.recognitionError}`} className="text-danger"><AlertTriangle size={14} aria-hidden="true" /></span> : null}
+          {collapsed && session?.recognitionReconnecting ? <span role="img" aria-label="转写正在重连" title={`转写连接中断，正在重连。${session.recognitionError ?? ""}`} className="text-danger"><AlertTriangle size={14} aria-hidden="true" /></span> : null}
+          {collapsed && captureWarning ? <span role="img" aria-label="录音可能不完整" title={captureWarning} className="text-danger"><AlertTriangle size={14} aria-hidden="true" /></span> : null}
           {collapsed && session ? <>
             <IconButton size="sm" className="voice-caption-icon-button" disabled={busy || !!savedRecord || ending} aria-label={paused ? "开始录音" : "暂停录音"} title={paused ? "开始录音" : "暂停录音"} onClick={togglePause}>{paused ? <Play size={14} /> : <Pause size={14} />}</IconButton>
             <IconButton size="sm" variant="danger" className="voice-caption-icon-button" disabled={busy || !!savedRecord || ending} aria-label="结束录音" title="结束录音" onClick={endSession}><Square size={13} /></IconButton>
@@ -246,8 +250,10 @@ export function VoiceCaptionWindow() {
           </div>
           {ending ? <p role="status" className="voice-caption-error">{session?.pauseReason || "录音已停止，音频尚未保存"}</p> : null}
           {session?.activityWarning ? <p role="status" className="voice-caption-error">{session.activityWarning}</p> : null}
-          {!ending && session?.liveTranscriptionDegraded ? <p role="status" className="voice-caption-error">录音正常，文字稍后补齐</p> : null}
-          {!ending && session?.recognitionError ? <p role="alert" className="voice-caption-error" title={session.recognitionError}>实时转写已中断，录音继续保存。{session.recognitionError}</p> : null}
+          {captureWarning ? <p role="alert" className="voice-caption-error">录音可能不完整：{captureWarning}</p> : null}
+          {session?.recognitionReconnecting ? <p role="status" className="voice-caption-error">转写连接中断，正在重连。{session.recognitionError} {paused ? "录音已暂停。" : ending ? "录音已停止，原音待保存。" : "双轨原音继续保存。"}</p> : null}
+          {!ending && !session?.recognitionReconnecting && session?.liveTranscriptionDegraded ? <p role="status" className="voice-caption-error">{paused ? "录音已暂停，文字稍后补齐" : "录音正常，文字稍后补齐"}</p> : null}
+          {!session?.recognitionReconnecting && session?.recognitionError ? <p role="alert" className="voice-caption-error" title={session.recognitionError}>{paused ? "实时转写已中断，录音已暂停。" : ending ? "实时转写已中断，原音待保存。" : "实时转写已中断，录音继续保存。"}{session.recognitionError}</p> : null}
           {commandError ? <p role="alert" className="voice-caption-error">{commandError}</p> : null}
           {error ? <p role="alert" className="voice-caption-error" title={error}>{error}</p> : null}
           {session ? <div className="voice-caption-controls">

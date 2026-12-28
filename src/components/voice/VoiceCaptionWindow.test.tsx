@@ -386,3 +386,20 @@ it("refreshes ending authority after save failure so another stop cannot be subm
   expect(mocks.openRecord).not.toHaveBeenCalled();
   view.unmount();
 });
+
+it.each(["recording", "paused", "ending"])("reports reconnecting without claiming paused or ending audio is recording (%s)", async phase => {
+  mocks.snapshotGet.mockResolvedValue({ ...liveFields, sessionId: "s1", revision: 3, phase, activeMs: 1234, recognitionReconnecting: true, recognitionError: "network lost", liveTranscriptionDegraded: true });
+  const view = render(<VoiceCaptionWindow />);
+  expect(await screen.findByText(/转写连接中断，正在重连/)).toHaveTextContent("network lost");
+  if (phase !== "recording") expect(screen.queryByText(/录音正常|录音继续保存/)).not.toBeInTheDocument();
+  view.unmount();
+});
+it.each(["capture_fault: device lost", "storage_fault: disk full"])("opens a partially saved record and reports capture fault: %s", async pauseReason => {
+  mocks.end.mockResolvedValue({ ...liveFields, sessionId: "s1", revision: 4, phase: "ended", activeMs: 1234, pauseReason });
+  const view = render(<VoiceCaptionWindow />);
+  fireEvent.click(await screen.findByRole("button", { name: "结束录音" }));
+  await waitFor(() => expect(mocks.openRecord).toHaveBeenCalled());
+  expect(await screen.findByText(/录音可能不完整/)).toHaveTextContent(pauseReason);
+  expect(screen.queryByText("录音已保存")).not.toBeInTheDocument();
+  view.unmount();
+});

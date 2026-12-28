@@ -1130,4 +1130,16 @@ describe("VoiceRecordPanel", () => {
       limit: 100,
     });
   });
+  it("shows committed recovery cursor and original audio truncation separately", async () => {
+    const saved = await mocks.playbackGet();
+    mocks.playbackGet.mockResolvedValue({ ...saved, captureWarning: "capture_fault: device lost" });
+    mocks.recoveryGet.mockResolvedValue([{ id: 3, startMs: 1000, endMs: 6000, cursorMs: 3000, status: "failed", error: "network timeout" },
+      { id: 4, startMs: 6000, endMs: null, cursorMs: 6000, status: "waiting", error: "worker stopped" }]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><VoiceRecordPanel target={{ scope: "workspace", recordId: 7 }} /></QueryClientProvider>);
+    expect(await screen.findByText(/原音可能不完整/)).toHaveTextContent("device lost");
+    expect(await screen.findByText(/已补至 0:03/)).toHaveTextContent("network timeout");
+    expect(screen.getByText(/worker stopped/)).not.toHaveTextContent("已补至");
+  });
+
 });
