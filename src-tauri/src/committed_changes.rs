@@ -61,16 +61,61 @@ pub(crate) fn capture_native_committed<T>(
     request_id: &str,
     action: impl FnOnce(&mut crate::db::Database) -> anyhow::Result<T>,
 ) -> anyhow::Result<(anyhow::Result<T>, Option<CommittedChanges>)> {
-    let before = db.committed_change_watermark().map_err(|e| anyhow::anyhow!(e.message))?;
-    let result = action(db);
-    let changes = match db.committed_changes_since(binding, request_id, before) {
-        Ok(changes) => changes,
+    let before = db
+        .committed_change_watermark()
+        .map_err(|e| anyhow::anyhow!(e.message))?;
+    Ok(capture_native_committed_since(
+        binding,
+        db,
+        request_id,
+        Some(before),
+        action,
+    ))
+}
+
+/// Device stop and supervision must run even if the notification log is unreadable.
+/// Authorization and revision checks remain the responsibility of the action.
+pub(crate) fn capture_native_committed_best_effort<T>(
+    binding: &WorkspaceBinding,
+    db: &mut crate::db::Database,
+    request_id: &str,
+    action: impl FnOnce(&mut crate::db::Database) -> anyhow::Result<T>,
+) -> (anyhow::Result<T>, Option<CommittedChanges>) {
+    let before = match db.committed_change_watermark() {
+        Ok(before) => Some(before),
         Err(error) => {
-            eprintln!("Committed change notification capture failed: {}", error.message);
+            eprintln!(
+                "Committed change notification watermark failed: {}",
+                error.message
+            );
             None
         }
     };
-    Ok((result, changes))
+    capture_native_committed_since(binding, db, request_id, before, action)
+}
+
+fn capture_native_committed_since<T>(
+    binding: &WorkspaceBinding,
+    db: &mut crate::db::Database,
+    request_id: &str,
+    before: Option<i64>,
+    action: impl FnOnce(&mut crate::db::Database) -> anyhow::Result<T>,
+) -> (anyhow::Result<T>, Option<CommittedChanges>) {
+    let result = action(db);
+    let changes =
+        before.and_then(
+            |before| match db.committed_changes_since(binding, request_id, before) {
+                Ok(changes) => changes,
+                Err(error) => {
+                    eprintln!(
+                        "Committed change notification capture failed: {}",
+                        error.message
+                    );
+                    None
+                }
+            },
+        );
+    (result, changes)
 }
 
 pub(crate) trait CommittedChangePublisher {
@@ -90,4 +135,79 @@ pub(crate) fn publish_to(handle: &tauri::AppHandle, changes: CommittedChanges) {
         let _ = handle.emit("record:head-changed", head);
     }
     let _ = handle.emit("mind:changed", &changes);
+}
+
+#[cfg(test)]
+mod voice_stop_tests {
+    use super::*;
+    use crate::db::Database;
+
+    fn binding() -> WorkspaceBinding {
+        WorkspaceBinding {
+            workspace_id: "w".into(),
+            generation: "g".into(),
+        }
+    }
+
+    #[test]
+    fn voice_stop_runs_when_notification_watermark_is_unreadable() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute_batch("ALTER TABLE agent_change_log RENAME TO unavailable_change_log")
+            .unwrap();
+        assert!(db.committed_change_watermark().is_err());
+        let mut stopped = false;
+        let (result, changes) =
+            capture_native_committed_best_effort(&binding(), &mut db, "stop", |_| {
+                stopped = true;
+                Ok(())
+            });
+        result.unwrap();
+        assert!(stopped);
+        assert!(changes.is_none());
+    }
+
+    #[test]
+    fn voice_stop_preserves_action_error_when_notification_watermark_is_unreadable() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute_batch("ALTER TABLE agent_change_log RENAME TO unavailable_change_log")
+            .unwrap();
+        let (result, changes) =
+            capture_native_committed_best_effort::<()>(&binding(), &mut db, "stale", |_| {
+                Err(anyhow::anyhow!("voice session revision conflict"))
+            });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "voice session revision conflict"
+        );
+        assert!(changes.is_none());
+    }
+
+    #[test]
+    fn voice_stop_captures_committed_notifications_when_watermark_is_available() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let connection = rusqlite::Connection::open(path).unwrap();
+        let (result, changes) = capture_native_committed_best_effort(
+            &binding(),
+            &mut db,
+            "stop",
+            |_| {
+                connection.execute("INSERT INTO agent_change_log(object_key,scope_key,operation,revision,created_at) VALUES ('w/workspace/todo/1','workspace','update','r','now')", []).unwrap();
+                Ok(())
+            },
+        );
+        result.unwrap();
+        let changes = changes.unwrap();
+        assert_eq!(changes.request_id, "stop");
+        assert_eq!(changes.changed_refs.len(), 1);
+    }
 }

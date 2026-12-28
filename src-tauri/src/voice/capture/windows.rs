@@ -1,12 +1,16 @@
 //! WASAPI shared capture. COM objects stay on one owner thread; raw tracks have
 //! independent bounded queues. Real Windows device/installer acceptance is pending.
+pub use super::wasapi_process::{
+    WindowsCaptureFault, WindowsCaptureOutputs, WindowsCaptureSession,
+};
 use super::{
-    bounded_activity_frames, bounded_audio_frames,
     wasapi_clock::{PacketClock, PacketTime, TimingFault, RATE},
-    ActivityFrameSink, ActivityHealth, AudioFrame, AudioFrameSink, AudioFrameStream, AudioSource,
+    wasapi_process::{self as wire, packet, pcm},
+    AudioSource,
 };
 use anyhow::{anyhow, Context, Result};
 use std::{
+    io::Read,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -21,120 +25,76 @@ use windows::Win32::{
 
 const CHANNELS: u16 = 2;
 
-pub type WindowsCaptureFault = String;
-pub struct WindowsCaptureOutputs {
-    pub microphone: AudioFrameStream,
-    pub system: AudioFrameStream,
-    pub activity_microphone: AudioFrameStream,
-    pub activity_system: AudioFrameStream,
-    pub recognition_microphone: Option<AudioFrameStream>,
-    pub recognition_system: Option<AudioFrameStream>,
-    pub faults: tokio::sync::mpsc::Receiver<WindowsCaptureFault>,
+impl WindowsCaptureSession {
+    // Only enumerate endpoints here. Opening either stream belongs to the helper.
+    pub fn preflight() -> Result<()> {
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("voice-endpoints".into())
+            .spawn(move || {
+                let result = (|| -> Result<()> {
+                    let _com = Com::new()?;
+                    unsafe {
+                        let devices = CoCreateInstance::<_, IMMDeviceEnumerator>(
+                            &MMDeviceEnumerator,
+                            None,
+                            CLSCTX_ALL,
+                        )?;
+                        devices.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+                        devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                    }
+                    Ok(())
+                })();
+                let _ = tx.send(result);
+            })?;
+        rx.recv_timeout(wire::STARTUP)
+            .context("Windows audio preflight timed out or stopped")?
+    }
 }
 
-pub struct WindowsCaptureSession {
-    stop: Arc<AtomicBool>,
-    join: Option<thread::JoinHandle<()>>,
-}
-impl WindowsCaptureSession {
-    pub fn preflight() -> Result<()> {
-        thread::spawn(|| -> Result<()> {
-            let _com = Com::new()?;
-            let devices = unsafe {
-                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?
-            };
-            unsafe {
-                devices.GetDefaultAudioEndpoint(eCapture, eConsole)?;
-                devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            }
-            Ok(())
-        })
-        .join()
-        .map_err(|_| anyhow!("Windows audio preflight panicked"))?
+pub fn helper_main() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new(wire::FLAG)) {
+        return None;
     }
-    pub fn start(
-        epoch: u64,
-        capacity: usize,
-        recognize: bool,
-    ) -> Result<(Self, WindowsCaptureOutputs)> {
-        let queue = || bounded_audio_frames(capacity).map_err(|error| anyhow!("{error:?}"));
-        let (mic, microphone) = queue()?;
-        let (sys, system) = queue()?;
-        let activity_health = Arc::new(ActivityHealth::default());
-        let (mic_activity, activity_microphone) =
-            bounded_activity_frames(capacity, activity_health.clone())
-                .map_err(|error| anyhow!("{error:?}"))?;
-        let (sys_activity, activity_system) = bounded_activity_frames(capacity, activity_health)
-            .map_err(|error| anyhow!("{error:?}"))?;
-        let (mic_asr, recognition_microphone) = if recognize {
-            let (a, b) = queue()?;
-            (Some(a), Some(b))
-        } else {
-            (None, None)
-        };
-        let (sys_asr, recognition_system) = if recognize {
-            let (a, b) = queue()?;
-            (Some(a), Some(b))
-        } else {
-            (None, None)
-        };
-        let (faults_send, faults) = tokio::sync::mpsc::channel(4);
-        let (ready_send, ready) = mpsc::sync_channel(1);
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let join = thread::Builder::new()
-            .name("voice-wasapi".into())
-            .spawn(move || {
-                let result = run(
-                    epoch,
-                    &stopped,
-                    (mic, mic_activity, mic_asr),
-                    (sys, sys_activity, sys_asr),
-                    &ready_send,
-                );
-                if let Err(error) = result {
-                    let detail = format!("{error:#}");
-                    let _ = ready_send.try_send(Err(detail.clone()));
-                    let _ = faults_send.try_send(detail);
-                }
-            })?;
-        let capture = Self {
-            stop,
-            join: Some(join),
-        };
-        match ready.recv_timeout(Duration::from_secs(10)) {
-            Ok(Ok(())) => Ok((
-                capture,
-                WindowsCaptureOutputs {
-                    microphone,
-                    system,
-                    activity_microphone,
-                    activity_system,
-                    recognition_microphone,
-                    recognition_system,
-                    faults,
-                },
-            )),
-            result => {
-                capture.stop.store(true, Ordering::Release);
-                Err(anyhow!("Windows audio startup failed: {result:?}"))
+    if args.next().is_some() {
+        return Some(2);
+    }
+    Some(match execute() {
+        Ok(()) => {
+            if packet(wire::DONE, &[]).is_ok() {
+                0
+            } else {
+                1
             }
         }
-    }
-    pub fn stop(&mut self) -> Result<()> {
-        self.stop.store(true, Ordering::Release);
-        if let Some(join) = self.join.take() {
-            join.join()
-                .map_err(|_| anyhow!("Windows audio thread panicked"))?;
+        Err(error) => {
+            let detail = format!("{error:#}");
+            let _ = packet(wire::FAULT, detail.as_bytes());
+            1
         }
-        Ok(())
-    }
+    })
 }
-impl Drop for WindowsCaptureSession {
-    fn drop(&mut self) {
-        let _ = self.stop();
+
+fn execute() -> Result<()> {
+    let mut byte = [0];
+    std::io::stdin().read_exact(&mut byte)?;
+    if byte != [wire::START] {
+        return Err(anyhow!("invalid WASAPI start"));
     }
+    let stop = Arc::new(AtomicBool::new(false));
+    let signal = stop.clone();
+    thread::Builder::new()
+        .name("voice-wasapi-control".into())
+        .spawn(move || {
+            if std::io::stdin().read_exact(&mut byte).is_err() || byte != [wire::STOP] {
+                std::process::exit(1);
+            }
+            signal.store(true, Ordering::Release);
+        })?;
+    run(&stop)
 }
+
 struct Com;
 impl Com {
     fn new() -> Result<Self> {
@@ -151,13 +111,12 @@ impl Drop for Com {
         }
     }
 }
-type Sinks = (AudioFrameSink, ActivityFrameSink, Option<AudioFrameSink>);
 struct Track {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     device_id: String,
     source: AudioSource,
-    sinks: Sinks,
+    started: bool,
     clock: PacketClock,
     next_sample: u64,
     sequence: u64,
@@ -165,9 +124,7 @@ struct Track {
 }
 impl Drop for Track {
     fn drop(&mut self) {
-        unsafe {
-            let _ = self.client.Stop();
-        }
+        let _ = self.stop();
     }
 }
 fn device_id(device: &IMMDevice) -> Result<String> {
@@ -179,7 +136,7 @@ fn device_id(device: &IMMDevice) -> Result<String> {
     }
 }
 impl Track {
-    fn new(devices: &IMMDeviceEnumerator, source: AudioSource, sinks: Sinks) -> Result<Self> {
+    fn new(devices: &IMMDeviceEnumerator, source: AudioSource) -> Result<Self> {
         unsafe {
             let device = devices
                 .GetDefaultAudioEndpoint(
@@ -221,7 +178,7 @@ impl Track {
                 capture,
                 device_id: device_id(&device)?,
                 source,
-                sinks,
+                started: false,
                 clock: PacketClock::default(),
                 next_sample: 0,
                 sequence: 0,
@@ -229,43 +186,32 @@ impl Track {
             })
         }
     }
-    fn send(&mut self, epoch: u64, samples: &[f32]) -> Result<()> {
+    fn stop(&mut self) -> Result<()> {
+        if std::mem::take(&mut self.started) {
+            unsafe { self.client.Stop() }
+                .with_context(|| format!("WASAPI {:?} Stop", self.source))?;
+        }
+        Ok(())
+    }
+    fn send(&mut self, samples: &[f32]) -> Result<()> {
         for chunk in samples.chunks(480 * usize::from(CHANNELS)) {
-            let frame = AudioFrame {
-                source: self.source,
-                epoch,
-                sequence: self.sequence,
-                start_sample: self.next_sample,
-                captured_at_ns: self.next_sample * 1_000_000_000 / RATE,
-                clock_error_ns: 0,
-                media_position_ns: self.next_sample * 1_000_000_000 / RATE,
-                sample_rate: RATE as u32,
-                channels: CHANNELS,
-                samples: chunk.to_vec(),
-            };
+            pcm(self.source, chunk)?;
             self.next_sample += chunk.len() as u64 / u64::from(CHANNELS);
             self.sequence += 1;
-            self.sinks
-                .0
-                .try_push(frame.clone())
-                .map_err(|_| anyhow!("{:?} raw audio queue unavailable", self.source))?;
-            self.sinks.1.push(&frame);
-            if let Some(asr) = &self.sinks.2 {
-                asr.try_push_recognition(frame);
-            }
         }
         Ok(())
     }
-    fn silence_to(&mut self, epoch: u64, sample: u64) -> Result<()> {
+    fn silence_to(&mut self, sample: u64) -> Result<()> {
         while self.next_sample < sample {
-            self.send(
-                epoch,
-                &vec![0.0; (sample - self.next_sample).min(480) as usize * usize::from(CHANNELS)],
-            )?;
+            self.send(&vec![
+                0.0;
+                (sample - self.next_sample).min(480) as usize
+                    * usize::from(CHANNELS)
+            ])?;
         }
         Ok(())
     }
-    fn drain(&mut self, epoch: u64, started: u64, frequency: i64) -> Result<()> {
+    fn drain(&mut self, started: u64, frequency: i64) -> Result<()> {
         unsafe {
             while self
                 .capture
@@ -302,7 +248,7 @@ impl Track {
                     .ReleaseBuffer(frames)
                     .with_context(|| format!("WASAPI {:?} ReleaseBuffer", self.source))?;
                 let now = qpc(frequency)?;
-                let packet = PacketTime {
+                let timing = PacketTime {
                     started,
                     now,
                     timestamp,
@@ -312,7 +258,7 @@ impl Track {
                     timestamp_error: flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0,
                 };
                 let was_local = self.clock.uses_local_time();
-                let position = self.clock.place(packet, self.next_sample)
+                let position = self.clock.place(timing, self.next_sample)
                     .map_err(|fault| {
                         let reason = match fault {
                             TimingFault::Interrupted => "audio timeline interrupted".into(),
@@ -324,13 +270,17 @@ impl Track {
                         )
                     })?;
                 if !was_local && self.clock.uses_local_time() {
-                    use std::io::Write;
-                    let _ = writeln!(std::io::stderr(),
-                        "WASAPI {:?} using local audio clock (flags={flags:#x}, sequence={}, device_frame={device_frame}, next_sample={}, qpc_100ns={timestamp}, now_qpc_100ns={now})",
-                        self.source, self.sequence, self.next_sample);
+                    packet(
+                        wire::LOCAL_CLOCK,
+                        &[if self.source == AudioSource::Microphone {
+                            0
+                        } else {
+                            1
+                        }],
+                    )?;
                 }
-                self.silence_to(epoch, position)?;
-                self.send(epoch, &samples)?;
+                self.silence_to(position)?;
+                self.send(&samples)?;
                 self.last_packet = Instant::now();
             }
         }
@@ -344,19 +294,13 @@ fn qpc(frequency: i64) -> Result<u64> {
     }
     Ok((value as u128 * 10_000_000 / frequency as u128) as u64)
 }
-fn run(
-    epoch: u64,
-    stop: &AtomicBool,
-    microphone: Sinks,
-    system: Sinks,
-    ready: &mpsc::SyncSender<std::result::Result<(), String>>,
-) -> Result<()> {
+fn run(stop: &AtomicBool) -> Result<()> {
     let _com = Com::new()?;
     let devices = unsafe {
         CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?
     };
-    let mut mic = Track::new(&devices, AudioSource::Microphone, microphone)?;
-    let mut sys = Track::new(&devices, AudioSource::System, system)?;
+    let mut mic = Track::new(&devices, AudioSource::Microphone)?;
+    let mut sys = Track::new(&devices, AudioSource::System)?;
     let mut frequency = 0;
     unsafe {
         QueryPerformanceFrequency(&mut frequency)?;
@@ -364,12 +308,13 @@ fn run(
     let started = qpc(frequency)?;
     unsafe {
         mic.client.Start().context("WASAPI Microphone Start")?;
+        mic.started = true;
+        packet(wire::OPEN, &[])?;
         sys.clock = PacketClock::new(started, qpc(frequency)?);
         sys.client.Start().context("WASAPI System Start")?;
+        sys.started = true;
     }
-    ready
-        .send(Ok(()))
-        .map_err(|_| anyhow!("capture startup cancelled"))?;
+    packet(wire::READY, &[])?;
     let mut last_check = Instant::now();
     let mut last_tick = Instant::now();
     while !stop.load(Ordering::Acquire) {
@@ -379,11 +324,11 @@ fn run(
             ));
         }
         last_tick = Instant::now();
-        mic.drain(epoch, started, frequency)?;
-        sys.drain(epoch, started, frequency)?;
+        mic.drain(started, frequency)?;
+        sys.drain(started, frequency)?;
         // Render endpoints may emit no callbacks while silent. Leave 100 ms for packet delivery.
         let elapsed = qpc(frequency)?.saturating_sub(started);
-        sys.silence_to(epoch, elapsed.saturating_sub(1_000_000) * RATE / 10_000_000)?;
+        sys.silence_to(elapsed.saturating_sub(1_000_000) * RATE / 10_000_000)?;
         if mic.last_packet.elapsed() > Duration::from_secs(2) {
             return Err(anyhow!("Windows microphone stopped delivering audio"));
         }
@@ -418,7 +363,9 @@ fn run(
         }
         thread::sleep(Duration::from_millis(10));
     }
-    mic.drain(epoch, started, frequency)?;
-    sys.drain(epoch, started, frequency)?;
+    mic.drain(started, frequency)?;
+    sys.drain(started, frequency)?;
+    mic.stop()?;
+    sys.stop()?;
     Ok(())
 }

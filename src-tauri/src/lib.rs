@@ -1827,16 +1827,12 @@ pub fn run() {
                             }
                             drop(current);
                             let mut db = lock_mutex(&workspace.voice_db);
-                            let captured = committed_changes::capture_native_committed(
+                            let (result, changes) = committed_changes::capture_native_committed_best_effort(
                                 &workspace.agent_binding,
                                 &mut db,
                                 "voice-supervisor",
                                 |db| voice.snapshot(db, &workspace.paths.root_path),
                             );
-                            let (result, changes) = match captured {
-                                Ok(captured) => captured,
-                                Err(error) => (Err(error), None),
-                            };
                             let (recover, diarize, error) = match result {
                                 Ok(snapshot) => {
                                     let busy = !workspace.ai_secrets_unlocked()
