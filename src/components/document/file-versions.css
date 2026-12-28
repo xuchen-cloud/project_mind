@@ -10,3 +10,13 @@
   .file-versions__columns { grid-template-columns:minmax(0,1fr); grid-template-rows:140px minmax(0,1fr); height:60dvh; gap:12px; }
 }
 .file-versions h2 { overflow-wrap:anywhere; }
+
+.mind-modern .file-versions__version {
+  height: auto;
+  white-space: normal;
+  border-radius: var(--radius-6);
+  padding: var(--space-8);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.mind-modern .file-versions__version[aria-pressed="true"] { background: var(--secondary); }

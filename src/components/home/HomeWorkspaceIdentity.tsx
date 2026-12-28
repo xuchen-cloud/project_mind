@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { createContext, useContext } from "react";
 import { Archive, ChevronsUpDown, Settings } from "lucide-react";
 import wordmark from "../../assets/home/norimind-wordmark.svg";
@@ -15,10 +16,10 @@ export function HomeWorkspaceIdentity({ projectName, onOpenProject, onOpenWorksp
   const workspaceName = actions?.workspaceName ?? "我的工作区";
   return <div className="home-side__brand-copy">
     {projectName !== undefined ? <>
-      <button type="button" className="home-side__identity-title" title={projectName} onClick={onOpenProject}>{projectName}</button>
-      <button type="button" className="home-side__identity-subtitle" aria-label={`NoriMind · ${workspaceName}`} title={`NoriMind · ${workspaceName}`} onClick={onOpenWorkspace}><img className="home-side__identity-wordmark" src={wordmark} alt="NoriMind" /><span aria-hidden="true">·</span><span className="home-side__identity-workspace">{workspaceName}</span></button>
+      <LayoutButton variant="layout" size="layout" type="button" className="home-side__identity-title" title={projectName} onClick={onOpenProject}>{projectName}</LayoutButton>
+      <LayoutButton variant="layout" size="layout" type="button" className="home-side__identity-subtitle" aria-label={`NoriMind · ${workspaceName}`} title={`NoriMind · ${workspaceName}`} onClick={onOpenWorkspace}><img className="home-side__identity-wordmark" src={wordmark} alt="NoriMind" /><span aria-hidden="true">·</span><span className="home-side__identity-workspace">{workspaceName}</span></LayoutButton>
     </> : <>
-      <button type="button" className="home-side__identity-title" title={workspaceName} onClick={onOpenWorkspace}>{workspaceName}</button>
+      <LayoutButton variant="layout" size="layout" type="button" className="home-side__identity-title" title={workspaceName} onClick={onOpenWorkspace}>{workspaceName}</LayoutButton>
       <span className="home-side__identity-subtitle"><img className="home-side__identity-wordmark" src={wordmark} alt="NoriMind" /></span>
     </>}
   </div>;
@@ -29,8 +30,8 @@ export function HomeSidebarFooter({ onOpenArchivedProjects }: { onOpenArchivedPr
   const openArchivedProjects = onOpenArchivedProjects ?? actions?.openArchivedProjects;
   if (!actions && !openArchivedProjects) return null;
   return <div className="home-side__footer" role="group" aria-label="工作区操作">
-    {actions ? <button type="button" className="home-side__footer-workspace" aria-label="切换 Workspace" title="切换工作区" onClick={actions.switchWorkspace}><ChevronsUpDown size={16} /><span>{actions.workspaceName}</span></button> : null}
-    <button type="button" className="home-side__workspace-action" aria-label="归档项目" title="归档项目" onClick={openArchivedProjects}><Archive size={16} /></button>
-    {actions ? <button type="button" className="home-side__workspace-action" aria-label="设置" title="设置" onClick={actions.openSettings}><Settings size={16} /></button> : null}
+    {actions ? <LayoutButton variant="layout" size="layout" type="button" className="home-side__footer-workspace" aria-label="切换 Workspace" title="切换工作区" onClick={actions.switchWorkspace}><ChevronsUpDown size={16} /><span>{actions.workspaceName}</span></LayoutButton> : null}
+    <LayoutButton variant="layout" size="layout" type="button" className="home-side__workspace-action" aria-label="归档项目" title="归档项目" onClick={openArchivedProjects}><Archive size={16} /></LayoutButton>
+    {actions ? <LayoutButton variant="layout" size="layout" type="button" className="home-side__workspace-action" aria-label="设置" title="设置" onClick={actions.openSettings}><Settings size={16} /></LayoutButton> : null}
   </div>;
 }

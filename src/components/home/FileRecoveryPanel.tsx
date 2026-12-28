@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { CircleAlert, ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
@@ -51,7 +52,7 @@ export function FileRecoveryPanel({
   const title = `有 ${documents.length} 个文件需要处理`;
   return (
     <>
-      <button
+      <LayoutButton variant="layout" size="layout"
         type="button"
         className="file-recovery__trigger"
         aria-label={title}
@@ -64,7 +65,7 @@ export function FileRecoveryPanel({
         }}
       >
         <CircleAlert size={16} aria-hidden="true" />
-      </button>
+      </LayoutButton>
       {open ? (
         <Dialog
           open
@@ -102,7 +103,7 @@ export function FileRecoveryPanel({
                   const path = relativePath(document.managedPath ?? "", rootPath);
                   return (
                     <li key={document.id}>
-                      <button
+                      <LayoutButton variant="layout" size="layout"
                         type="button"
                         aria-label={`${document.name} · ${state}`}
                         onClick={() => setSelected(document.id)}
@@ -114,7 +115,7 @@ export function FileRecoveryPanel({
                         </span>
                         <small>{state}</small>
                         <ChevronRight size={14} aria-hidden="true" />
-                      </button>
+                      </LayoutButton>
                     </li>
                   );
                 })}

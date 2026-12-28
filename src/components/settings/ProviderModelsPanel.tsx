@@ -1,3 +1,4 @@
+import { Textarea } from "../../ui/shadcn/textarea";
 import { SettingsSelect } from "./SettingsSelect";
 import { useSettingsDraft } from "./useSettingsDraft";
 import { useState, useEffect, useRef } from "react";
@@ -511,7 +512,7 @@ export function ProviderModelsPanel({ snapshot }: { snapshot: AiSettingsSnapshot
             </div>
             <label className={settingsFieldClassName}>
               <span className={settingsFieldLabelClassName}>批量添加模型（每行一个 ID）</span>
-              <textarea
+              <Textarea data-appearance="layout"
                 className="rounded-[var(--radius-8)] border border-border bg-bg p-2 text-body"
                 rows={3}
                 value={paste}

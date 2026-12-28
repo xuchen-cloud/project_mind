@@ -1,3 +1,4 @@
+import { fileURLToPath, URL } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -9,7 +10,7 @@ const lazyMarkdownDependencies = new Set<string>();
 
 export default defineConfig({
   define: { "import.meta.env.PROJECT_MIND_DEBUG_BUILD": process.env.TAURI_ENV_DEBUG === "true", "import.meta.env.OFFICE_PERFORMANCE": process.env.OFFICE_PERFORMANCE === "1" },
-  resolve: { dedupe: ['react', 'react-dom'] },
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }, dedupe: ['react', 'react-dom'] },
   plugins: [
     dshUiPlugin(),
     officeRendererResources(),

@@ -1,10 +1,11 @@
 import { waitFor, act, fireEvent, render as baseRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 
 import type { TodoRecord } from "../../lib/types";
+import { useLayoutMode } from "../../state/layout-mode";
 import { TodoListItem } from "./TodoListItem";
 
 function render(ui: ReactElement) {
@@ -43,6 +44,20 @@ describe("TodoListItem", () => {
       />,
     );
   }
+
+  afterEach(() => useLayoutMode.setState({ mode: "classic" }));
+
+  it("completes a modern task through the shared checkbox", async () => {
+    useLayoutMode.setState({ mode: "modern" });
+    const user = userEvent.setup();
+    const onToggleStatus = vi.fn();
+    renderItem({}, { onToggleStatus });
+    const checkbox = screen.getByRole("checkbox", { name: "标记为已完成" });
+    expect(checkbox).toHaveClass("todo-card__checkbox");
+    await user.click(checkbox);
+    expect(onToggleStatus.mock.calls).toEqual([[7, "finished"]]);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
 
   it("does not render the old priority dot button", () => {
     renderItem();

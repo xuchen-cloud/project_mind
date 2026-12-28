@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { RecordIcon } from "../icons/ContentTypeIcon";
 import "../../ui/components/recommendation.css";
 import { useEffect, useState, type RefObject, type CSSProperties } from "react";
@@ -131,7 +132,7 @@ export function InternalReferencePicker({
           <div className="recommendation-empty">正在搜索引用...</div>
         ) : results.length > 0 ? (
           results.map((result, index) => (
-            <button
+            <ChromeButton variant="layout" size="layout"
               key={`${result.kind}:${result.id}`}
               type="button"
               role="option"
@@ -160,7 +161,7 @@ export function InternalReferencePicker({
                   </p>
                 </div>
               </div>
-            </button>
+            </ChromeButton>
           ))
         ) : (
           <div className="recommendation-empty">没有找到可引用的内容。</div>

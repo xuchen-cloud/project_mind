@@ -1,3 +1,5 @@
+import { Input } from "../../ui/shadcn/input";
+import { Button } from "../../ui/shadcn/button";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQueryClient } from "@tanstack/react-query";
 import "./entity-tags.css";
@@ -130,7 +132,7 @@ export function EntityTagEditor({
     <div className="relative entity-tag-list min-w-0 items-center">
       {tags.map((tag) => (
         canRemove ? (
-          <button
+          <Button variant="layout" size="layout"
             key={tag.id}
             type="button"
             aria-label={`移除标签 ${tag.label}`}
@@ -142,7 +144,7 @@ export function EntityTagEditor({
             <span aria-hidden="true">#</span>
             <span className="truncate">{tag.label}</span>
             <X size={10} aria-hidden="true" />
-          </button>
+          </Button>
         ) : (
           <span
             key={tag.id}
@@ -164,7 +166,7 @@ export function EntityTagEditor({
           )}
         >
           <span aria-hidden="true">#</span>
-          <input
+          <Input data-appearance="layout"
             ref={handleInputRef}
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-text-soft"
             value={input}
@@ -184,7 +186,7 @@ export function EntityTagEditor({
         <AnchoredPicker anchorRef={localInputRef}>
         <div className="tag-mention-picker recommendation-panel">
           {suggestions.map((tag) => (
-            <button
+            <Button variant="layout" size="layout"
               key={tag.id}
               type="button"
               className="recommendation-item"
@@ -195,7 +197,7 @@ export function EntityTagEditor({
                 <span className="recommendation-icon" aria-hidden="true">#</span>
                 <span className="recommendation-title recommendation-copy">{tag.label}</span>
               </span>
-            </button>
+            </Button>
           ))}
         </div>
         </AnchoredPicker>

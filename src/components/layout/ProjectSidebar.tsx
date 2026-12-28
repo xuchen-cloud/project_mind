@@ -1,3 +1,5 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { fileRelativePath, matchesFileFilter } from "../home/file-view-state";
 import type { FileBrowserScope } from "../../lib/file-types";
 import { projectFilePathMatches } from "../../lib/project-file-navigation";
@@ -704,7 +706,7 @@ export function ProjectSidebar({
   if (projectSidebarCollapsed && !filesOnly) {
     return (
       <aside className="sidebar-dock sidebar-dock--left" aria-label="项目导航侧边栏">
-        <button
+        <LayoutButton variant="layout" size="layout"
           type="button"
           title={`展开项目侧边栏\n${project!.name}\n${owner.rootPath}`}
           aria-label="展开项目侧边栏"
@@ -714,7 +716,7 @@ export function ProjectSidebar({
           <span className="sidebar-dock__icon">
             <FolderKanban size={16} />
           </span>
-        </button>
+        </LayoutButton>
       </aside>
     );
   }
@@ -745,7 +747,7 @@ export function ProjectSidebar({
         className="right-0"
       />
       <div className="relative border-b border-border px-3 py-3">
-        <button
+        <LayoutButton variant="layout" size="layout"
           type="button"
           title={`${project!.name}\n${owner.rootPath}`}
           className={cn(
@@ -763,7 +765,7 @@ export function ProjectSidebar({
               <StatusBadge tone="neutral">{project!.isArchived ? "archived" : "overview"}</StatusBadge>
             </span>
           </span>
-        </button>
+        </LayoutButton>
         <IconButton
           type="button"
           size="sm"
@@ -779,7 +781,7 @@ export function ProjectSidebar({
 
       {filesOnly ? <div className="home-side__heading project-files__heading"><h2>文件</h2><div className="home-side__heading-actions">
         {fileHeaderActions}
-        <button type="button" aria-label="导入文件" title="导入文件" onClick={() => void pickAndImportFiles()}><Plus size={16} /></button>
+        <LayoutButton variant="layout" size="layout" type="button" aria-label="导入文件" title="导入文件" onClick={() => void pickAndImportFiles()}><Plus size={16} /></LayoutButton>
       </div></div> : null}
 
       <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
@@ -867,7 +869,7 @@ export function ProjectSidebar({
               renaming: editingDocument !== null,
               openContextMenu,
               renderRenameInput: relativePath => editingDocument && projectFilePathMatches(editingDocument.managedPath, owner.rootPath, relativePath) ? (
-                <input autoFocus aria-label={`重命名 ${editingDocument.name}`} data-document-interactive="true"
+                <LayoutInput data-appearance="layout" autoFocus aria-label={`重命名 ${editingDocument.name}`} data-document-interactive="true"
                   className="inline-object-input h-6 min-w-0 flex-1 px-1.5 text-[12px] leading-4 text-text outline-none"
                   value={nameDraft} onChange={event => setNameDraft(event.target.value)}
                   onBlur={() => commitRename(editingDocument)}
@@ -882,7 +884,7 @@ export function ProjectSidebar({
                     const isRecordContextOpen = recordContextMenu?.recordId === record.id;
 
                     return (
-                    <button
+                    <LayoutButton variant="layout" size="layout"
                       key={record.id}
                       type="button"
                       className={cn(
@@ -923,7 +925,7 @@ export function ProjectSidebar({
                       </span>
                       <span className="min-w-0 flex-1">
                         {isEditingRecord ? (
-                          <input
+                          <LayoutInput data-appearance="layout"
                             autoFocus
                             value={recordTitleDraft}
                             placeholder="未命名记录"
@@ -949,7 +951,7 @@ export function ProjectSidebar({
                         <TagPreview tags={record.tags} />
                       </span>
                       {isPinned(record.id) ? <ListPinIndicator /> : null}
-                    </button>
+                    </LayoutButton>
                     );
                   })
                 ) : (
@@ -972,8 +974,7 @@ export function ProjectSidebar({
                     const tags = effectiveDocumentTagsById.get(document.id) ?? document.tags;
 
                     return (
-                      <div
-                        key={document.id}
+                      <LayoutButton asChild variant="layout" size="layout" key={document.id}><div
                         {...fileSelectionData(item)}
                         role="button"
                         aria-pressed={fileSelection.selected.has(item.key)}
@@ -1011,7 +1012,7 @@ export function ProjectSidebar({
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-center gap-1.5">
                             {isEditing ? (
-                              <input
+                              <LayoutInput data-appearance="layout"
                                 data-document-interactive="true"
                                 autoFocus
                                 value={nameDraft}
@@ -1056,7 +1057,7 @@ export function ProjectSidebar({
                         </span>
                         {document.health === "normal" && !isEditing && document.currentVersionNumber > 0 ? <span data-file-drop-update>更新版本</span> : null}
                         {document.isStarred ? <ListPinIndicator label="标星" /> : null}
-                      </div>
+                      </div></LayoutButton>
                     );
                   })
                 ) : (

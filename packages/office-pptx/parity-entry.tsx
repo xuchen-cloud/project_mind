@@ -194,6 +194,7 @@ async function receiveHost(m:any){
  else if(m.type==='cancel-save-focus')cancelTextEditResume();
  else if(m.type==='theme'){
   document.documentElement.dataset.theme=m.theme;
+  document.documentElement.classList.toggle('mind-modern',m.modern===true);
   for(const [name,value] of Object.entries(m.tokens as Record<string,string>))document.documentElement.style.setProperty(name,value);
   emit('app:theme-changed',m.theme);
  }else if(m.type==='init'){

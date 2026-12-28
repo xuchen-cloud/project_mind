@@ -1,3 +1,4 @@
+import { buttonVariants } from "../shadcn/button";
 import type { HTMLAttributes } from "react";
 
 import { cn } from "../lib/cn";
@@ -18,8 +19,10 @@ export function SurfaceCard({
   const Component = as;
   return (
     <Component
+      data-slot="card"
       className={cn(
         "rounded-[var(--radius-8)] border border-border",
+        as === "button" && buttonVariants({ variant: "layout", size: "layout" }),
         subtle ? "bg-bg-subtle" : "bg-bg",
         className,
       )}

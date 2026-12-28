@@ -1,3 +1,4 @@
+import { Textarea } from "../../ui/shadcn/textarea";
 import {
   type ReactNode,
   useCallback,
@@ -1032,7 +1033,7 @@ export function ImageAnnotationDialog({
           ) : null}
 
           {textareaStyle && textEditor ? (
-            <textarea
+            <Textarea data-appearance="layout"
               autoFocus
               data-testid="image-annotation-text-editor"
               className="image-annotation-dialog__textarea"

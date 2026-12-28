@@ -1,3 +1,4 @@
+import { Toggle } from "../../ui/shadcn/toggle";
 import { useLayoutMode } from "../../state/layout-mode";
 import { useState } from "react";
 import { SectionHeader, SingleChoice } from "../../ui/components";
@@ -34,7 +35,7 @@ export function PageWidthSettingsPanel() {
         </div>
         <div className="editor-width__choices" role="group" aria-label="界面布局">
           {(["classic", "modern"] as const).map(value => (
-            <button type="button" key={value} aria-pressed={mode === value}
+            <Toggle type="button" key={value} pressed={mode === value}
               onClick={() => {
                 try {
                   choose(value);
@@ -42,7 +43,7 @@ export function PageWidthSettingsPanel() {
                 } catch {
                   setLayoutError("无法保存布局偏好，已保留当前布局。请检查本机存储后重试。");
                 }
-              }}>{value === "classic" ? "经典版" : "新版"}</button>
+              }}>{value === "classic" ? "经典版" : "新版"}</Toggle>
           ))}
         </div>
       </div>
@@ -66,15 +67,15 @@ export function PageWidthSettingsPanel() {
         </div>
         <div className="editor-width__choices" role="group" aria-label="页面宽度">
           {PAGE_WIDTH_OPTIONS.map((option) => (
-            <button
+            <Toggle
               key={option.value}
               type="button"
               title={option.description}
-              aria-pressed={option.value === pageWidthMode}
+              pressed={option.value === pageWidthMode}
               onClick={() => { setPageWidthMode(option.value); setApplied(true); }}
             >
               {option.label}
-            </button>
+            </Toggle>
           ))}
         </div>
       </div>

@@ -21,3 +21,4 @@ export type { StatusTone } from "./StatusBadge";
 export { SurfaceCard } from "./SurfaceCard";
 export { TextField } from "./TextField";
 export { ToolbarButton } from "./ToolbarButton";
+export { Tooltip } from "./Tooltip";

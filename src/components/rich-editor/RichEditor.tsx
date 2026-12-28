@@ -1,3 +1,6 @@
+import "./editor-controls.css";
+import { Input as ChromeInput } from "../../ui/shadcn/input";
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { editorSkillIcon } from "../../ui/components/editorSkillIcons";
 import { flushPendingEditorDom, setEditablePreservingPendingDom } from "./pending-editor-dom";
 import { buildEditorTextContextMenuActions, buildTableContextMenuActions, buildTableToolbarGroups } from "./editorContextMenu";
@@ -4681,7 +4684,7 @@ export function RichEditor({
         {searchOpen ? (
           <div className="rich-editor__search-panel" role="dialog" aria-label="文本搜索">
             <div className="rich-editor__search-row">
-              <input
+              <ChromeInput data-appearance="layout"
                 ref={searchInputRef}
                 className="rich-editor__search-input"
                 aria-label="搜索正文"
@@ -4743,7 +4746,7 @@ export function RichEditor({
             </div>
             {!effectiveReadOnly ? (
               <div className="rich-editor__search-row">
-                <input
+                <ChromeInput data-appearance="layout"
                   className="rich-editor__search-input"
                   aria-label="替换为"
                   placeholder="替换为"
@@ -4756,7 +4759,7 @@ export function RichEditor({
                     }
                   }}
                 />
-                <button
+                <ChromeButton variant="layout" size="layout"
                   type="button"
                   className="rich-editor__search-action"
                   disabled={searchMatches.length === 0}
@@ -4764,8 +4767,8 @@ export function RichEditor({
                   onClick={replaceCurrentSearchMatch}
                 >
                   替换
-                </button>
-                <button
+                </ChromeButton>
+                <ChromeButton variant="layout" size="layout"
                   type="button"
                   className="rich-editor__search-action"
                   disabled={searchMatches.length === 0}
@@ -4773,7 +4776,7 @@ export function RichEditor({
                   onClick={replaceAllSearchMatches}
                 >
                   全部
-                </button>
+                </ChromeButton>
               </div>
             ) : null}
           </div>
@@ -4789,12 +4792,12 @@ export function RichEditor({
               return (
                 <div key={session.targetKey} role="listitem" className="rich-editor__rewrite-widget-card rich-editor__rewrite-widget-card--line">
                   <span>{session.skill.name} · {job?.status === "succeeded" ? "待审阅" : job?.status === "failed" ? "失败" : "处理中"}</span>
-                  <button type="button" className="rich-editor__rewrite-widget-action" onClick={() => activateEditorSkillSession(session.targetKey)}>
+                  <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" onClick={() => activateEditorSkillSession(session.targetKey)}>
                     查看
-                  </button>
-                  <button type="button" className="rich-editor__rewrite-widget-action" aria-label={`关闭 ${session.skill.name} AI 会话`} onClick={() => closeEditorSkillSession(session.targetKey)}>
+                  </ChromeButton>
+                  <ChromeButton variant="layout" size="layout" type="button" className="rich-editor__rewrite-widget-action" aria-label={`关闭 ${session.skill.name} AI 会话`} onClick={() => closeEditorSkillSession(session.targetKey)}>
                     关闭
-                  </button>
+                  </ChromeButton>
                 </div>
               );
             })}
@@ -4987,7 +4990,7 @@ function TableInsertButton({
         .join(" ")}
     >
       {compact ? (
-        <button
+        <ChromeButton variant="layout" size="layout"
           type="button"
           className="rich-editor__bare-action-button"
           disabled={disabled}
@@ -5005,7 +5008,7 @@ function TableInsertButton({
         >
           <Grid2X2Plus size={15} />
           <span>表格</span>
-        </button>
+        </ChromeButton>
       ) : (
         <ToolbarButton
           type="button"
@@ -5038,7 +5041,7 @@ function TableInsertButton({
                   rowIndex < hoveredDimensions.rows && colIndex < hoveredDimensions.cols;
 
                 return (
-                  <button
+                  <ChromeButton variant="layout" size="layout"
                     key={`${rows}:${cols}`}
                     type="button"
                     className={[
@@ -5198,7 +5201,7 @@ const CodeLanguageFloatingToolbar = forwardRef<
     >
       {contextMenuOpen ? (
         <div className="rich-editor__code-language-context-panel context-menu__panel" role="menu" aria-label="代码类型应用范围">
-          <button
+          <ChromeButton variant="layout" size="layout"
             type="button"
             className="rich-editor__code-language-context-option context-menu__item"
             role="menuitem"
@@ -5206,14 +5209,14 @@ const CodeLanguageFloatingToolbar = forwardRef<
             onClick={() => runContextAction(onApplyToDocument)}
           >
             应用到整个文档
-          </button>
+          </ChromeButton>
         </div>
       ) : null}
 
       {open ? (
         <div className="rich-editor__code-language-panel">
           <div className="rich-editor__code-language-panel-header">
-            <input
+            <ChromeInput data-appearance="layout"
               ref={inputRef}
               className="rich-editor__code-language-search"
               value={query}
@@ -5245,7 +5248,7 @@ const CodeLanguageFloatingToolbar = forwardRef<
             />
           </div>
           <div className="rich-editor__code-language-list" role="listbox">
-            <button
+            <ChromeButton variant="layout" size="layout"
               type="button"
               className={[
                 "rich-editor__code-language-option",
@@ -5258,9 +5261,9 @@ const CodeLanguageFloatingToolbar = forwardRef<
               onClick={() => commitLanguage(null)}
             >
               Plain Text
-            </button>
+            </ChromeButton>
             {options.map((option, index) => (
-              <button
+              <ChromeButton variant="layout" size="layout"
                 key={option.id}
                 type="button"
                 className={[
@@ -5274,7 +5277,7 @@ const CodeLanguageFloatingToolbar = forwardRef<
                 onClick={() => commitLanguage(option.id)}
               >
                 {option.label}
-              </button>
+              </ChromeButton>
             ))}
           </div>
         </div>

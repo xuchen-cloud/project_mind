@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useMemo, useRef } from 'react';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import type { Nodes } from 'mdast';
@@ -26,7 +27,7 @@ export function MarkdownOutline({value,width,onResize,onJump}:{value:string;widt
   return <>
     <aside className="mind-markdown__outline" aria-label="文档大纲" style={{width:clampWidth(width)}}>
       <h3>文档大纲</h3>
-      <HomeSidebarList label="Markdown 大纲">{headings.length?headings.map(item=><button key={item.line} type="button" style={{paddingInlineStart:8+(item.level-1)*12}} onClick={()=>onJump(item.line)}>{item.text}</button>):<p>还没有标题</p>}</HomeSidebarList>
+      <HomeSidebarList label="Markdown 大纲">{headings.length?headings.map(item=><ChromeButton variant="ghost" size="xs" data-editor-action="true" key={item.line} type="button" style={{paddingInlineStart:8+(item.level-1)*12}} onClick={()=>onJump(item.line)}>{item.text}</ChromeButton>):<p>还没有标题</p>}</HomeSidebarList>
     </aside>
     <div className="mind-markdown__outline-resizer" role="separator" tabIndex={0} aria-label="调整大纲宽度" aria-orientation="vertical" aria-valuemin={160} aria-valuemax={480} aria-valuenow={clampWidth(width)}
       onPointerDown={event=>{if(event.button!==0)return;drag.current={x:event.clientX,width:clampWidth(width)};event.currentTarget.setPointerCapture(event.pointerId);event.preventDefault();}}

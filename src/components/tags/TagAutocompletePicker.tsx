@@ -1,3 +1,5 @@
+import { Input } from "../../ui/shadcn/input";
+import { Button } from "../../ui/shadcn/button";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type KeyboardEvent } from "react";
@@ -103,7 +105,7 @@ export function TagAutocompletePicker({
     <div className="relative grid gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {selectedTags.map((tag) => (
-          <button
+          <Button variant="layout" size="layout"
             key={tag.id}
             type="button"
             className="inline-flex max-w-[12rem] items-center gap-1 rounded-[var(--radius-6)] bg-bg-subtle px-1.5 py-0.5 text-caption text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
@@ -118,7 +120,7 @@ export function TagAutocompletePicker({
             />
             <span className="truncate">{tag.label}</span>
             <X size={10} aria-hidden="true" />
-          </button>
+          </Button>
         ))}
         <label
           className={cn(
@@ -127,7 +129,7 @@ export function TagAutocompletePicker({
           )}
         >
           <Plus size={11} aria-hidden="true" />
-          <input
+          <Input data-appearance="layout"
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-text-soft"
             value={input}
             disabled={busy || creating}
@@ -143,7 +145,7 @@ export function TagAutocompletePicker({
       {suggestions.length > 0 && input.trim().length > 0 ? (
         <div className="absolute left-0 top-[calc(100%+4px)] z-30 grid min-w-40 gap-1 rounded-[var(--radius-8)] border border-border bg-bg p-1 shadow-[var(--shadow-md)]">
           {suggestions.map((tag) => (
-            <button
+            <Button variant="layout" size="layout"
               key={tag.id}
               type="button"
               className="flex items-center gap-2 rounded-[var(--radius-6)] px-2 py-1 text-left text-ui text-text-muted hover:bg-bg-hover hover:text-text"
@@ -156,7 +158,7 @@ export function TagAutocompletePicker({
                 style={{ color: tagColorValue(tag.colorKey) }}
               />
               <span className="truncate">{tag.label}</span>
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}

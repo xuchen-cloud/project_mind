@@ -38,3 +38,92 @@
 :is(.pm-editor-tool,.pm-editor-mode):disabled {opacity:.45;cursor:default;}
 :is(.pm-editor-tool,.pm-editor-mode) svg,:is(.pm-editor-ribbon,.pm-editor-header) :is(.rb-btn,.rb-small,.qa-btn) svg {flex:none;width:var(--editor-tool-icon-size);height:var(--editor-tool-icon-size);}
 .pm-editor-separator {box-sizing:border-box;display:block;flex:none;align-self:center;width:1px;height:18px;margin:0 var(--editor-tool-gap);padding:0;border:0;background:var(--editor-chrome-border);}
+
+/* Product layout uses the same compact shadcn contract in every isolated
+   renderer. Only marked chrome participates; page/sheet/slide styles stay native. */
+:root.mind-modern {
+  --editor-control-radius:var(--radius-6);
+  --editor-menu-radius:var(--radius-8);
+  --editor-menu-shadow:var(--shadow-md);
+  --editor-chrome-bg:var(--color-bg);
+  --editor-chrome-subtle:var(--color-bg-subtle);
+  --editor-chrome-border:var(--color-border);
+  --editor-chrome-text:var(--color-text-primary);
+  --editor-chrome-muted:var(--color-text-secondary);
+  --editor-chrome-hover:var(--color-bg-hover);
+  --editor-chrome-accent:var(--color-accent);
+  --editor-chrome-font:var(--font-ui);
+  --editor-tool-size:var(--control-sm);
+  --editor-tool-gap:var(--space-4);
+  --editor-tool-padding:var(--space-4) var(--space-6);
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header,.pm-editor-toolbar) {
+  font-size:var(--type-caption-size);
+  line-height:var(--type-caption-line);
+}
+.mind-modern :is(.pm-editor-ribbon .ribbon-tabs .ribbon-tab,.pm-editor-header>.ribbon-tabs>button:not(.qa-btn)) {
+  height:var(--control-sm);
+  min-height:var(--control-sm);
+  border-radius:var(--radius-6) var(--radius-6) 0 0;
+  padding:var(--space-4) var(--space-8);
+  font-size:var(--type-label-size);
+  line-height:var(--type-label-line);
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header) :is(.rb-btn,.rb-small,.rb-big,.ribbon-tool,.qa-btn) {
+  border-radius:var(--radius-6);
+  color:var(--editor-chrome-muted);
+  font-family:var(--editor-chrome-font);
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header) :is(input[type=text],input[type=number],select) {
+  border:1px solid var(--editor-chrome-border);
+  border-radius:var(--radius-6);
+  background:var(--editor-chrome-bg);
+  color:var(--editor-chrome-text);
+  font-size:var(--type-caption-size);
+  line-height:var(--type-caption-line);
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header) :is([data-rb-panel],.rb-drop,.rb-menu,.layout-menu,.spacing-menu,.menu-select-drop) {
+  padding:var(--space-4);
+  border:1px solid var(--editor-chrome-border);
+  border-radius:var(--radius-8);
+  background:var(--editor-chrome-bg);
+  color:var(--editor-chrome-text);
+  box-shadow:var(--shadow-md);
+  font-size:var(--type-label-size);
+  line-height:var(--type-label-line);
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header) :is(.rb-menu>button,.layout-menu>button,.menu-select-option) {
+  border-radius:var(--radius-6);
+  padding:var(--space-6) var(--space-8);
+  color:var(--editor-chrome-text);
+  font-size:var(--type-label-size);
+  line-height:var(--type-label-line);
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header,.pm-editor-toolbar) :is(button,input,select):focus-visible {
+  outline:2px solid var(--editor-chrome-accent);
+  outline-offset:2px;
+}
+.mind-modern :is(.pm-editor-ribbon,.pm-editor-header,.pm-editor-toolbar) :is(button,input,select):disabled {opacity:.5;}
+.mind-modern :is(.pm-editor-tool,.pm-editor-mode):is([aria-pressed=true],[aria-selected=true],.active) {
+  background:var(--color-bg-muted);
+  color:var(--color-text-primary);
+}
+.mind-modern .office-output-dialog {
+  border-radius:var(--radius-8);
+  background:var(--color-bg);
+  color:var(--color-text-primary);
+  border-color:var(--color-border);
+  box-shadow:var(--shadow-md);
+  font-family:var(--font-ui);
+  font-size:var(--type-label-size);
+  line-height:var(--type-label-line);
+}
+.mind-modern .office-output-dialog button {
+  border-radius:var(--radius-6);
+  min-height:var(--control-md);
+  padding:var(--space-6) var(--space-12);
+  background:var(--color-bg);
+  border:1px solid var(--color-border);
+  color:var(--color-text-primary);
+  font:inherit;
+}

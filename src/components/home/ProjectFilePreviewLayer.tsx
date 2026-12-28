@@ -1,3 +1,4 @@
+import { Button as RetryButton } from "../../ui/components";
 import { ProjectFileIdentityActions } from "../document/ProjectFileIdentityActions";
 import type { ProjectDirectoryFile } from "../../lib/file-types";
 import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
@@ -91,7 +92,7 @@ export function ProjectFilePreviewLayer({ currentProjectId, workspaceRoot }: { c
         }} /> : null}
     </> : error ? <>
       <p role="alert" className="break-words">{error}</p>
-      <button type="button" onClick={() => setAttempt(value => value + 1)}>重试打开</button>
+      <RetryButton variant="secondary" size="sm" type="button" onClick={() => setAttempt(value => value + 1)}>重试打开</RetryButton>
     </> : <p role="status">正在定位文件…</p>}
   </Dialog>;
 }

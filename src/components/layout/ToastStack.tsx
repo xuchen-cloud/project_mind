@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 
@@ -150,7 +151,7 @@ export function ToastStack({
                 <p className="mt-0.5 text-ui opacity-80">{toast.detail}</p>
               ) : null}
               {toast.action ? (
-                <button
+                <LayoutButton variant="link" size="xs"
                   type="button"
                   className="mt-2 text-ui font-medium underline underline-offset-2"
                   onClick={() => {
@@ -159,7 +160,7 @@ export function ToastStack({
                   }}
                 >
                   {toast.action.label}
-                </button>
+                </LayoutButton>
               ) : null}
             </div>
           </div>

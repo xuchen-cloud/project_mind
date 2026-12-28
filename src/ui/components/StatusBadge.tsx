@@ -1,3 +1,4 @@
+import { Badge } from "../shadcn/badge";
 import type { HTMLAttributes } from "react";
 
 import { cn } from "../lib/cn";
@@ -15,7 +16,9 @@ export function StatusBadge({
   ...props
 }: StatusBadgeProps) {
   return (
-    <span
+    <Badge
+      variant="secondary"
+      data-tone={tone}
       className={cn(
         "inline-flex items-center rounded-[var(--radius-4)] px-1.5 py-0.5 text-caption font-medium uppercase tracking-[0.14em]",
         tone === "neutral" && "bg-bg-muted text-text-muted",
@@ -32,6 +35,6 @@ export function StatusBadge({
       {...props}
     >
       {children}
-    </span>
+    </Badge>
   );
 }

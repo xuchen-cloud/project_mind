@@ -1,5 +1,7 @@
+import { Button as ShadcnButton } from "../shadcn/button";
 import "./sidebar-tabs.css";
-import * as Tabs from "@radix-ui/react-tabs";
+import { Toggle } from "../shadcn/toggle";
+import { Tabs, TabsList, TabsTrigger } from "../shadcn/tabs";
 import { useRef, type CSSProperties, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
@@ -42,13 +44,14 @@ export function SidebarTabs<TValue extends ChoiceValue>({
   }
 
   if (appearance === "directory") return (
-    <Tabs.Root value={String(value)} onValueChange={next => {
+    <Tabs value={String(value)} onValueChange={next => {
       const option = options.find(option => String(option.value) === next);
       if (option) onValueChange(option.value);
     }} asChild>
-      <Tabs.List aria-label={ariaLabel} className={cn("grid shrink-0 grid-cols-[repeat(var(--sidebar-tab-count),minmax(0,1fr))] directory-tabs", className)} style={{ "--sidebar-tab-count": options.length } as CSSProperties}>
-        {options.map(option => <Tabs.Trigger key={option.value} value={String(option.value)} id={option.id} aria-controls={option.controls}
+      <TabsList aria-label={ariaLabel} className={cn("grid shrink-0 grid-cols-[repeat(var(--sidebar-tab-count),minmax(0,1fr))] directory-tabs", className)} style={{ "--sidebar-tab-count": options.length } as CSSProperties}>
+        {options.map(option => <TabsTrigger key={option.value} value={String(option.value)} id={option.id} aria-controls={option.controls}
           className="directory-tabs__tab"
+          onClick={event => event.currentTarget.focus()}
           onMouseDown={event => {
             // Automatic activation already selects on focus. Avoid a second change on mousedown.
             if (event.button !== 0 || event.ctrlKey) return;
@@ -56,9 +59,9 @@ export function SidebarTabs<TValue extends ChoiceValue>({
             event.currentTarget.focus();
           }}>
           {option.label}
-        </Tabs.Trigger>)}
-      </Tabs.List>
-    </Tabs.Root>
+        </TabsTrigger>)}
+      </TabsList>
+    </Tabs>
   );
 
   return (
@@ -73,7 +76,7 @@ export function SidebarTabs<TValue extends ChoiceValue>({
         const selected = option.value === value;
 
         return (
-          <button
+          <ShadcnButton variant="layout" size="layout"
             key={option.value}
             ref={(element) => {
               tabRefs.current[index] = element;
@@ -104,7 +107,7 @@ export function SidebarTabs<TValue extends ChoiceValue>({
             }}
           >
             {option.label}
-          </button>
+          </ShadcnButton>
         );
       })}
     </div>
@@ -159,18 +162,19 @@ function SidebarFilterButton({
   onClick: () => void;
 }) {
   return (
-    <button
+    <Toggle
+      size="sm"
+      pressed={selected}
       type="button"
-      aria-pressed={selected}
       className={cn(
-        "rounded-[var(--radius-6)] border px-2 py-1 text-caption transition-colors",
+        "sidebar-filter rounded-[var(--radius-6)] border px-2 py-1 text-caption transition-colors",
         selected
           ? "border-border-strong bg-bg text-text"
           : "border-transparent text-text-soft hover:border-border hover:bg-bg-hover hover:text-text",
       )}
-      onClick={onClick}
+      onPressedChange={onClick}
     >
       {children}
-    </button>
+    </Toggle>
   );
 }

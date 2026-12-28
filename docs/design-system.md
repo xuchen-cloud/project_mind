@@ -1,7 +1,7 @@
 # Project Mind Alpha Design System
 
 状态：当前正式基线  
-更新时间：2026-11-11
+更新时间：2026-12-22
 
 ## 1. 目的与边界
 
@@ -96,6 +96,11 @@
 ## 4. Foundations
 
 ### 两套布局共用组件
+
+新版以 [shadcn/ui](https://ui.shadcn.com) 的本地源码作为统一 UI 系统。官方 new-york-v4 原语位于 [src/ui/shadcn](../src/ui/shadcn/README.md)，MIT 许可证随源码保留；页面优先使用 [应用公共组件](../src/ui/components/index.ts) 的稳定 API。`components.json` 与 `@/*` 别名支持按需添加原语，不引入整库或第二套 reset。主题采用 neutral/zinc 底色、产品蓝色交互和紧凑层级，浅深色由同一组 token 推导。
+
+覆盖整个新版的工作区与项目首页、侧栏、标签、文件预览工具栏、记录页工具栏、规划/会话宿主、待办、设置与公共菜单/弹窗。页面负责业务布局，原语负责按钮、输入、选择、状态、焦点及提示。文档内容的用户排版、Office/网页渲染内容和 DSH 内部组件是明确边界；DSH 通过宿主主题桥保持视觉一致，不能用全局选择器穿透覆盖。
+
 
 默认使用经典版。在「设置 → 编辑器外观 → 界面布局」选择新版，偏好保存在本机。两套布局复用同一份编辑器、文件、项目和待办状态。以下各节原有的暖色与顶层项目标签规则适用于经典版。
 
@@ -271,10 +276,21 @@ CSS 分别使用 `--duration-fast`、`--duration-standard`、`--duration-deliber
 
 ## 6. 组件语义
 
-- `SidebarTabs appearance="directory"` 使用 [Radix Tabs](https://www.radix-ui.com/primitives/docs/components/tabs) 连接目录和面板，方向键切换。项目和工作区共用 `DirectoryFilter`。
-- `SingleChoice` 使用 [Radix Toggle Group](https://www.radix-ui.com/primitives/docs/components/toggle-group) 的单选模式。项目筛选用下划线，搜索范围用分段按钮，所选值不可清空。
+- `SidebarTabs appearance="directory"` 组合 shadcn `Tabs` 原语，底层使用 [Radix Tabs](https://www.radix-ui.com/primitives/docs/components/tabs) 连接目录和面板，方向键切换。项目和工作区共用 `DirectoryFilter`。
+- `SingleChoice` 组合 shadcn `ToggleGroup` 原语，底层使用 [Radix Toggle Group](https://www.radix-ui.com/primitives/docs/components/toggle-group) 的单选模式。项目筛选用下划线，搜索范围用分段按钮，所选值不可清空。
 - 搜索复用 `Dialog` 和 `SearchField variant="finder"`。滚动列表按本页边缘遮罩规范处理。
 - [DSH 客户端](../packages/dsh-ui/README.md) 的会话、输入框、菜单及设置保留官方 `ui-primitives` 和 `ui-theme`。主题适配由 DSH 宿主在 `.dsh-ui-host` 内映射应用令牌到 `--dsw-*`，包含挂载到文档的弹层。避免直接覆盖上游组件或生成的样式。插件接入沿用现有宿主注册与准入流程。
+
+### 6.0 shadcn 原语与适配约定
+
+- `Button`、`IconButton`、`ToolbarButton` 复用 shadcn Button/CVA/Slot；`TextField` 与 `SearchField` 复用 Input，`StatusBadge` 复用 Badge。原语样式位于 `@layer components` 并仅作用于 `.mind-modern`，显式 utility 与业务 CSS 可以保留原有尺寸。
+- 复杂整行按钮、可拖标签及菜单操作使用 `Button variant="layout" size="layout"`：继承字号、统一 disabled、键盘焦点和颜色/透明度反馈（布局行不缩放，拖动行不改变透明度），布局、颜色和尺寸由调用方提供。`Input data-appearance="layout"` 保留业务输入框的几何与外观。
+- CVA 的视觉类与 `--size-*` 尺寸类分开命名。合并类名的工具将 `text-ui`、`text-body` 等识别为字号，不能与 `text-text`、`text-accent` 颜色互相覆盖。
+- 待办主项使用受控 Checkbox，保留 20 × 24 px 热区与 16 × 16 px 可视方框，高对比度描边和蓝色选中态。状态提交仍走现有待办业务回调；经典版保持原入口。
+- 新版 `IconButton`、`ToolbarButton` 有 `title` 时使用官方 Tooltip，悬停与键盘聚焦均可读，Escape 关闭；经典版保留系统原生提示。无文字操作必须有可访问名称。
+- `Dialog`、`ActionContextMenu` 保留经过验证的嵌套 Portal、焦点恢复、退出动画和滚动控制，壳层统一使用 shadcn token、文字层级、边框、状态和焦点。不能为换肤替换或重置业务控制器。
+- 原生 checkbox/radio/range/select 共用强调色及输入焦点 token；保留原生语义，排除 DSH、Office/网页及编辑内容。鼠标点击不额外显示键盘焦点环。
+- shadcn 的 `background`、`foreground`、`primary`、`secondary`、`muted`、`input`、`ring` 等语义变量映射到产品 token，不维护独立色盘。跨页组件和 Portal 继承根主题。
 
 ### 6.1 `SurfaceCard`
 

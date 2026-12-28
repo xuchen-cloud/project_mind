@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { LayoutDock } from "./LayoutNavigation";
 import { useTabIndicator } from "./useTabIndicator";
 import { ProjectHomeIcon } from "../home/HomeCover";
@@ -335,7 +336,7 @@ export function WorkspaceTopBar({
       >
           <span ref={indicatorRef} className="workspace-topbar__indicator" aria-hidden="true" />
           {showWorkspace ? (
-            <button
+            <LayoutButton variant="layout" size="layout"
               type="button"
               className={[
                 "workspace-topbar__tab workspace-topbar__tab--workspace compact-tab",
@@ -354,7 +355,7 @@ export function WorkspaceTopBar({
             >
               <FolderKanban size={14} />
 
-            </button>
+            </LayoutButton>
           ) : null}
         <div data-tauri-drag-region className="workspace-topbar__tab-frame tab-strip-frame" style={{ "--tab-fade-left": tabEdges.left, "--tab-fade-right": tabEdges.right } as CSSProperties}>
         <div ref={tabViewportRef} id="project-tabs-scroll" className="workspace-topbar__tab-scroll tab-strip-viewport" onScroll={() => measureTabs()}>
@@ -385,7 +386,7 @@ export function WorkspaceTopBar({
               data-selected={(project.id === activeProjectId && !workspaceSelected) || undefined}
             >
               <div className="compact-tab__body">
-              <button
+              <LayoutButton variant="layout" size="layout"
                 type="button"
                 className="workspace-topbar__tab-trigger compact-tab__trigger"
                 onKeyDown={(event) =>
@@ -417,9 +418,9 @@ export function WorkspaceTopBar({
               >
                 <span className="workspace-topbar__tab-icon" aria-hidden="true"><ProjectHomeIcon rootPath={project.rootPath} size={14} /></span>
                 <span className="workspace-topbar__tab-label compact-tab__label">{project.name}</span>
-              </button>
+              </LayoutButton>
               {onCloseProject ? (
-                <button
+                <LayoutButton variant="layout" size="layout"
                   type="button"
                   aria-label={`关闭 ${project.name}`}
                   className={[
@@ -432,7 +433,7 @@ export function WorkspaceTopBar({
                   }}
                 >
                   <X size={14} strokeWidth={1.5} />
-                </button>
+                </LayoutButton>
               ) : null}
               </div>
             </div>
@@ -548,7 +549,7 @@ export function WorkspaceTopBar({
               ) : searchResults.length > 0 ? (
                 <div className="py-1" role="presentation">
                   {searchResults.map((result, index) => (
-                    <button
+                    <LayoutButton variant="layout" size="layout"
                       key={[
                         result.kind,
                         result.kind === "todo" ? result.scope : "default",
@@ -582,7 +583,7 @@ export function WorkspaceTopBar({
                           {result.matchedText}
                         </p>
                       ) : null}
-                    </button>
+                    </LayoutButton>
                   ))}
                 </div>
               ) : (

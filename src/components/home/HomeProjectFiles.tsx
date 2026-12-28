@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { List, ListTree } from "lucide-react";
@@ -24,8 +25,8 @@ type DiscoveryScope = { projectId: number | null; rootPath: string; workspaceRoo
 
 function DiscoveryError({ message, retry }: { message: string; retry: () => void }) {
   const [dismissed, setDismissed] = useState(false);
-  return dismissed ? <button type="button" onClick={() => { setDismissed(false); retry(); }}>重试发现文件</button>
-    : <p className="project-directory__message" role="alert">{message}<button type="button" onClick={retry}>重试发现文件</button><button type="button" onClick={() => setDismissed(true)}>关闭发现错误</button></p>;
+  return dismissed ? <LayoutButton variant="layout" size="layout" type="button" onClick={() => { setDismissed(false); retry(); }}>重试发现文件</LayoutButton>
+    : <p className="project-directory__message" role="alert">{message}<LayoutButton variant="layout" size="layout" type="button" onClick={retry}>重试发现文件</LayoutButton><LayoutButton variant="layout" size="layout" type="button" onClick={() => setDismissed(true)}>关闭发现错误</LayoutButton></p>;
 }
 
 function DirectoryDemandListing({ binding, ...scope }: DiscoveryScope & { binding?: AgentWorkspaceBinding }) {
@@ -85,16 +86,16 @@ export function HomeProjectFiles({ filter, activeRelativePath, ...props }: Files
     : undefined);
   const label = tree ? "平铺展示" : "文件树展示";
   return <div ref={element} className="home-rail__files">
-    {error ? <p className="project-directory__message" role="alert">{error}<button type="button" onClick={dismissError}>关闭刷新错误</button></p> : null}
+    {error ? <p className="project-directory__message" role="alert">{error}<LayoutButton variant="layout" size="layout" type="button" onClick={dismissError}>关闭刷新错误</LayoutButton></p> : null}
     {enabled ? <VisibleDirectoryDemand key={`discovery:${scopeKey}`} binding={binding} projectId={owner.projectId} rootPath={owner.rootPath} workspaceRoot={workspaceRoot} tree={tree} /> : null}
     <ProjectSidebar key={`sidebar:${scopeKey}`} {...props} activeFileId={currentFileId} fileBinding={binding} documents={visibleDocuments}
     fileFilter={filter}
     fileHeaderActions={<>
       <FileRecoveryPanel key={`recovery:${scopeKey}`} documents={recoveryDocuments} rootPath={owner.rootPath}
         navigationBinding={binding} workspaceRoot={workspaceRoot} projectId={owner.projectId} onChanged={() => void refresh()} />
-      <button type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>
+      <LayoutButton variant="layout" size="layout" type="button" aria-label={label} title={label} onClick={() => setTree(value => !value)}>
         {tree ? <List size={16} /> : <ListTree size={16} />}
-      </button>
+      </LayoutButton>
       <FileStoragePreview workspaceRoot={workspaceRoot} projectId={owner.projectId} navigationBinding={binding}
         refreshing={refreshing} onRefresh={() => void manualRefresh()} />
     </>}

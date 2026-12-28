@@ -1,3 +1,4 @@
+import { applyEditorAppearance, type EditorAppearance } from '../editor-chrome/appearance';
 import {installXlsxPreviewView} from './preview-view'
 import {createSelectionController} from './selection'
 import {connectHostChannel,onHostMessage,sendHostMessage} from './renderer-channel'
@@ -22,7 +23,7 @@ import {canonicalCellData} from './cell-comparison'
 import {streamedCellWrites, ProjectionMutationGate, STREAMED_CELL_MUTATION, isCalculationMetadata} from './streamed-cell-writes'
 
 // Only data and explicit replies cross this frame boundary. No native/path relay is installed.
-type Options = { model: Model; edits: Edit[]; readOnly: boolean; presentationMode: 'preview' | 'edit'; appearance: Record<string,string> }
+type Options = { model: Model; edits: Edit[]; readOnly: boolean; presentationMode: 'preview' | 'edit'; appearance: EditorAppearance }
 type AppContext = { univerRef: {current:any}; lazyWorkbookRef:{current:any}; commitActiveEditor:()=>Promise<boolean>; saveContext:()=>any; openingWorkbook:boolean; isCellEditing:()=>boolean; calcManual:boolean; output:(action:string)=>Promise<void> }
 let options:Options,context:AppContext|undefined,loaded=false,ready=false,serializing:Promise<void>|undefined,stopped=false,rangeReadyMarked=false
 let editRevision=0,savedEditRevision=0,savedSignature='[]'
@@ -84,7 +85,7 @@ function capture(request:any){assertSession(request.sessionId);const {sessionId,
  const state=context!.lazyWorkbookRef.current,workbook=context!.univerRef.current.univerAPI.getActiveWorkbook()
  captured=[{kind:'gateway',changes,snapshot:{workbook:workbook.getSnapshot(),journal:encode(state.editJournal)}}]
 }
-function applyAppearance(){for(const [key,value]of Object.entries(options.appearance))document.documentElement.style.setProperty(key,value)}
+function applyAppearance(){applyEditorAppearance(document,options.appearance)}
 // Reapplying setEditable cancels an active cell editor, even when its value is unchanged.
 const appliedLocks=new WeakMap<object,boolean>()
 const projectionMutations=new ProjectionMutationGate()

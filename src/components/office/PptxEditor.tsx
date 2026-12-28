@@ -1,3 +1,4 @@
+import { readEditorAppearance } from '../../../packages/editor-chrome/appearance';
 import {useOfficePreview,type OfficePreviewProps} from './useOfficePreview';
 import {EditorLoading} from "../document/EditorLoading";
 import {useEffect,useRef,useState} from 'react';
@@ -52,9 +53,10 @@ export function PptxEditor(props:PptxEditorProps){
   const root=document.documentElement,style=getComputedStyle(root),body=getComputedStyle(document.body);
   const theme=root.dataset.theme??(root.classList.contains('dark')?'dark':style.colorScheme==='dark'?'dark':'light');
   const map:Record<string,string>={'--pm-surface':'--color-bg','--pm-subtle':'--color-bg-subtle','--pm-canvas':'--color-canvas','--pm-text':'--color-text-primary','--pm-muted':'--color-text-secondary','--pm-border':'--color-border','--pm-accent':'--color-accent','--pm-hover':'--color-bg-hover'};
-  const tokens:Record<string,string>={'--pm-font':body.fontFamily};
+  const appearance=readEditorAppearance(document.body);
+  const tokens:Record<string,string>={...appearance.tokens,'--pm-font':body.fontFamily};
   for(const [target,source] of Object.entries(map)){const value=style.getPropertyValue(source).trim();if(value)tokens[target]=value}
-  post({type:'theme',theme,tokens});
+  post({type:'theme',theme,tokens,modern:appearance.modern});
  };
  useEffect(()=>{const observer=new MutationObserver(syncTheme);observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});observer.observe(document.body,{attributes:true,attributeFilter:['class','style']});return()=>observer.disconnect()},[]);
  useEffect(()=>{

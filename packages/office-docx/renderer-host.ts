@@ -1,3 +1,4 @@
+import { applyEditorAppearance, type EditorAppearance } from '../editor-chrome/appearance';
 import {pickImage,copyImageToClipboard,exportHtml,pickViaInput} from './web-helpers.mjs';
 import {replaceInlineRange} from './upstream/apps/docs/src/renderer/ai/protocol';
 import {flushSync} from 'react-dom';
@@ -9,7 +10,7 @@ import type {Edit} from './types';
 import type {FaceVerticalMetrics,EditorRemoteImage} from './editor-types';
 interface EmbeddedOptions {
   sourceBase64: string; baselineHash: string; readOnly: boolean; presentationMode:'preview'|'edit'; hasDraft:boolean;initialDocument?:unknown;
-  appearance:{theme:'light'|'dark';font:string;tokens:Record<string,string>};
+  appearance: EditorAppearance;
   savedEditRevision?:number;
   onChange(edits:Edit[],snapshot?:{editRevision:number}):void; onPending?(value:boolean):void; onError?(message:string):void;
   onReady?():void; onSaveRequest?():void|Promise<void>;
@@ -69,6 +70,7 @@ export function initializeHost(deps:{buildDocBytes(ctx:FileActionContext):Promis
   const emit=(name:string,...args:unknown[])=>events.get(name)?.forEach(fn=>fn(...args));
   function applyAppearance(){
     const root=document.documentElement,{theme,font,tokens}=options.appearance;
+    applyEditorAppearance(document,options.appearance);
     root.dataset.presentationMode=options.presentationMode;
     root.dataset.theme=theme;root.dataset.docTheme=theme;root.classList.toggle('dark',theme==='dark');
     for(const [name,value]of Object.entries(tokens))root.style.setProperty(name,value);

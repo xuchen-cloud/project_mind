@@ -445,14 +445,14 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
             <ol className="grid gap-1">
               {segments.map((segment) => (
                 <li key={segment.id}>
-                  <button type="button" className="w-full rounded-[var(--radius-6)] px-2 py-1.5 text-left text-body text-text hover:bg-bg-hover disabled:cursor-not-allowed disabled:text-text-muted"
+                  <Button variant="layout" size="layout" type="button" className="w-full rounded-[var(--radius-6)] px-2 py-1.5 text-left text-body text-text hover:bg-bg-hover disabled:cursor-not-allowed disabled:text-text-muted"
                     disabled={!ready || segment.startMs > totalMs}
                     onClick={() => seek(segment.startMs)}
                     title={segment.startMs > totalMs ? "对应音频尚不可用" : undefined}>
                     <span className="mr-2 font-mono text-caption tabular-nums text-text-muted">{formatTime(segment.startMs)}</span>
                     {diarizationQuery.data?.status === "ready" ? <span className="mr-2 text-caption text-text-muted">{speakerLabels.get(segment.id)}</span> : null}
                     {segment.text}
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ol>

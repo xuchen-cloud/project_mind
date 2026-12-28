@@ -1,3 +1,4 @@
+import { Button } from "../../ui/components";
 import "./home-empty-state.css";
 
 type EmptyKind = "records" | "todos" | "files" | "search";
@@ -53,10 +54,10 @@ export function HomeEmptyState({ kind, title, description, actionLabel, onAction
       <EmptyArtwork kind={kind} />
       <p className="home-empty__title">{title}</p>
       {description ? <p className="home-empty__description">{description}</p> : null}
-      {onAction && actionLabel ? <button type="button" className="home-empty__action" disabled={disabled} onClick={onAction}>
+      {onAction && actionLabel ? <Button variant="ghost" size="sm" type="button" className="home-empty__action" disabled={disabled} onClick={onAction}>
         {actionLabel}
         {kind === "records" ? <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8h10m-4-4 4 4-4 4" /></svg> : null}
-      </button> : null}
+      </Button> : null}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Button as RetryButton } from "../../ui/components";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { HomeSaveIndicator } from "../home/HomeSaveIndicator";
 import { HomeNoteSidebar } from "../home/HomeNoteSidebar";
@@ -596,7 +597,7 @@ export function WorkspaceRecordFocusPage({
               }} /> : null}
             {canonical.error ? <div role="alert" className="text-sm text-text-soft">
                 <p>这条记录暂时只能阅读：{canonical.error instanceof Error ? canonical.error.message : String(canonical.error)}</p>
-                <button type="button" onClick={canonical.retry}>重新加载编辑器</button>
+                <RetryButton variant="secondary" size="sm" type="button" onClick={canonical.retry}>重新加载编辑器</RetryButton>
               </div> : !editingReady ? <p role="status" className="text-sm text-text-soft">正在准备记录编辑器…</p> : null}
               <HomeRecordHeader showCover={false} onOpenHome={handleBack} identityKey={`workspace:${currentWorkspace?.rootPath}`} scopeName={currentWorkspace?.displayName || "我的工作区"} title={title}>
               <div className="flex min-w-0 items-center gap-2">

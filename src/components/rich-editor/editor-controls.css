@@ -1,0 +1,24 @@
+/* Shared editor controls, intentionally excluding the editable document surface. */
+.mind-modern :is(.rich-editor__search-panel,.rich-editor__ai-menu) {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-8);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--shadow-md);
+  padding: var(--space-8);
+  backdrop-filter: none;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.mind-modern :is(.rich-editor__search-input,.rich-editor__ai-menu-input,.rich-editor__code-language-search) {
+  border-color: var(--input);
+  border-radius: var(--radius-6);
+  background: var(--background);
+  color: var(--foreground);
+}
+.mind-modern :is(.rich-editor__search-action,.rich-editor__rewrite-widget-action) {
+  border-radius: var(--radius-6);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.mind-modern .rich-editor__rewrite-widget-action { font-weight: var(--weight-medium); }

@@ -1,4 +1,4 @@
-import * as ToggleGroup from "@radix-ui/react-toggle-group";
+import { ToggleGroup, ToggleGroupItem } from "../shadcn/toggle-group";
 import type { ReactNode } from "react";
 import "./single-choice.css";
 
@@ -14,7 +14,7 @@ export function SingleChoice<T extends string>({
   ariaLabel, value, options, onValueChange, appearance = "segmented",
 }: SingleChoiceProps<T>) {
   return (
-    <ToggleGroup.Root
+    <ToggleGroup
       type="single"
       role="radiogroup"
       aria-label={ariaLabel}
@@ -28,10 +28,10 @@ export function SingleChoice<T extends string>({
       }}
     >
       {options.map(item => (
-        <ToggleGroup.Item key={item.value} value={item.value} disabled={item.disabled}>
+        <ToggleGroupItem key={item.value} value={item.value} disabled={item.disabled}>
           {item.label}
-        </ToggleGroup.Item>
+        </ToggleGroupItem>
       ))}
-    </ToggleGroup.Root>
+    </ToggleGroup>
   );
 }

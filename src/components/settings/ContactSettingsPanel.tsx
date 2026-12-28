@@ -1,3 +1,5 @@
+import { Textarea } from "../../ui/shadcn/textarea";
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { useSettingsDraft } from "./useSettingsDraft";
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -342,7 +344,7 @@ function ContactRow({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3">
-      <button
+      <ShadcnButton variant="layout" size="layout"
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-6)] bg-transparent py-1 text-left transition-colors hover:text-text-soft"
         disabled={busy}
@@ -357,7 +359,7 @@ function ContactRow({
             {buildContactSubtitle(contact)}
           </span>
         </span>
-      </button>
+      </ShadcnButton>
       <div className="flex shrink-0 items-center gap-1">
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={startEdit}>
           编辑
@@ -481,7 +483,7 @@ function ContactFields({
       </div>
       <div className="grid gap-1 sm:col-span-2">
         <label htmlFor={`${fieldId}-notes`} className="text-caption text-text-muted">备注</label>
-        <textarea id={`${fieldId}-notes`} rows={3} value={draft.notes} disabled={busy} placeholder="补充合作背景、联系偏好等信息"
+        <Textarea data-appearance="layout" id={`${fieldId}-notes`} rows={3} value={draft.notes} disabled={busy} placeholder="补充合作背景、联系偏好等信息"
           className="w-full resize-y rounded-[var(--radius-6)] border border-border bg-bg px-2.5 py-2 text-ui text-text outline-none transition-[border-color,box-shadow] placeholder:text-text-soft hover:border-border-strong focus:border-accent"
           onChange={(event) => onChange({ ...draft, notes: event.target.value })} />
       </div>

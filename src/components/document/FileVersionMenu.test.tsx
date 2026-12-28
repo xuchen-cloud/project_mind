@@ -12,12 +12,15 @@ describe("FileVersionMenu", () => {
     const view = render(<FileVersionMenu {...defaults} includeLatest latestVersion={3} onSelect={onSelect} />);
     const trigger = screen.getByRole("button", { name: "文件版本" });
     expect(trigger.textContent).toBe("v3");
+    expect(trigger).toHaveAttribute("data-slot", "button");
+    expect(trigger).toHaveAttribute("data-size", "layout");
     expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     expect(trigger.querySelector("svg")).not.toBeNull();
     open();
     const menu = screen.getByRole("menu", { name: "文件版本列表" });
     expect(menu.querySelector("svg")).toBeNull();
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
+    expect(screen.getByRole("menuitemradio", { name: "v3（当前）" })).toHaveAttribute("data-variant", "layout");
     expect(view.container).not.toContainElement(menu);
     expect(menu).toHaveFocus();
     expect(screen.getByRole("menuitemradio", { name: "v3（当前）" })).toHaveAttribute("aria-checked", "true");

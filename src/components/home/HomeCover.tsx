@@ -1,3 +1,6 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
+import { Input } from "../../ui/shadcn/input";
+import { Button, IconButton } from "../../ui/components";
 import { useModernLayout } from "../../state/layout-mode";
 import "./modern-home-cover.css";
 import { useHomeModal } from "./useHomeModal";
@@ -77,16 +80,16 @@ export function HomeCover({
       <div className="home-cover__scenery" aria-hidden="true" />
       <div className="home-cover__blur" aria-hidden="true" />
       <div className="home-cover__identity">
-        {canEditIcon ? <button type="button" className="home-cover__icon home-cover__icon-edit" aria-label="修改项目图标" title="修改项目图标"
-          onClick={() => { setDraft(identity); setIconOnly(true); setEditing(true); }}><HomeIdentityIcon name={identity.icon} size={26} /></button>
+        {canEditIcon ? <LayoutButton variant="layout" size="layout" type="button" className="home-cover__icon home-cover__icon-edit" aria-label="修改项目图标" title="修改项目图标"
+          onClick={() => { setDraft(identity); setIconOnly(true); setEditing(true); }}><HomeIdentityIcon name={identity.icon} size={26} /></LayoutButton>
           : <div className="home-cover__icon"><HomeIdentityIcon name={identity.icon} size={26} /></div>}
         <div className="home-cover__titles"><div className="home-cover__title">{title}</div></div>
       </div>
-      <button type="button" className="home-cover__edit" aria-label="编辑封面" title="编辑封面" onClick={() => { setDraft(identity); setIconOnly(false); setEditing(true); }}><Pencil size={14} strokeWidth={1.6} aria-hidden="true" /></button>
+      <LayoutButton variant="layout" size="layout" type="button" className="home-cover__edit" aria-label="编辑封面" title="编辑封面" onClick={() => { setDraft(identity); setIconOnly(false); setEditing(true); }}><Pencil size={14} strokeWidth={1.6} aria-hidden="true" /></LayoutButton>
     </header>
     {editing ? <div className="home-cover-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditing(false); }}>
       <div ref={panelRef} className="home-cover-dialog" role="dialog" aria-modal="true" aria-label={iconOnly ? "修改项目图标" : "编辑首页封面"}>
-        <div className="home-cover-dialog__top"><strong>{iconOnly ? "修改项目图标" : "编辑首页封面"}</strong><button type="button" aria-label="关闭" onClick={() => setEditing(false)}><X size={18} /></button></div>
+        <div className="home-cover-dialog__top"><strong>{iconOnly ? "修改项目图标" : "编辑首页封面"}</strong><IconButton size="sm" aria-label="关闭" onClick={() => setEditing(false)}><X size={18} /></IconButton></div>
         {!iconOnly ? <div className="home-cover-dialog__preview" title="拖动图片调整裁切位置" onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           dragRef.current = { x: event.clientX, y: event.clientY, positionX: draft.positionX, positionY: draft.positionY };
@@ -100,9 +103,9 @@ export function HomeCover({
         }} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }} style={{ backgroundImage: `linear-gradient(to bottom, transparent 25%, var(--home-canvas) 100%), url("${image(draft)}")`, backgroundPosition: `center, ${draft.positionX}% ${draft.positionY}%` }} /> : null}
         <div className="home-cover-dialog__body">
           {!iconOnly ? <><p>内置封面</p><div className="home-cover-dialog__choices">
-            {(["alpine", "forest"] as const).map((cover) => <button key={cover} type="button" aria-pressed={draft.cover === cover} onClick={() => setDraft({ ...draft, cover })}><img src={cover === "alpine" ? alpineCover : forestCover} alt={cover === "alpine" ? "雪山" : "森林"} /><span>{cover === "alpine" ? "雪山" : "森林"}</span></button>)}
-            <button type="button" className="home-cover-dialog__upload" disabled={uploading} onClick={() => uploadRef.current?.click()}>{uploading ? "处理图片中…" : "上传图片"}</button>
-            <input ref={uploadRef} hidden type="file" accept="image/*" onChange={(event) => {
+            {(["alpine", "forest"] as const).map((cover) => <LayoutButton variant="layout" size="layout" key={cover} type="button" aria-pressed={draft.cover === cover} onClick={() => setDraft({ ...draft, cover })}><img src={cover === "alpine" ? alpineCover : forestCover} alt={cover === "alpine" ? "雪山" : "森林"} /><span>{cover === "alpine" ? "雪山" : "森林"}</span></LayoutButton>)}
+            <Button variant="secondary" size="sm" type="button" className="home-cover-dialog__upload" disabled={uploading} onClick={() => uploadRef.current?.click()}>{uploading ? "处理图片中…" : "上传图片"}</Button>
+            <Input data-appearance="layout" ref={uploadRef} hidden type="file" accept="image/*" onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
               setUploading(true);
@@ -114,7 +117,7 @@ export function HomeCover({
           <label>水平位置 <input type="range" min="0" max="100" value={draft.positionX} onChange={(event) => setDraft({ ...draft, positionX: Number(event.target.value) })} /></label>
           <label>垂直位置 <input type="range" min="0" max="100" value={draft.positionY} onChange={(event) => setDraft({ ...draft, positionY: Number(event.target.value) })} /></label></> : null}
           {canEditIcon ? <HomeIconPicker value={draft.icon} onChange={(icon) => setDraft({ ...draft, icon })} /> : null}
-        </div><div className="home-cover-dialog__foot"><button type="button" onClick={() => setEditing(false)}>取消</button><button type="button" className="home-cover-dialog__save" disabled={saving || uploading} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</button></div>
+        </div><div className="home-cover-dialog__foot"><Button variant="ghost" size="sm" type="button" onClick={() => setEditing(false)}>取消</Button><Button variant="primary" size="sm" type="button" className="home-cover-dialog__save" disabled={saving || uploading} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</Button></div>
       </div>
     </div> : null}
   </>;

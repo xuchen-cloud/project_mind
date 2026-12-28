@@ -1,3 +1,4 @@
+import { Button } from "../../ui/shadcn/button";
 import "../../ui/components/recommendation.css";
 import { useEffect, useState, type RefObject, type CSSProperties } from "react";
 import { AnchoredPicker } from "../../ui/components/AnchoredPicker";
@@ -113,7 +114,7 @@ export function ContactMentionPicker({
         ) : (
           <>
             {results.map((contact, index) => (
-              <button
+              <Button variant="layout" size="layout"
                 key={`contact:${contact.id}`}
                 type="button"
                 role="option"
@@ -143,11 +144,11 @@ export function ContactMentionPicker({
                     </p>
                   </div>
                 </div>
-              </button>
+              </Button>
             ))}
 
             {showCreateRow ? (
-              <button
+              <Button variant="layout" size="layout"
                 type="button"
                 role="option"
                 aria-selected={createIndex === activeIndex}
@@ -165,7 +166,7 @@ export function ContactMentionPicker({
                     新建联系人 “{query.trim()}”
                   </p>
                 </div>
-              </button>
+              </Button>
             ) : null}
 
             {results.length === 0 && !showCreateRow ? (

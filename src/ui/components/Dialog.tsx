@@ -188,6 +188,7 @@ export function Dialog({
     >
       <div
         ref={panelRef}
+        data-slot="dialog-content"
         className={cn(
           "dialog-surface flex max-h-[min(88dvh,60rem)] w-full flex-col overflow-hidden rounded-[var(--radius-12)] border bg-bg shadow-[var(--shadow-md)]",
           "border-[color-mix(in_srgb,var(--color-border-strong)_58%,white)]",
@@ -200,13 +201,13 @@ export function Dialog({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
       >
-        <div className={cn("flex items-start justify-between gap-4 border-b border-border px-5 py-4", headerClassName)}>
+        <div data-slot="dialog-header" className={cn("flex items-start justify-between gap-4 border-b border-border px-5 py-4", headerClassName)}>
           <div className="min-w-0">
-            <h2 id={titleId} className="text-title font-medium text-text">
+            <h2 data-slot="dialog-title" id={titleId} className="text-title font-medium text-text">
               {title}
             </h2>
             {description ? (
-              <p id={descriptionId} className="mt-1 text-body text-text-muted">
+              <p data-slot="dialog-description" id={descriptionId} className="mt-1 text-body text-text-muted">
                 {description}
               </p>
             ) : null}
@@ -226,7 +227,7 @@ export function Dialog({
         </div>
 
         {footer ? (
-          <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-4">
+          <div data-slot="dialog-footer" className="flex items-center justify-end gap-2 border-t border-border px-5 py-4">
             {footer}
           </div>
         ) : null}

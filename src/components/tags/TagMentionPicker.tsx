@@ -1,3 +1,4 @@
+import { Button } from "../../ui/shadcn/button";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQueryClient } from "@tanstack/react-query";
 import "../../ui/components/recommendation.css";
@@ -136,7 +137,7 @@ export function TagMentionPicker({
         ) : results.length > 0 || canCreate ? (
           <>
             {results.map((tag, index) => (
-              <button
+              <Button variant="layout" size="layout"
                 key={`tag:${tag.id}`}
                 type="button"
                 role="option"
@@ -158,10 +159,10 @@ export function TagMentionPicker({
                     </p>
                   </div>
                 </div>
-              </button>
+              </Button>
             ))}
             {canCreate ? (
-              <button
+              <Button variant="layout" size="layout"
                 type="button"
                 role="option"
                 aria-selected={activeIndex === results.length}
@@ -179,7 +180,7 @@ export function TagMentionPicker({
                     </p>
                   </div>
                 </div>
-              </button>
+              </Button>
             ) : null}
           </>
         ) : (

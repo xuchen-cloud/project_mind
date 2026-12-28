@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { getErrorMessage } from "../../lib/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
@@ -182,9 +183,9 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
       <div className="file-versions__versions"><HomeSidebarList label="文件版本">
         {loading ? <p role="status" className="text-ui text-text-soft">正在读取历史…</p> : null}
         {page?.versions.length === 0 ? <p className="text-ui text-text-soft">没有可读版本。</p> : null}
-        {page?.versions.map(version => <button type="button" key={version.id} disabled={busy} aria-label={`查看 ${versionLabel(version)}${version.isCurrent ? " · 最新归档" : ""}`} aria-pressed={version.id === selected?.id} className="file-versions__version" onClick={() => void read(version)}>
+        {page?.versions.map(version => <ChromeButton variant="layout" size="layout" type="button" key={version.id} disabled={busy} aria-label={`查看 ${versionLabel(version)}${version.isCurrent ? " · 最新归档" : ""}`} aria-pressed={version.id === selected?.id} className="file-versions__version" onClick={() => void read(version)}>
           <span className="break-words">{versionLabel(version)}{version.isCurrent ? " · 最新归档" : ""}</span><span className="text-ui text-text-soft">{formatDateTime(version.createdAt)}</span>{version.displayName ? <span className="break-words text-ui">{version.name}</span> : null}{!version.contentHash ? <span className="text-ui text-text-soft">未经核验</span> : null}
-        </button>)}
+        </ChromeButton>)}
         {page?.nextCursor != null ? <Button type="button" size="sm" disabled={busy} onClick={() => void older()}>加载更早版本</Button> : null}
       </HomeSidebarList></div>
       <div className="file-versions__preview"><HomeSidebarList label="文件版本原文">

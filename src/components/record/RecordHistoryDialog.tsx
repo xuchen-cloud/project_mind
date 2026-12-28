@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
 import type { RecordTarget, RecordVersion, RecordVersionCapacity, RecordVersionPage, RecordVersionPreview, RecordVersionOrigin } from "../../lib/record-document-types";
@@ -99,9 +100,9 @@ export default function RecordHistoryDialog({ binding, target, assetHandlers, on
       <div className="record-history__versions"><HomeSidebarList label="记录版本">
         {!page && !error ? <p role="status" className="text-ui text-text-soft">正在读取历史…</p> : null}
         {page?.versions.length === 0 ? <p className="text-ui text-text-soft">还没有历史版本。</p> : null}
-        {page?.versions.map((version) => <button type="button" key={version.id} disabled={busy} aria-pressed={selectedId === version.id} className="record-history__version" onClick={() => setSelectedId(version.id)}>
+        {page?.versions.map((version) => <ChromeButton variant="layout" size="layout" type="button" key={version.id} disabled={busy} aria-pressed={selectedId === version.id} className="record-history__version" onClick={() => setSelectedId(version.id)}>
           <span className="font-medium">版本 {version.versionNumber} · {origins[version.origin]}</span><span className="text-ui text-text-soft">{timestamp(version.createdAt)}</span>{version.titleSnapshot ? <span className="truncate text-ui text-text-muted">{version.titleSnapshot}</span> : null}
-        </button>)}
+        </ChromeButton>)}
         {page?.nextBefore != null ? <Button type="button" size="sm" disabled={busy} onClick={() => void loadOlder()}>加载更早版本</Button> : null}
       </HomeSidebarList></div>
       <div className="record-history__preview"><HomeSidebarList label="版本正文预览">

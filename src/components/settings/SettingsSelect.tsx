@@ -1,3 +1,4 @@
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AnchoredPicker } from "../../ui/components/AnchoredPicker";
@@ -67,7 +68,7 @@ export function SettingsSelect({ label, value, options, disabled, describedBy, o
     else setActive(enabled[(enabled.indexOf(active) + (key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length]);
   }
   return <>
-    <button type="button" className="settings-select" data-fixed={!hasAlternative || undefined} ref={anchor} role="combobox"
+    <ShadcnButton type="button" variant="outline" className="settings-select" data-fixed={!hasAlternative || undefined} ref={anchor} role="combobox"
       aria-label={label} aria-describedby={describedBy} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined}
       aria-activedescendant={open ? `${id}-${active}` : undefined}
       disabled={disabled || !hasAlternative} value={value} title={caption}
@@ -78,7 +79,7 @@ export function SettingsSelect({ label, value, options, disabled, describedBy, o
       }}
       onKeyDown={onKeyDown}>
       <span className="truncate">{caption ?? "暂无可选项"}</span>{hasAlternative && !disabled && <ChevronDown size={14} aria-hidden="true" />}
-    </button>
+    </ShadcnButton>
     {open && <AnchoredPicker anchorRef={anchor}>
       <div className="settings-select-popup context-menu__panel" ref={list} id={id}
         role="listbox" aria-label={label+"选项列表"} style={{ width: anchor.current?.offsetWidth }}

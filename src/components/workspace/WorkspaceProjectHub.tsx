@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
@@ -176,7 +177,7 @@ export function WorkspaceProjectHub({
               const visit = visitMap.get(project.id),
                 isOpen = openIds.has(project.id);
               return (
-                <button
+                <LayoutButton variant="layout" size="layout"
                   className="workspace-project-hub__row"
                   key={project.id}
                   onClick={() => onOpen(project.id)}
@@ -211,7 +212,7 @@ export function WorkspaceProjectHub({
                       <ArrowRight size={13} />
                     </span>
                   </span>
-                </button>
+                </LayoutButton>
               );
             })}
             {!rows.length && (

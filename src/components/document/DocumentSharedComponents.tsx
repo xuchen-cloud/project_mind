@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import {
   lazy,
   Suspense,
@@ -85,7 +86,7 @@ export function DocumentContextMenuAction({
   danger?: boolean;
 }) {
   return (
-    <button
+    <ChromeButton variant="layout" size="layout"
       type="button"
       role="menuitem"
       disabled={disabled}
@@ -102,7 +103,7 @@ export function DocumentContextMenuAction({
     >
       <span className="shrink-0">{icon}</span>
       <span className="min-w-0 flex-1">{label}</span>
-    </button>
+    </ChromeButton>
   );
 }
 

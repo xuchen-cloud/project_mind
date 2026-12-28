@@ -46,3 +46,21 @@ it("cancels an edit with Escape without saving", async () => {
   expect(api.projectTagUpsert).not.toHaveBeenCalled();
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 });
+
+it("navigates the shared tag menu with arrow keys and restores its trigger on Escape", async () => {
+  const user = userEvent.setup();
+  setup(3);
+  const row = screen.getByRole("button", { name: "#原标签" });
+  expect(row).toHaveAttribute("data-slot", "button");
+  fireEvent.contextMenu(row);
+  const edit = screen.getByRole("menuitem", { name: "编辑标签" });
+  expect(screen.getByRole("menu", { name: "标签操作" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(edit).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "删除标签" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("menu", { name: "标签操作" })).not.toBeInTheDocument();
+  expect(row).toHaveFocus();
+  expect(api.projectTagDelete).not.toHaveBeenCalled();
+});

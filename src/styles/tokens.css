@@ -9,18 +9,18 @@
 /* Overrides live on the document root so dialogs and menus mounted in portals agree with the shell. */
 :root.mind-modern {
   --color-bg: #ffffff;
-  --color-bg-subtle: #f5f7fa;
-  --color-bg-muted: #f2f5f8;
+  --color-bg-subtle: #fafafa;
+  --color-bg-muted: #f4f4f5;
   --color-canvas: var(--color-bg-subtle);
   --color-bg-disabled: #f2f4f7;
-  --color-bg-hover: #f2f5f8;
+  --color-bg-hover: #f4f4f5;
   --color-bg-active: #e3ecff;
-  --color-border: #e4e8ee;
-  --color-border-strong: #d6dde7;
+  --color-border: #e4e4e7;
+  --color-border-strong: #d4d4d8;
   --color-border-disabled: #edf0f4;
-  --color-text-primary: #10151c;
-  --color-text-secondary: #252b34;
-  --color-text-tertiary: #596474;
+  --color-text-primary: #18181b;
+  --color-text-secondary: #3f3f46;
+  --color-text-tertiary: #52525b;
   --color-text-disabled: #929caa;
   --color-text: var(--color-text-primary);
   --color-text-muted: var(--color-text-secondary);
@@ -97,6 +97,7 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
+  --control-check-hit-width: 20px;
   --control-sm: 28px;
   --control-md: 32px;
   --space-4: 4px;
@@ -148,7 +149,7 @@
   color: var(--color-text-primary);
 }
 
-:root.mind-modern[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible {
+:root.mind-modern[data-input-modality="keyboard"] :is(button, a, [role="tab"]):not(.dsh-ui-host *):focus-visible {
   outline: 2px solid var(--color-text-tertiary);
   outline-offset: -2px;
   box-shadow: none;
@@ -166,18 +167,18 @@
 
 :root.mind-modern[data-theme="dark"] {
     color-scheme: dark;
-    --color-bg: #1b1d21;
-    --color-bg-subtle: #141619;
-    --color-bg-muted: #262a30;
+    --color-bg: #18181b;
+    --color-bg-subtle: #111113;
+    --color-bg-muted: #27272a;
     --color-bg-disabled: #24282f;
-    --color-bg-hover: #262a30;
+    --color-bg-hover: #27272a;
     --color-bg-active: #21375d;
-    --color-border: #343840;
-    --color-border-strong: #474f5a;
+    --color-border: #3f3f46;
+    --color-border-strong: #52525b;
     --color-border-disabled: #30353d;
-    --color-text-primary: #f3f5f8;
-    --color-text-secondary: #e0e4ec;
-    --color-text-tertiary: #a9b4c4;
+    --color-text-primary: #fafafa;
+    --color-text-secondary: #e4e4e7;
+    --color-text-tertiary: #a1a1aa;
     --color-text-disabled: #8691a2;
     --color-accent: #95baff;
     --color-accent-ring: var(--color-bg-active);
@@ -185,11 +186,18 @@
     --color-danger: #ff998c;
     --color-success: #6cdcb6;
     --color-warning: #eab96c;
-    --home-glass: #1b1d21b0;
-    --home-floating: #1b1d21ed;
-    --color-search-surface: #1b1d21ed;
+    --home-glass: #18181bb0;
+    --home-floating: #18181bed;
+    --color-search-surface: #18181bed;
     --color-search-backdrop: #070a104f;
     --shadow-sm: 0 1px 4px #05060740;
     --shadow-finder: 0 1px 3px #05060730;
     --shadow-search-panel: 0 18px 64px #05060770;
   }
+
+/* Text inputs remain :focus-visible after pointer focus in browsers. Keep the
+   application modality contract across native controls and settings fields. */
+:root.mind-modern[data-input-modality="pointer"] :is(button, a, input, select, textarea, [role="checkbox"], [role="radio"], [role="switch"]):not(.dsh-ui-host *, .office-file-content__editor *, .html-webview__host *, .rich-editor__surface *):focus-visible {
+  outline: none;
+  box-shadow: none;
+}

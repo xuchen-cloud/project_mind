@@ -1,3 +1,4 @@
+import { readEditorAppearance } from '../editor-chrome/appearance';
 import type {EditorController,EditorOptions} from './editor-types';
 import type {Edit} from './types';
 import {applyEdits} from './model';
@@ -14,14 +15,7 @@ export function mountFullEditorSource(element:HTMLElement,initial:EditorOptions,
     const value=await Promise.race([operation(),mounted.cancelled]);
     assertCurrent(mounted);return value;
   }
-  function appearance(){
-    const root=element.ownerDocument.documentElement,view=element.ownerDocument.defaultView!;
-    const css=view.getComputedStyle(root),font=view.getComputedStyle(element).fontFamily;
-    const theme=root.dataset.theme==='dark'||root.classList.contains('dark')?'dark':root.dataset.theme==='light'?'light':css.colorScheme==='dark'?'dark':'light';
-    const tokens:Record<string,string>={};
-    for(const name of ['--font-ui','--color-bg','--color-bg-subtle','--color-bg-muted','--color-canvas','--color-bg-hover','--color-bg-active','--color-border','--color-border-strong','--color-text-primary','--color-text-secondary','--color-text-tertiary','--color-accent']){const value=css.getPropertyValue(name).trim();if(value)tokens[name]=value;}
-    return{theme,font,tokens};
-  }
+  const appearance=()=>readEditorAppearance(element);
   const locked=()=>options.presentationMode==='preview'||!!options.readOnly||options.model.readOnly;
   function settings(mounted:Mount){
     const snapshot=options.edits.length===1&&options.edits[0].type==='snapshot'?options.edits[0]:null;

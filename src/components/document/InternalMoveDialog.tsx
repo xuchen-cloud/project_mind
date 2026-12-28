@@ -1,3 +1,4 @@
+import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { useLayoutEffect, useRef, useState } from "react";
 import { getErrorMessage } from "../../lib/errors";
 import type { AgentWorkspaceBinding } from "../../lib/agent-types";
@@ -56,19 +57,19 @@ export function InternalMoveDialog({ workspaceRoot, projectId, rootLabel, select
   const issues = entries.filter(entry=>entry.problem).length;
   return <Dialog open title="移动文件" description={`移动到 ${[rootLabel,parent].filter(Boolean).join("/")}。保留原文件身份和全部历史版本。`}
     onClose={onClose} widthClassName="max-w-3xl" bodyClassName="file-drop-preview__body"
-    footer={<><button type="button" onClick={onClose}>取消</button>
-      <button type="button" onClick={()=>setChoosing(true)}>更改目录</button>
-      <button type="button" disabled={busy} onClick={()=>setAttempt(value=>value+1)}>重新检查</button>
-      <button type="button" className="file-drop-preview__confirm" disabled={!inputs.length} onClick={confirm}>确认移动 {inputs.length} 个文件</button></>}>
+    footer={<><ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={onClose}>取消</ChromeButton>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" onClick={()=>setChoosing(true)}>更改目录</ChromeButton>
+      <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={busy} onClick={()=>setAttempt(value=>value+1)}>重新检查</ChromeButton>
+      <ChromeButton variant="layout" size="layout" type="button" className="file-drop-preview__confirm" disabled={!inputs.length} onClick={confirm}>确认移动 {inputs.length} 个文件</ChromeButton></>}>
     <div className="file-drop-preview" data-file-drop-block>
       {busy ? <p role="status">正在核对文件版本和目录…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {entries.length ? <>
         <p>共 {entries.length} 个文件 · 跳过 {entries.length-inputs.length} 个{issues ? `（其中 ${issues} 个需要处理）` : ""}</p>
         {entries.length > 50 ? <nav className="file-drop-preview__pages" aria-label="移动预检分页">
-          <button type="button" disabled={!page} onClick={()=>setPage(page-1)}>上一页</button>
+          <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={!page} onClick={()=>setPage(page-1)}>上一页</ChromeButton>
           第 {page+1} / {Math.ceil(entries.length/50)} 页
-          <button type="button" disabled={(page+1)*50>=entries.length} onClick={()=>setPage(page+1)}>下一页</button>
+          <ChromeButton variant="ghost" size="xs" data-editor-action="true" type="button" disabled={(page+1)*50>=entries.length} onClick={()=>setPage(page+1)}>下一页</ChromeButton>
         </nav> : null}
         <div className="file-drop-preview__viewport"><HomeSidebarList key={page} label="待移动文件">
           <ol>{entries.slice(page*50,page*50+50).map(({operation,source,problem,renamed},offset)=>{

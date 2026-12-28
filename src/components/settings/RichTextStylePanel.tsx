@@ -1,3 +1,4 @@
+import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { SettingsSelect } from "./SettingsSelect";
 import { useSettingsDraft } from "./useSettingsDraft";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -144,7 +145,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
       <div className="editor-appearance__choices">
         <div className="grid content-start gap-2" role="group" aria-label="排版模板">
           {EDITOR_STYLE_PRESETS.map((preset) => (
-            <button
+            <ShadcnButton variant="layout" size="layout"
               key={preset.id}
               type="button"
               aria-pressed={selectedPreset?.id === preset.id}
@@ -156,7 +157,7 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
                 {preset.label}{selectedPreset?.id === preset.id ? <Check size={14} aria-hidden="true" /> : null}
               </span>
               <span className="text-ui text-text-soft">{preset.description}</span>
-            </button>
+            </ShadcnButton>
           ))}
           {!selectedPreset ? <p className="text-ui text-text-muted">自定义 · 当前已调整的排版</p> : null}
         </div>
@@ -190,11 +191,11 @@ export function RichTextStylePanel({ open }: RichTextStylePanelProps) {
       </div>
       {saveMutation.isError ? <p role="alert" className="text-ui text-danger">应用失败，已保留当前草稿，请重试。</p> : null}
       <div className="border-t border-border pt-2">
-        <button type="button" className="editor-appearance__advanced-toggle" aria-expanded={advancedOpen}
+        <ShadcnButton variant="layout" size="layout" type="button" className="editor-appearance__advanced-toggle" aria-expanded={advancedOpen}
           aria-controls="editor-appearance-advanced" onClick={() => setAdvancedOpen((value) => !value)}>
           <span>高级设置</span><span className="text-ui text-text-soft">字体、字号与间距</span>
           <ChevronDown size={14} className="editor-appearance__chevron" />
-        </button>
+        </ShadcnButton>
         <div id="editor-appearance-advanced" className="editor-appearance__advanced" data-open={advancedOpen} aria-hidden={!advancedOpen} inert={!advancedOpen}>
           <div className="editor-appearance__advanced-inner">
             <fieldset disabled={saveMutation.isPending} className="grid min-w-0 gap-4 pt-3">

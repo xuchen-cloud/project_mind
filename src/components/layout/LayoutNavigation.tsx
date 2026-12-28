@@ -1,3 +1,4 @@
+import { Button as LayoutButton } from "../../ui/shadcn/button";
 import {
   createContext, useLayoutEffect, useRef, useState,
   type MouseEvent, type PointerEvent, type ReactNode,
@@ -58,7 +59,7 @@ export function LayoutDock({
         const short = initials[index];
         const count = (counts.get(short) ?? 0) + 1;
         counts.set(short, count);
-        return <button type="button" key={id} ref={activeProjectId === id ? selected : null}
+        return <LayoutButton variant="layout" size="layout" type="button" key={id} ref={activeProjectId === id ? selected : null}
           className="layout-dock__project" aria-pressed={activeProjectId === id}
           data-dragging={draggingProjectId === id || undefined}
           aria-label={name} title={name} onClick={() => onOpenProject(id)}
@@ -66,7 +67,7 @@ export function LayoutDock({
           onPointerDown={event => onProjectPointerDown(id, event)}
           onContextMenu={event => onProjectContextMenu(id, event)}>
           {short}{count > 1 && <sup>{count}</sup>}
-        </button>;
+        </LayoutButton>;
       })}
     </HomeSidebarList>
     <IconButton className="layout-dock__switch" aria-label={`项目 ${projects.length}，查看已打开的项目`}
