@@ -12,7 +12,7 @@ All commands use the standard `{binding, requestId, data}` GUI envelope with cam
 - `file_working_recalculate`: `{object,sessionId,recalculation}` → existing recalculation result, evaluated against the fixed editing base.
 - `file_working_activity`: `{object,sessionId}` → status with updated native activity time. It authorizes session metadata and updates the deadline without loading base bytes or hashing the live File.
 - `file_working_close`: `{object,sessionId}` → null; releases the editing base without archiving.
-- `file_working_tick` / `file_working_archive`: `{object}` → status; the former honors the 15-minute deadline, the latter explicitly hands current content to an independent operation.
+- `file_working_tick` / `file_working_archive`: `{object}` → status; the former honors the three-hour deadline after the last edit, the latter explicitly hands current content to an independent operation.
 - `file_working_recovery_read`: `{object}` → `{object,revision,contentHash,name,base64}` for the single latest successful working save. It never overwrites an external change.
 
 Working status is `{object,revision,contentHash,archivedVersionNumber,pendingArchive,lastActivityAtMs,archiveDueAtMs,noChange}`. Revision CAS and hash CAS are both required. Save receipts are atomic with current-content metadata and the durable outbox. Exact retries replay before accessing an editing session or invoking an Office worker, including after session close. Different payloads for the same request remain conflicts.
@@ -27,7 +27,9 @@ Working saves replace the real File through an owned new/old journal, using the 
 
 The native scheduler runs every five seconds while a Workspace is open. It checks persisted per-File activity deadlines, so closing a Tab or restarting the app does not force a version and overdue work produces at most one archive. Archive and new activity/save operations serialize on the same File lease. Archive errors include `{binding,error}`, are deduplicated until success and remain visible; worker panics are reported too.
 
-Directory refresh and registration recognize known working writes rather than treating each own write as an external version. Fixed-history reads continue to use immutable version bytes. External changes are rejected at open, save and archive boundaries, and the latest working recovery bytes remain available separately.
+Directory refresh and registration recognize known working writes rather than treating each own write as an external version. Fixed-history reads continue to use immutable version bytes. For an existing protected File, verified external edits update one durable recovery copy and record the modification time. Later external saves can replace that copy until an in-app edit takes ownership. Divergent external bytes then leave both copies available for recovery. Missing and conflicted paths stay out of scheduled archiving until ready. The deadline survives restarts. See [#384](https://github.com/xuchen-cloud/project_mind/issues/384).
+
+Directory responses expose an optional `workingHash` for ready Files with pending content. Only a live GUI preview can pair it with version number 0. Historical reads, references and exports still require a real version. The archive transaction verifies and syncs an independent snapshot before publishing it. On rollback, only the snapshot owned by that attempt is eligible for removal.
 
 ## GUI recovery and performance evidence boundaries
 

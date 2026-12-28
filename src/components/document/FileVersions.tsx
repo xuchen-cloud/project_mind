@@ -5,6 +5,9 @@ import { diffLines } from "diff";
 import type { AgentObjectRef, AgentWorkspaceBinding } from "../../lib/agent-types";
 import type { FileSourcePage, FileVersionMetadata, FileVersionPage } from "../../lib/file-types";
 import { formatDateTime } from "../../lib/formatters";
+import { sameFileOwner } from "../../lib/file-types";
+import { projectFileApi } from "../../services/projectFileApi";
+import { fileWorkingApi } from "../../services/fileWorkingApi";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
 import { exportFileHistory } from "../../services/fileHistoryApi";
 import { desktopApi } from "../../services/desktopApi";
@@ -116,12 +119,40 @@ export default function FileVersions({ binding, object, title, mimeType, onClose
     if (!selected || !page || !page.currentContentHash || !selected.contentHash) return;
     const captured = identity;
     const input = { object, versionId: selected.id, expectedVersionNumber: page.currentVersionNumber, expectedContentHash: page.currentContentHash };
-    const currentArchive = page.versions.find(version => version.versionNumber === page.currentVersionNumber);
-    const currentLabel = currentArchive ? versionLabel(currentArchive) : `v${page.currentVersionNumber}`;
     const requestId = crypto.randomUUID();
     await action(async () => {
-      if (!await desktopApi.confirm(`将 ${versionLabel(selected)} 恢复为新版本？最新归档 ${currentLabel} 和历史版本都会保留。`, "恢复文件版本")) return;
+      if (!await desktopApi.confirm(`将 ${versionLabel(selected)} 恢复为新版本？当前内容和已有历史都会保留。`, "恢复文件版本")) return;
       if (!stillCurrent(captured)) return;
+      const sameObject = (actual: AgentObjectRef) => actual.workspaceId === object.workspaceId && actual.kind === object.kind
+        && actual.id === object.id && sameFileOwner(actual.scope, object.scope);
+      const changed = () => new AgentApiError({code:"REVISION_CONFLICT",message:"文件内容已变化，请重新核对。",retryable:false});
+      const refreshProtectedHistory = async () => {
+        const updated = await fileDocumentApi.versionsList(binding, {object,limit:50});
+        if (!sameObject(updated.object)) throw changed();
+        if (stillCurrent(captured)) setPage(updated);
+        return updated;
+      };
+      const current = await projectFileApi.resolve(binding, object);
+      if (!stillCurrent(captured)) return;
+      if (current.state !== "ready" || !sameObject(current.object) || current.versionNumber !== input.expectedVersionNumber || current.contentHash !== input.expectedContentHash) {
+        await refreshProtectedHistory();
+        throw changed();
+      }
+      if (current.workingHash) {
+        const protectedStatus = await fileWorkingApi.archive(binding, object);
+        if (!stillCurrent(captured)) return;
+        // Retain the protected head even when restore fails, so a retry checks
+        // newly edited content against the archive that actually exists now.
+        const updated = await refreshProtectedHistory();
+        if (!stillCurrent(captured)) return;
+        if (!sameObject(protectedStatus.object) || protectedStatus.pendingArchive || protectedStatus.contentHash !== current.workingHash
+          || !(protectedStatus.archivedVersionNumber === input.expectedVersionNumber + 1
+            || (protectedStatus.archivedVersionNumber === input.expectedVersionNumber && protectedStatus.contentHash === input.expectedContentHash))
+          || updated.currentVersionNumber !== protectedStatus.archivedVersionNumber
+          || updated.currentContentHash !== protectedStatus.contentHash) throw changed();
+        input.expectedVersionNumber = protectedStatus.archivedVersionNumber;
+        input.expectedContentHash = protectedStatus.contentHash;
+      }
       const result = await fileDocumentApi.restore(binding, input, requestId);
       if (!stillCurrent(captured)) return;
       await onRestored?.();

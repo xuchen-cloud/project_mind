@@ -1309,7 +1309,7 @@ pub(crate) async fn project_file_read_bytes(
     input: FileBytesInput,
 ) -> Result<FileBytesResult, FileServiceError> {
     file_caller(&caller, object_project(&input.object)?)?;
-    file_task(state, binding, move |db, _binding| db.project_file_read_bytes(&input)).await
+    file_task(state, binding, move |db, _binding| db.project_file_preview_bytes(&input)).await
 }
 #[tauri::command]
 pub(crate) async fn project_file_move(

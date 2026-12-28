@@ -3,9 +3,13 @@ import { beforeEach, expect, it, vi } from "vitest";
 import FileVersions from "./FileVersions";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
 import { exportFileHistory } from "../../services/fileHistoryApi";
+import { projectFileApi } from "../../services/projectFileApi";
+import { fileWorkingApi } from "../../services/fileWorkingApi";
 import { desktopApi } from "../../services/desktopApi";
 import { AgentApiError } from "../../services/agentApi";
 import type { FileSourcePage, FileVersionPage } from "../../lib/file-types";
+vi.mock("../../services/projectFileApi", () => ({projectFileApi:{resolve:vi.fn()}}));
+vi.mock("../../services/fileWorkingApi", () => ({fileWorkingApi:{archive:vi.fn()}}));
 vi.mock("../../services/fileDocumentApi", () => ({ fileDocumentApi: { versionsList: vi.fn(), sourceRead: vi.fn(), restore: vi.fn() } }));
 vi.mock("../../services/desktopApi", () => ({ desktopApi: { confirm: vi.fn(), saveFile: vi.fn() } }));
 vi.mock("../../services/fileHistoryApi", () => ({ exportFileHistory: vi.fn() }));
@@ -18,6 +22,7 @@ const source = (versionNumber = 2, text = "old\ncommon\n"): FileSourcePage => ({
 const props = { binding, object, title: "notes.txt", mimeType: "text/plain", onClose: vi.fn() };
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({object,name:"notes.txt",relativePath:"notes.txt",versionNumber:3,contentHash:"head",state:"ready",reason:null});
   vi.mocked(fileDocumentApi.versionsList).mockResolvedValue(page);
   vi.mocked(fileDocumentApi.sourceRead).mockResolvedValue(source());
   vi.mocked(desktopApi.confirm).mockResolvedValue(true);
@@ -200,4 +205,43 @@ it("explains both archive ranges when full comparison exceeds its budget", async
   expect(notice).toHaveTextContent("50000 字符");
   expect(notice).toHaveTextContent("尚未比较全文");
   expect(screen.queryByLabelText("新增行")).toBeNull();
+});
+
+function pendingStatus(){return {object,revision:5,contentHash:"pending",archivedVersionNumber:3,pendingArchive:true,lastActivityAtMs:null,archiveDueAtMs:null};}
+function pendingRestore(){
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({object,name:"notes.txt",relativePath:"notes.txt",versionNumber:3,contentHash:"head",workingHash:"pending",state:"ready",reason:null} as never);
+  vi.mocked(fileWorkingApi.archive).mockResolvedValue({...pendingStatus(),archivedVersionNumber:4,pendingArchive:false});
+  vi.mocked(fileDocumentApi.versionsList).mockResolvedValueOnce(page).mockResolvedValue({...page,currentVersionNumber:4,currentContentHash:"pending",versions:[{...latest,id:"11",versionNumber:4,contentHash:"pending"}, {...latest,isCurrent:false}, old]});
+}
+it("protects pending current content before restoring history and uses the protected baseline",async()=>{
+  pendingRestore();
+  render(<FileVersions {...props}/>);await selectOld();
+  fireEvent.click(screen.getByRole("button",{name:"恢复此版本"}));
+  await waitFor(()=>expect(fileDocumentApi.restore).toHaveBeenCalled());
+  expect(fileWorkingApi.archive).toHaveBeenCalledBefore(vi.mocked(fileDocumentApi.restore));
+  expect(fileDocumentApi.restore).toHaveBeenCalledWith(binding,{object,versionId:"9",expectedVersionNumber:4,expectedContentHash:"pending"},expect.any(String));
+});
+it.each(["baseline","archive","content"])("aborts restore when %s changes during protection",async(change)=>{
+  pendingRestore();
+  if(change==="baseline")vi.mocked(projectFileApi.resolve).mockResolvedValue({object,name:"notes.txt",relativePath:"notes.txt",versionNumber:4,contentHash:"changed",workingHash:"pending",state:"ready",reason:null} as never);
+  if(change==="archive")vi.mocked(fileWorkingApi.archive).mockResolvedValue({...pendingStatus(),archivedVersionNumber:5,pendingArchive:false});
+  if(change==="content")vi.mocked(fileWorkingApi.archive).mockResolvedValue({...pendingStatus(),archivedVersionNumber:4,contentHash:"changed",pendingArchive:false});
+  render(<FileVersions {...props}/>);await selectOld();
+  fireEvent.click(screen.getByRole("button",{name:"恢复此版本"}));
+  await screen.findByRole("alert");
+  expect(fileDocumentApi.restore).not.toHaveBeenCalled();
+});
+it("keeps the protected baseline after a failed restore so retry never skips protecting new work",async()=>{
+  pendingRestore();
+  vi.mocked(fileDocumentApi.restore).mockRejectedValueOnce(new Error("暂时锁定"));
+  render(<FileVersions {...props}/>);await selectOld();
+  fireEvent.click(screen.getByRole("button",{name:"恢复此版本"}));
+  await screen.findByText("暂时锁定");
+  vi.mocked(projectFileApi.resolve).mockResolvedValue({object,name:"notes.txt",relativePath:"notes.txt",versionNumber:4,contentHash:"pending",workingHash:"new-work",state:"ready",reason:null} as never);
+  vi.mocked(fileWorkingApi.archive).mockResolvedValue({...pendingStatus(),revision:6,archivedVersionNumber:5,contentHash:"new-work",pendingArchive:false});
+  vi.mocked(fileDocumentApi.versionsList).mockResolvedValue({...page,currentVersionNumber:5,currentContentHash:"new-work"});
+  fireEvent.click(screen.getByRole("button",{name:"恢复此版本"}));
+  await waitFor(()=>expect(fileDocumentApi.restore).toHaveBeenCalledTimes(2));
+  expect(fileWorkingApi.archive).toHaveBeenCalledTimes(2);
+  expect(fileDocumentApi.restore).toHaveBeenLastCalledWith(binding,{object,versionId:"9",expectedVersionNumber:5,expectedContentHash:"new-work"},expect.any(String));
 });

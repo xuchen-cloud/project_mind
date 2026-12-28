@@ -1496,7 +1496,11 @@ mod tests {
         let mut current = store.current.lock().unwrap();
         let documents = current.1.project_page_get(crate::models::ProjectIdInput { project_id: project }).unwrap().project_documents;
         let updated = documents.iter().find(|file| file.name == "update.txt").unwrap();
-        assert_eq!(updated.current_version_number, 2);
+        assert_eq!(updated.current_version_number, 1);
+        let working: Vec<u8> = rusqlite::Connection::open(_root.path().join("test.sqlite")).unwrap().query_row(
+            "SELECT bytes FROM file_working_contents WHERE document_id=?1", [updated.id], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(working,b"after");
         let removed = documents.iter().find(|file| file.name == "remove.txt").unwrap();
         assert_eq!(removed.health, "missing");
         assert_eq!(removed.current_version_number, 1);
@@ -1649,7 +1653,7 @@ mod tests {
             fs::write(first.join(&name), &name).unwrap();
         }
         fs::write(
-            std::path::Path::new(&projects[1].root_path).join("other.bin"),
+            std::path::Path::new(&projects[1].root_path).join("other.txt"),
             b"other",
         )
         .unwrap();

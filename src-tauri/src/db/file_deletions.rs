@@ -397,6 +397,13 @@ impl Database {
         let _locks = self.file_native_write_locks(input.document_id)?;
         let current = self.document_record(input.document_id)?;
         self.file_delete_require_unreferenced(&current)?;
+        self.file_working_require_archived(input.document_id).map_err(|error| {
+            if error.code == ErrorCode::RevisionConflict {
+                anyhow!("请先在文件的版本菜单保留当前内容，归档完成后再移除。")
+            } else {
+                anyhow!(error.message)
+            }
+        })?;
         if current.storage_mode == "project_directory" {
             let object = ObjectRef { workspace_id: self.native_workspace_id.clone().ok_or_else(||anyhow!("Workspace identity unavailable for directory File deletion"))?, scope: super::file_scope::scope(current.project_id), kind: ObjectKind::File, id: current.id.to_string() };
             self.directory_restore_recover_locked(&object)?;

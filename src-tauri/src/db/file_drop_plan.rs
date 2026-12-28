@@ -306,7 +306,7 @@ impl Database {
         {
             return Ok(None);
         }
-        if let Err(error) = self.file_working_require_archived(id) {
+        if let Err(error) = self.file_working_require_recovered(id) {
             use crate::agent::errors::ErrorCode;
             if matches!(
                 error.code,
@@ -319,10 +319,16 @@ impl Database {
         let trusted: Option<String> = self.conn.query_row("SELECT h.content_hash FROM document_versions v JOIN source_file_version_hashes h ON h.document_version_id=v.id WHERE v.document_id=?1 AND v.version_number=?2",params![id,version],|r|r.get(0)).optional()?;
         // A path and inode can still match after an in-place external edit.
         // The preview is read-only; prepare will repeat the CAS under lock.
-        if !trusted.as_deref().is_some_and(|hash| {
-            file_versions::valid_hash(hash)
-                && file_versions::checksum(target).is_ok_and(|live| live == hash)
-        }) {
+        // Explicit overwrite preparation archives pending working content under
+        // its own lock/CAS. Preview only validates the persisted live baseline.
+        let working = self.working_state(id).map_err(|error| anyhow!(error.message))?;
+        let pending = working.as_ref().filter(|state| state.pending);
+        let expected_hash = pending.map(|state| state.hash.as_str()).or(trusted.as_deref());
+        if pending.is_some_and(|state| file_versions::path_identity(target).ok().as_ref() != Some(&state.identity))
+            || !expected_hash.is_some_and(|hash| {
+                file_versions::valid_hash(hash)
+                    && file_versions::checksum(target).is_ok_and(|live| live == hash)
+            }) {
             return Ok(None);
         }
         Ok(Some(DropTarget::Update {

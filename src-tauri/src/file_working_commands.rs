@@ -177,16 +177,21 @@ pub(crate) fn start(app: &tauri::AppHandle) {
                         })?;
                         let mut failure = None;
                         for object in objects {
-                            let request = crate::file_office::gui_request(
+                            let result = crate::file_office::gui_request(
                                 &*state,
                                 &captured,
                                 &format!("working-tick-{}-{now}", object.id),
                                 &object,
                                 true,
-                            )?;
-                            if let Err(error) = with_db(&*state, &request, |db| {
-                                db.file_working_archive(&request, &captured, &object, now, false)
-                            }) {
+                            )
+                            .and_then(|request| {
+                                with_db(&*state, &request, |db| {
+                                    db.file_working_archive(
+                                        &request, &captured, &object, now, false,
+                                    )
+                                })
+                            });
+                            if let Err(error) = result {
                                 failure = Some(error);
                             }
                         }

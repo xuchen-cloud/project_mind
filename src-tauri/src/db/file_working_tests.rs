@@ -675,6 +675,7 @@ fn inject_working_journal(f: &Fixture) -> Journal {
         identity: files::path_identity(&staged).unwrap(),
         activity: Some(1000),
         pending: true,
+        external: false,
     };
     let journal = Journal {
         placement: None,
@@ -1300,7 +1301,8 @@ fn recovery_archive_requires_pending_content_exact_cas_and_owner() {
     assert!(f
         .db
         .file_working_pending_match(&f.object)
-        .unwrap().is_some_and(|matched| !matched));
+        .unwrap()
+        .is_some_and(|matched| !matched));
     let result =
         f.db.file_working_recovery_archive(&f.request, &f.binding, &input)
             .unwrap();
@@ -1309,7 +1311,8 @@ fn recovery_archive_requires_pending_content_exact_cas_and_owner() {
     assert!(!f
         .db
         .file_working_pending_match(&f.object)
-        .unwrap().is_some_and(|matched| !matched));
+        .unwrap()
+        .is_some_and(|matched| !matched));
     let mut other = f.request.clone();
     other.request_id = "second-recovery".into();
     assert!(f
@@ -1325,7 +1328,10 @@ fn recovery_archive_rejects_corrupt_saved_bytes_and_unresolved_journal() {
     let saved = save(&f, &session, &initial, "saved", "saved", 1000).unwrap();
     let input = recovery_input(&f, &saved);
     let id: i64 = f.object.id.parse().unwrap();
-    assert_eq!(f.db.file_working_pending_match(&f.object).unwrap(), Some(true));
+    assert_eq!(
+        f.db.file_working_pending_match(&f.object).unwrap(),
+        Some(true)
+    );
     f.db.conn
         .execute(
             "UPDATE file_working_contents SET journal='{}' WHERE document_id=?1",
@@ -1346,7 +1352,10 @@ fn recovery_archive_rejects_corrupt_saved_bytes_and_unresolved_journal() {
         .db
         .file_working_recovery_archive(&f.request, &f.binding, &input)
         .is_err());
-    assert_eq!(f.db.file_working_pending_match(&f.object).unwrap(), Some(true));
+    assert_eq!(
+        f.db.file_working_pending_match(&f.object).unwrap(),
+        Some(true)
+    );
     let metadata =
         f.db.file_working_recovery_read_options(&f.request, &f.binding, &f.object, true)
             .unwrap();
@@ -1409,10 +1418,14 @@ fn recovery_comparison_reads_external_text_without_replacing_saved_copy() {
     assert_eq!(fs::read(&f.path).unwrap(), b"external text");
     fs::rename(&f.path, f.path.with_extension("old")).unwrap();
     fs::write(&f.path, b"saved by replacement").unwrap();
-    let compare = || f.db.file_working_recovery_read_comparison(
-        &f.request, &f.binding, &f.object, false, true).unwrap().external_preview.unwrap();
+    let compare = || {
+        f.db.file_working_recovery_read_comparison(&f.request, &f.binding, &f.object, false, true)
+            .unwrap()
+            .external_preview
+            .unwrap()
+    };
     assert_eq!(compare().text.as_deref(), Some("saved by replacement"));
-    fs::write(&f.path, vec![b'x'; 256*1024+1]).unwrap();
+    fs::write(&f.path, vec![b'x'; 256 * 1024 + 1]).unwrap();
     assert_eq!(compare().state, "too_large");
     fs::write(&f.path, [0u8, 1u8]).unwrap();
     let result =
@@ -1424,4 +1437,144 @@ fn recovery_comparison_reads_external_text_without_replacing_saved_copy() {
         f.db.file_working_recovery_read_comparison(&f.request, &f.binding, &f.object, false, true)
             .unwrap();
     assert_eq!(result.external_preview.unwrap().state, "unavailable");
+}
+
+#[test]
+fn editing_back_to_last_archive_does_not_add_duplicate_history() {
+    assert_eq!(IDLE_MS, 3 * 60 * 60 * 1000);
+    let mut f = fixture();
+    let (session, initial) = session(&f);
+    let changed = save(&f, &session, &initial, "temporary", "change", 1000).unwrap();
+    let reverted = save(&f, &session, &changed, "original", "revert", 2000).unwrap();
+    assert!(!reverted.pending_archive);
+    let result =
+        f.db.file_working_archive(&f.request, &f.binding, &f.object, 2000 + IDLE_MS, false)
+            .unwrap();
+    assert_eq!(result.archived_version_number, 1);
+    assert_eq!(history(&mut f).len(), 1);
+    assert_eq!(fs::read(&f.path).unwrap(), b"original");
+}
+
+#[test]
+fn failed_archive_removes_only_attempt_snapshot_and_retains_pending_bytes() {
+    let mut f = fixture();
+    let (session, initial) = session(&f);
+    save(&f, &session, &initial, "protected", "change", 1000).unwrap();
+    let document = f.db.document_record(f.object.id.parse().unwrap()).unwrap();
+    let snapshots = || {
+        let mut names = fs::read_dir(&document.history_dir_path)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    let before = snapshots();
+    f.db.conn.execute_batch("CREATE TEMP TRIGGER reject_working_archive BEFORE INSERT ON document_versions WHEN NEW.origin='working' BEGIN SELECT RAISE(ABORT,'archive failure'); END;").unwrap();
+    assert!(f
+        .db
+        .file_working_archive(&f.request, &f.binding, &f.object, 1000 + IDLE_MS, false)
+        .is_err());
+    assert_eq!(before, snapshots());
+    assert_eq!(fs::read(&f.path).unwrap(), b"protected");
+    let (bytes, state): (Vec<u8>, String) =
+        f.db.conn
+            .query_row(
+                "SELECT bytes,state FROM file_working_contents WHERE document_id=?1",
+                [&f.object.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!(bytes, b"protected");
+    assert!(serde_json::from_str::<State>(&state).unwrap().pending);
+    assert_eq!(history(&mut f).len(), 1);
+    f.db.conn
+        .execute_batch("DROP TRIGGER reject_working_archive;")
+        .unwrap();
+    let result =
+        f.db.file_working_archive(&f.request, &f.binding, &f.object, 1000 + IDLE_MS, false)
+            .unwrap();
+    assert_eq!(result.archived_version_number, 2);
+    assert_eq!(history(&mut f).len(), 2);
+}
+
+#[test]
+fn corrupt_due_state_does_not_hide_healthy_due_files() {
+    let f = fixture();
+    let (session, initial) = session(&f);
+    save(&f, &session, &initial, "healthy", "change", 1000).unwrap();
+    let document = f.db.document_record(f.object.id.parse().unwrap()).unwrap();
+    let other_path = f.path.parent().unwrap().join("corrupt.md");
+    fs::write(&other_path, b"other").unwrap();
+    let other =
+        f.db.project_file_register(
+            &f.binding.workspace_id,
+            document.project_id.unwrap(),
+            "corrupt.md",
+        )
+        .unwrap();
+    f.db.file_working_open_status(&f.request, &f.binding, &other.object)
+        .unwrap();
+    f.db.conn
+        .execute(
+            "UPDATE file_working_contents SET state='{}' WHERE document_id=?1",
+            [&other.object.id],
+        )
+        .unwrap();
+    let objects =
+        f.db.file_working_due_objects(&f.binding.workspace_id, 1000 + IDLE_MS)
+            .unwrap();
+    assert!(objects.contains(&f.object));
+    assert!(objects.contains(&other.object));
+    let mut failures = 0;
+    for object in objects {
+        if f.db
+            .file_working_archive(&f.request, &f.binding, &object, 1000 + IDLE_MS, false)
+            .is_err()
+        {
+            failures += 1;
+        }
+    }
+    assert_eq!(failures, 1);
+    assert_eq!(
+        f.db.document_record(f.object.id.parse().unwrap())
+            .unwrap()
+            .current_version_number,
+        2
+    );
+}
+
+#[test]
+fn external_pending_archive_origin_and_internal_edit_origin_are_distinct() {
+    let f = fixture();
+    let (session, initial) = session(&f);
+    let saved = save(&f, &session, &initial, "external bytes", "save", 1000).unwrap();
+    f.db.conn.execute("UPDATE file_working_contents SET state=json_set(state,'$.external',json('true')) WHERE document_id=?1", [&f.object.id]).unwrap();
+    let archived =
+        f.db.file_working_archive(&f.request, &f.binding, &f.object, 1000 + IDLE_MS, false)
+            .unwrap();
+    let origin: String =
+        f.db.conn
+            .query_row(
+                "SELECT origin FROM document_versions WHERE document_id=?1 AND version_number=?2",
+                params![f.object.id, archived.archived_version_number],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(origin, "external");
+    let next = save(&f, &session, &saved, "next external", "next", 2000).unwrap();
+    f.db.conn.execute("UPDATE file_working_contents SET state=json_set(state,'$.external',json('true')) WHERE document_id=?1", [&f.object.id]).unwrap();
+    save(&f, &session, &next, "internal", "internal", 3000).unwrap();
+    let archived =
+        f.db.file_working_archive(&f.request, &f.binding, &f.object, 3000 + IDLE_MS, false)
+            .unwrap();
+    let origin: String =
+        f.db.conn
+            .query_row(
+                "SELECT origin FROM document_versions WHERE document_id=?1 AND version_number=?2",
+                params![f.object.id, archived.archived_version_number],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(origin, "working");
 }

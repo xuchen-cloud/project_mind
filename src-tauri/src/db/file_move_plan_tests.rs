@@ -137,3 +137,40 @@ fn fresh_import_can_move_and_replay_with_original_identity_and_frozen_bytes() {
     assert_eq!(fs::read(input).unwrap(), b"fresh");
     assert!(!root.join("fresh.txt").exists());
 }
+
+#[test]
+fn quiet_archive_reviewed_move_preserves_timer_and_rejects_a_later_edit() {
+    let (_dir, db, binding, project, root) = fixture();
+    fs::create_dir(root.join("out")).unwrap();
+    let item = registered(&db, &binding, project, "draft.md", &root);
+    let path = root.join("draft.md");
+    let plan = || {
+        db.plan_file_moves(&binding, Some(project), "out", vec![item.clone()])
+            .unwrap()
+            .remove(0)
+            .operation
+            .unwrap()
+    };
+    fs::write(&path, b"pending").unwrap();
+    let pending = db
+        .project_file_register(&binding.workspace_id, project, "draft.md")
+        .unwrap();
+    let stale = plan();
+    fs::write(&path, b"newer").unwrap();
+    let current = db.project_file_resolve(&pending.object).unwrap();
+    assert!(db.project_file_move_reviewed(&stale, "stale").is_err());
+    assert!(path.exists());
+    let before = db.working_state(item.document_id).unwrap().unwrap();
+    let operation = plan();
+    let result = db.project_file_move_reviewed(&operation, "fresh").unwrap();
+    assert_eq!(result.working_hash, current.working_hash);
+    assert_eq!(result.version_number, 1);
+    let after = db.working_state(item.document_id).unwrap().unwrap();
+    assert_eq!(after.activity, before.activity);
+    assert!(after.pending);
+    assert_eq!(fs::read(root.join("out/draft.md")).unwrap(), b"newer");
+    assert_eq!(
+        db.project_file_move_reviewed(&operation, "fresh").unwrap(),
+        result
+    );
+}

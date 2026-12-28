@@ -64,6 +64,9 @@ pub(crate) struct DirectoryFile {
     pub name: String,
     pub version_number: u32,
     pub content_hash: Option<String>,
+    /// Latest verified working content, never a fixed historical hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_hash: Option<String>,
     pub state: String,
     pub reason: Option<String>,
 }
@@ -560,7 +563,14 @@ impl Database {
             "unavailable".into(),
             Some("File location has not been checked".into()),
         ));
+        let working_hash = if state == "ready" {
+            self.working_state(document.id).map_err(|e| anyhow!(e.message))?
+                .filter(|working| working.pending).map(|working| working.hash)
+        } else {
+            None
+        };
         Ok(DirectoryFile {
+            working_hash,
             object: object.clone(),
             relative_path: relative,
             name: document.name,
@@ -1099,12 +1109,15 @@ impl Database {
                 &error.to_string(),
             );
         }
-        if let Some(matches) = self.file_working_pending_match(object)? {
+        let pending_match = self.file_working_pending_match(object)?;
+        let external_update = pending_match == Some(false)
+            && self.working_state(id).map_err(|e| anyhow!(e.message))?.is_some_and(|s| s.external);
+        if let Some(matches) = pending_match.filter(|_| !external_update) {
             if !matches {
                 return self.directory_state(object, "ambiguous", WORKING_CONFLICT);
             }
             let current = self.directory_projection(object)?;
-            if current.reason.as_deref() == Some(WORKING_CONFLICT) {
+            if current.reason.as_deref() == Some(WORKING_CONFLICT) || current.state == "unavailable" {
                 let tx = self.conn.unchecked_transaction()?;
                 tx.execute("UPDATE project_directory_files SET state='ready',reason=NULL WHERE document_id=?1", [id])?;
                 tx.execute("UPDATE documents SET health='normal' WHERE id=?1", [id])?;
@@ -1173,11 +1186,16 @@ impl Database {
                 None,
             );
         }
-        if self
-            .directory_hash(document.id, document.current_version_number)?
-            .as_ref()
-            == Some(&hash)
-        {
+        let archived = self.directory_hash(document.id, document.current_version_number)?;
+        if let Some(previous) = archived.as_deref() {
+            if external_update || hash != previous {
+                if !self.directory_has_frozen_head(&document)? {
+                    return self.directory_state(object, "unavailable", "原版本快照缺失，请检查历史文件后重试。");
+                }
+                return self.observe_external_edit(object, &document, &path, hash, previous);
+            }
+        }
+        if archived.as_ref() == Some(&hash) {
             let old: (String, Option<String>) = self.conn.query_row(
                 "SELECT state,reason FROM project_directory_files WHERE document_id=?1",
                 [document.id],
@@ -1277,7 +1295,7 @@ impl Database {
             |row| row.get(0),
         )?;
         if serde_json::to_string(&file_versions::path_identity(&path)?)? != known
-            || file_versions::checksum(&path)? != current.content_hash.unwrap()
+            || file_versions::checksum(&path)? != current.working_hash.or(current.content_hash).unwrap()
         {
             return Err(failure(
                 "source_changed",
@@ -1478,6 +1496,21 @@ impl Database {
         )
     }
 
+    // A move carries the current bytes with their existing archive deadline.
+    // The intent records the live hash as well as the immutable head number.
+    fn directory_move_baseline(
+        &self, object: &ObjectRef, version: u32, live_hash: &str,
+    ) -> Result<crate::models::DocumentRecord> {
+        let (document, _) = self.directory_target(object)?;
+        self.file_working_require_recovered(document.id).map_err(|e| anyhow!(e.message))?;
+        let current = self.directory_projection(object)?;
+        if current.version_number != version
+            || current.working_hash.or(current.content_hash).as_deref() != Some(live_hash)
+        {
+            return Err(failure("revision_conflict", "文件在移动前已变化，请重新检查。"));
+        }
+        Ok(document)
+    }
     fn directory_finish_move(
         &self,
         object: &ObjectRef,
@@ -1488,7 +1521,7 @@ impl Database {
         hash: &str,
     ) -> Result<()> {
         let (document, root) = self.directory_target(object)?;
-        self.directory_baseline(object, version, hash)?;
+        self.directory_move_baseline(object, version, hash)?;
         if Path::new(&document.managed_path) != original {
             return Err(failure(
                 "revision_conflict",
@@ -1563,7 +1596,7 @@ impl Database {
             let relative = file_versions::relative(&root, path)?.replace('\\', "/");
             visible_path(&root, &relative)?;
         }
-        self.directory_baseline(object, version, &hash)?;
+        self.directory_move_baseline(object, version, &hash)?;
         let old_exists = fs::symlink_metadata(&old).is_ok();
         let next_exists = fs::symlink_metadata(&next).is_ok();
         let spelling = if old_exists && next_exists { directory_case_alias(&old, &next)? } else { None };
@@ -1611,6 +1644,8 @@ impl Database {
         let _project_lock = self.file_project_lock(project, false)?;
         let _file_lock = self.file_version_lock(id)?;
         let document = self.directory_baseline(object, version, hash)?;
+        let current = self.directory_projection(object)?;
+        let hash = current.working_hash.as_deref().unwrap_or(hash);
         let root = self.directory_owner(&object.workspace_id, project)?;
         let original = PathBuf::from(&document.managed_path);
         self.file_owner_require_unshared_root(&original, project)?;
@@ -1649,7 +1684,7 @@ impl Database {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        self.directory_baseline(object, version, hash)?;
+        self.directory_move_baseline(object, version, hash)?;
         tx.execute("INSERT INTO project_directory_moves(document_id,original_path,target_path,physical_identity,content_hash,version_number) VALUES (?1,?2,?3,?4,?5,?6)",params![id,self.encode_path_ref(&original),self.encode_path_ref(&target),known,hash,version])?;
         if let Some(input) = metadata {
             let metadata = DirectoryMetadata {
@@ -2498,3 +2533,6 @@ pub(crate) use reviewed_move::{ReviewedFileMove, RecoveredInternalMove};
 #[cfg(test)]
 #[path = "project_directory_case_tests.rs"]
 mod case_tests;
+
+#[path = "project_directory_working.rs"]
+mod working;

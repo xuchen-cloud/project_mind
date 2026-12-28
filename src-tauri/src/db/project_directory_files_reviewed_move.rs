@@ -186,13 +186,9 @@ impl Database {
             self.reviewed_cancel_move(object, true)?;
             return Err(failure("revision_conflict", "移动记录不符，请重新核对。"));
         }
-        if let Err(error) = self.directory_baseline(object, version, &hash) {
+        if let Err(error) = self.directory_move_baseline(object, version, &hash) {
             self.reviewed_cancel_move(object, true)?;
             return Err(error);
-        }
-        if let Err(error) = self.file_working_require_archived(object.id.parse()?) {
-            self.reviewed_cancel_move(object, false)?;
-            return Err(failure("revision_conflict", &error.message));
         }
         let editing:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM file_working_sessions WHERE document_id=?1 AND generation=?2)",params![object.id,generation.unwrap_or(&input.generation)],|r|r.get(0))?;
         if editing {
@@ -368,7 +364,7 @@ impl Database {
         let _permit = self
             .file_commit_permit()
             .map_err(|e| failure("ownership_mismatch", &e.message))?;
-        let document = self.directory_baseline(
+        let document = self.directory_move_baseline(
             &input.object,
             input.expected_version_number,
             &input.expected_content_hash,
@@ -376,8 +372,6 @@ impl Database {
         if self.directory_projection(&input.object)?.state != "ready" {
             return Err(failure("source_not_ready", "请先核对文件并登记当前版本。"));
         }
-        self.file_working_require_archived(id)
-            .map_err(|e| failure("revision_conflict", &e.message))?;
         let editing:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM file_working_sessions WHERE document_id=?1 AND generation=?2)",params![id,input.generation],|r|r.get(0))?;
         if editing {
             return Err(failure(

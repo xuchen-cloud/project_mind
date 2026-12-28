@@ -39,11 +39,12 @@ impl Database {
         {
             return Ok(None);
         }
-        if let Err(error) = self.file_working_require_archived(id) {
-            if error.code == crate::agent::errors::ErrorCode::RevisionConflict {
+        self.file_working_require_recovered(id).map_err(|e| anyhow!(e.message))?;
+        let pending = self.working_state(id).map_err(|e| anyhow!(e.message))?.filter(|s| s.pending);
+        if let Some(state) = &pending {
+            if serde_json::to_string(&state.identity)? != identity {
                 return Ok(None);
             }
-            return Err(anyhow!(error.message));
         }
         let original = file_versions::relative(&root, old)?.replace('\\', "/");
         business_path(&root, &original)?;
@@ -65,9 +66,10 @@ impl Database {
             return Ok(None);
         }
         let current = self.directory_projection(&object)?;
-        let Some(hash) = current.content_hash.as_deref() else {
+        let Some(archived) = current.content_hash.as_deref() else {
             return Ok(None);
         };
+        let hash = pending.as_ref().map_or(archived, |state| state.hash.as_str());
         let limit = crate::file_text_patch::MAX_FILE_BYTES as u64;
         if fs::metadata(path)?.len() > limit || file_versions::checksum(path)? != hash {
             return Ok(None);
@@ -140,7 +142,7 @@ impl Database {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         self.directory_unclaimed(path, &object)?;
-        self.directory_baseline(&object, current.version_number, hash)?;
+        self.directory_baseline(&object, current.version_number, archived)?;
         if !old_is_gone()?
             || physical_alias_possible(path)?
             || serde_json::to_string(&file_versions::path_identity(path)?)? != identity
