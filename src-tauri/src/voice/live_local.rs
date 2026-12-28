@@ -36,6 +36,7 @@ pub enum RecognitionUpdate {
     CloudConnected { start_ms: u64 },
     CloudGap(String),
     CloudComplete,
+    LiveSwitch,
     LiveDegraded,
     Covered { end_ms: u64 },
 }
@@ -183,6 +184,23 @@ impl LiveLocalHandle {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn queued_for_test(updates: Vec<RecognitionUpdate>) -> Self {
+        let (send, results) = mpsc::channel();
+        for update in updates {
+            send.send(Ok(update)).unwrap();
+        }
+        Self {
+            results,
+            join: None,
+            control: Arc::new(AtomicU64::new(5)),
+            send_gate: Arc::default(),
+            retained: Default::default(),
+            degraded: Arc::default(),
+            preview_enabled: Arc::default(),
+        }
+    }
+
     pub fn set_live_enabled(&self, enabled: bool) {
         let _gate = self
             .send_gate
@@ -199,7 +217,12 @@ impl LiveLocalHandle {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         for result in self.results.try_iter() {
-            if matches!(result, Ok(RecognitionUpdate::Final(_)) | Err(_)) {
+            // A subsequent final must never advance an unsealed, earlier gap.
+            // Manual control supersedes only transient captions and suppression.
+            if !matches!(
+                result,
+                Ok(RecognitionUpdate::Partial(_) | RecognitionUpdate::LiveDegraded)
+            ) {
                 retained.push_back(result);
             }
         }
@@ -649,11 +672,7 @@ impl Pipeline {
             self.last_preview_sample = None;
             self.generation = generation;
             self.connected_pending = generation & 1 == 1;
-            self.results
-                .send(Ok(RecognitionUpdate::CloudGap(
-                    "实时转写发生切换，音频保留用于补转写".into(),
-                )))
-                .ok();
+            self.results.send(Ok(RecognitionUpdate::LiveSwitch)).ok();
             self.results
                 .send(Ok(RecognitionUpdate::Partial(String::new())))
                 .ok();
@@ -912,7 +931,7 @@ mod tests {
         assert!(updates.iter().any(|update| matches!(update, Err(error) if error.to_string().contains("real inference failure"))));
         assert!(updates
             .iter()
-            .any(|update| matches!(update, Ok(RecognitionUpdate::CloudGap(_)))));
+            .any(|update| matches!(update, Ok(RecognitionUpdate::LiveSwitch))));
         assert!(updates
             .iter()
             .any(|update| matches!(update, Ok(RecognitionUpdate::LiveDegraded))));
@@ -933,7 +952,7 @@ mod tests {
         let updates = receive.try_iter().map(Result::unwrap).collect::<Vec<_>>();
         assert!(matches!(
             updates.first(),
-            Some(RecognitionUpdate::CloudGap(_))
+            Some(RecognitionUpdate::LiveSwitch)
         ));
         assert!(updates
             .iter()
@@ -1134,7 +1153,7 @@ mod tests {
         let updates = results.try_iter().map(Result::unwrap).collect::<Vec<_>>();
         assert!(updates
             .iter()
-            .any(|update| matches!(update, RecognitionUpdate::CloudGap(_))));
+            .any(|update| matches!(update, RecognitionUpdate::LiveSwitch)));
         assert!(updates
             .iter()
             .any(|update| matches!(update, RecognitionUpdate::LiveDegraded)));

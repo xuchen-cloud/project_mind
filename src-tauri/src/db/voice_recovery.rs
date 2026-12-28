@@ -148,7 +148,14 @@ impl Database {
             |row| row.get(0),
         )?;
         if registered {
-            return self.voice_cloud_open_gap(session, epoch, error);
+            let transaction = self.conn.unchecked_transaction()?;
+            self.voice_cloud_open_gap(session, epoch, error)?;
+            transaction.execute(
+                "UPDATE voice_cloud_gaps SET error=?3 WHERE session_id=?1 AND epoch=?2 AND end_ms IS NULL",
+                params![session, i64::try_from(epoch)?, error],
+            )?;
+            transaction.commit()?;
+            return Ok(());
         }
         // Older unregistered epochs retain their error history independently
         // from capture/storage faults, including after recording has ended.
@@ -171,6 +178,15 @@ impl Database {
             params![session, epoch.map(i64::try_from).transpose()?],
             |row| row.get(0),
         ).optional().map_err(Into::into)
+    }
+
+    /// Diagnostics belong to the current interruption, never a closed replay task.
+    pub(crate) fn voice_live_gap_error(&self, session: &str, epoch: u64) -> Result<Option<String>> {
+        self.conn.query_row(
+            "SELECT g.error FROM voice_cloud_gaps g JOIN voice_cloud_epochs e ON e.session_id=g.session_id AND e.epoch=g.epoch WHERE g.session_id=?1 AND g.epoch=?2 AND g.end_ms IS NULL AND e.finalized=0 ORDER BY g.id DESC LIMIT 1",
+            params![session, i64::try_from(epoch)?],
+            |row| row.get::<_, Option<String>>(0),
+        ).optional().map(Option::flatten).map_err(Into::into)
     }
 
     pub fn voice_cloud_open_gap(&self, session: &str, epoch: u64, error: &str) -> Result<()> {
@@ -218,6 +234,27 @@ impl Database {
         Ok(())
     }
 
+    /// Final text and its acknowledged audio prefix must survive or roll back together.
+    pub(crate) fn voice_live_final(
+        &self,
+        session: &str,
+        epoch: u64,
+        result: &crate::voice::live_local::TranscriptFinal,
+    ) -> Result<()> {
+        let transaction = self.conn.unchecked_transaction()?;
+        self.voice_transcript_append_final_in_transaction(
+            session,
+            &result.provider_key,
+            result.start_ms,
+            result.end_ms,
+            &result.text,
+            None,
+        )?;
+        self.voice_cloud_acknowledge_in_transaction(session, epoch, result.end_ms)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn voice_cloud_acknowledge(
         &self,
         session: &str,
@@ -225,11 +262,21 @@ impl Database {
         end_ms: u64,
     ) -> Result<()> {
         let transaction = self.conn.unchecked_transaction()?;
-        transaction.execute("UPDATE voice_cloud_epochs SET acknowledged_ms=MAX(acknowledged_ms, ?3) WHERE session_id=?1 AND epoch=?2", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
+        self.voice_cloud_acknowledge_in_transaction(session, epoch, end_ms)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn voice_cloud_acknowledge_in_transaction(
+        &self,
+        session: &str,
+        epoch: u64,
+        end_ms: u64,
+    ) -> Result<()> {
+        self.conn.execute("UPDATE voice_cloud_epochs SET acknowledged_ms=MAX(acknowledged_ms, ?3) WHERE session_id=?1 AND epoch=?2", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
         // A stop can open the gap before accepted inference drains. Its late final
         // remains authoritative; never replay that already acknowledged prefix.
-        transaction.execute("UPDATE voice_cloud_gaps SET start_ms=MAX(start_ms,?3),cursor_ms=MAX(cursor_ms,?3) WHERE session_id=?1 AND epoch=?2 AND end_ms IS NULL", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
-        transaction.commit()?;
+        self.conn.execute("UPDATE voice_cloud_gaps SET start_ms=MAX(start_ms,?3),cursor_ms=MAX(cursor_ms,?3) WHERE session_id=?1 AND epoch=?2 AND end_ms IS NULL", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
         Ok(())
     }
 
@@ -440,6 +487,77 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_final_rolls_back_text_ack_and_gap_on_sql_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        db.voice_session_create(&RecordTarget::Workspace, "atomic-live", "atomic-live", "Voice").unwrap();
+        db.voice_local_epoch("atomic-live", 1, 0).unwrap();
+        db.voice_cloud_open_gap("atomic-live", 1, "off").unwrap();
+        let line = crate::voice::live_local::TranscriptFinal {
+            provider_key: "first".into(), start_ms: 0, end_ms: 500, text: "重复发言".into(),
+        };
+        // Each durable write can fail independently; no earlier write may survive.
+        for table in ["voice_transcript_segments", "voice_cloud_epochs", "voice_cloud_gaps"] {
+            let action = if table == "voice_transcript_segments" { "INSERT" } else { "UPDATE" };
+            db.conn.execute_batch(&format!("CREATE TEMP TRIGGER fail_live BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'injected live failure'); END;")).unwrap();
+            assert!(db.voice_live_final("atomic-live", 1, &line).is_err());
+            db.conn.execute_batch("DROP TRIGGER fail_live").unwrap();
+            assert!(db.voice_minutes_input("atomic-live").unwrap().segments.is_empty());
+            let acknowledged: i64 = db.conn.query_row("SELECT acknowledged_ms FROM voice_cloud_epochs WHERE session_id='atomic-live'", [], |r| r.get(0)).unwrap();
+            assert_eq!(acknowledged, 0);
+            let gaps = db.voice_cloud_gaps("atomic-live").unwrap();
+            assert_eq!((gaps[0].start_ms, gaps[0].cursor_ms), (0, 0));
+        }
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        assert!(db.voice_minutes_input("atomic-live").unwrap().segments.is_empty());
+        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        let repeated = crate::voice::live_local::TranscriptFinal {
+            provider_key: "second".into(), start_ms: 500, end_ms: 1000, text: line.text.clone(),
+        };
+        db.voice_live_final("atomic-live", 1, &repeated).unwrap();
+        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        let input = db.voice_minutes_input("atomic-live").unwrap();
+        assert_eq!(input.segments.len(), 2, "distinct repeated speech must survive idempotent delivery");
+        assert!(input.segments.iter().all(|s| s.text == "重复发言"));
+        let gaps = db.voice_cloud_gaps("atomic-live").unwrap();
+        assert_eq!((gaps[0].start_ms, gaps[0].cursor_ms), (1000, 1000));
+        let acknowledged: i64 = db.conn.query_row("SELECT acknowledged_ms FROM voice_cloud_epochs WHERE session_id='atomic-live'", [], |r| r.get(0)).unwrap();
+        assert_eq!(acknowledged, 1000);
+    }
+
+    #[test]
+    fn live_gap_error_tracks_current_failure_without_control_overwrite() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        db.voice_session_create(&RecordTarget::Workspace, "diagnostic", "diagnostic", "Voice").unwrap();
+        db.voice_local_epoch("diagnostic", 1, 0).unwrap();
+        db.voice_cloud_open_gap("diagnostic", 1, "实时转写已关闭，音频保留用于补转写").unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("实时转写已关闭，音频保留用于补转写"));
+        db.voice_recognition_failed("diagnostic", 1, "first real error").unwrap();
+        db.voice_recognition_failed("diagnostic", 1, "latest real error").unwrap();
+        db.voice_cloud_open_gap("diagnostic", 1, "实时转写积压，已自动关闭；音频已保留用于补转写").unwrap();
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("latest real error"));
+        assert_eq!(db.voice_cloud_gaps("diagnostic").unwrap()[0].error.as_deref(), Some("latest real error"));
+        assert_eq!(db.voice_live_gap_error("diagnostic", 2).unwrap(), None);
+        db.voice_cloud_connected("diagnostic", 1, 100).unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap(), None);
+        db.voice_cloud_open_gap("diagnostic", 1, "manual close").unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("manual close"));
+        db.voice_recognition_failed("diagnostic", 1, "new failure").unwrap();
+        db.voice_cloud_connected("diagnostic", 1, 100).unwrap();
+        db.voice_cloud_open_gap("diagnostic", 1, "switch engine").unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("switch engine"), "reopened zero-length gap cannot retain an old live error");
+    }
+
     #[test]
     fn final_minutes_wait_for_all_recovery_batches_and_queue_once_after_silence() {
         let root = tempfile::tempdir().unwrap();

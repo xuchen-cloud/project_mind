@@ -846,15 +846,10 @@ fn persist_recognition_update(
 ) -> Result<()> {
     match update {
         RecognitionUpdate::Final(result) if !result.text.trim().is_empty() => {
-            db.voice_transcript_append_final(
-                session,
-                &result.provider_key,
-                result.start_ms,
-                result.end_ms,
-                &result.text,
-                None,
-            )?;
-            db.voice_cloud_acknowledge(session, epoch, result.end_ms)?;
+            db.voice_live_final(session, epoch, result)?;
+        }
+        RecognitionUpdate::LiveSwitch => {
+            db.voice_cloud_open_gap(session, epoch, "实时转写发生切换，音频保留用于补转写")?
         }
         RecognitionUpdate::Covered { end_ms } => {
             db.voice_cloud_acknowledge(session, epoch, *end_ms)?
@@ -1432,6 +1427,52 @@ mod tests {
         finished
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn immediate_stop_after_reenable_keeps_earlier_gap_and_new_final() {
+        use super::super::live_local::TranscriptFinal;
+        for pause in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+            let (mut runtime, _) = stopped_capture_runtime(&mut db, root.path(), false, 0);
+            let active = runtime.active.as_mut().unwrap();
+            let epoch = active.persisted.capture_epoch;
+            let revision = active.persisted.revision;
+            db.voice_local_epoch("fault", epoch, 0).unwrap();
+            db.voice_cloud_acknowledge("fault", epoch, 2).unwrap();
+            db.voice_cloud_open_gap("fault", epoch, "off").unwrap();
+            active.run.as_mut().unwrap().recognition = Some(ActiveRecognition::Local(
+                LiveLocalHandle::queued_for_test(vec![
+                    RecognitionUpdate::CloudConnected { start_ms: 20 },
+                    RecognitionUpdate::Partial("旧字幕".into()),
+                    RecognitionUpdate::Final(TranscriptFinal {
+                        provider_key: "local:320".into(),
+                        start_ms: 20,
+                        end_ms: 28,
+                        text: "再次开启".into(),
+                    }),
+                ]),
+            ));
+            let saved = if pause {
+                runtime.pause(&mut db, "fault", revision)
+            } else {
+                runtime.end(&mut db, "fault", revision)
+            }
+            .unwrap();
+            assert!(saved.interim_text.is_none());
+            let gaps = db.voice_cloud_gaps("fault").unwrap();
+            assert_eq!(
+                gaps.iter()
+                    .map(|g| (g.start_ms, g.end_ms))
+                    .collect::<Vec<_>>(),
+                [(2, Some(20)), (28, Some(30))]
+            );
+            let lines = db.voice_transcript_tail("fault", 4).unwrap();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].text, "再次开启");
+        }
     }
 
     #[test]
