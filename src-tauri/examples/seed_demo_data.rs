@@ -61,6 +61,6 @@ fn run() -> anyhow::Result<()> {
 
 fn print_usage() {
     println!(
-        "Usage: cargo run --manifest-path src-tauri/Cargo.toml --bin seed_demo_data [--workspace-root <path>] [--force]"
+        "Usage: cargo run --manifest-path src-tauri/Cargo.toml --example seed_demo_data -- [--workspace-root <path>] [--force]"
     );
 }

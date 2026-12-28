@@ -130,9 +130,9 @@ File 可直接归属 Workspace 或一个 Project，工作区普通文件保存�
 
 ## 桌面安装包中的 CLI
 
-正式构建使用 `npm run build:tauri -- --target <Rust target triple>`；两个发布 workflow 使用相同的 `src-tauri/tauri.release.conf.json`。release 钩子在既有后端资源准备之后执行 `prepare:cli`，按同一 target 构建 `mind` 并交由 Tauri externalBin 打包。独立暂存命令为 `npm run prepare:cli -- <Rust target triple>`。开发/测试基础配置不要求发行用 sidecar，`npm run tauri build` 的基础配置不包含该 CLI；发行必须采用上述 release 入口。
+正式构建使用 `npm run build:tauri -- --target <Rust target triple>`。两个发布 workflow 使用相同的 `src-tauri/tauri.release.conf.json`，通过 `--locked` 固定依赖。Tauri 一次编译 Cargo 中声明的主程序和 `mind`，将两者安装在同一目录。基础 `npm run tauri build` 同样包含 CLI。仅需独立暂存 CLI 时，运行 `npm run prepare:cli -- <Rust target triple>`。
 
-CLI 在应用可执行文件同目录检测，设置复制其绝对路径及 MCP 配置。设置另提供显式的用户级终端命令安装、更新和卸载，事先显示命令及将修改的 PATH 配置位置。Unix 安装 `~/.local/bin/mind` 链接；bash 修改 Linux 的 `.bashrc` 或 macOS 的 `.bash_profile`，zsh 使用 `ZDOTDIR` 下的 `.zshrc`，fish 写专用 `conf.d` 文件。Windows 复制到应用数据目录的 `cli/mind.exe`，调整当前用户的 `HKCU\Environment\Path` 并通知环境变更。已有 PATH 项不重复添加；未知 shell 不猜测启动文件，而显示手动配置提示。安装收据限定应用可更新或卸载的命令及受管 PATH 内容，发现同名外来命令或被改写的受管配置会报冲突并保留用户修改。卸载不要求原打包 CLI 仍存在。Linux 已验证暂存和 Tauri 构建脚本的 sidecar 复制；macOS/Windows 最终签名、安装落位和干净安装仍须目标平台验收。
+CLI 在应用可执行文件同目录检测，设置复制其绝对路径及 MCP 配置。设置另提供显式的用户级终端命令安装、更新和卸载，事先显示命令及将修改的 PATH 配置位置。Unix 安装 `~/.local/bin/mind` 链接；bash 修改 Linux 的 `.bashrc` 或 macOS 的 `.bash_profile`，zsh 使用 `ZDOTDIR` 下的 `.zshrc`，fish 写专用 `conf.d` 文件。Windows 复制到应用数据目录的 `cli/mind.exe`，调整当前用户的 `HKCU\Environment\Path` 并通知环境变更。已有 PATH 项不重复添加；未知 shell 不猜测启动文件，而显示手动配置提示。安装收据限定应用可更新或卸载的命令及受管 PATH 内容，发现同名外来命令或被改写的受管配置会报冲突并保留用户修改。卸载不要求原打包 CLI 仍存在。发行验收时需在 macOS 和 Windows 的安装目录检查 `mind` 或 `mind.exe` 与主程序同级，并核对签名和全新安装结果。
 
 ## 不应绕过的边界
 

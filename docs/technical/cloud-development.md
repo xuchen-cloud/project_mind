@@ -26,9 +26,9 @@ bash scripts/cloud/setup.sh > ../project-mind-setup.log 2>&1
 
 同会话复用已停止的容器使用 `docker start project-mind-dev`；新会话 proxy/CA 变化时重新创建容器，保留环境目录中的缓存。通过 `docker exec project-mind-dev` 使用容器内工具链；若在宿主执行下面的 npm 命令，先将环境目录中已验证的 `node-v24.21.0-linux-x64/bin` 放到 PATH 前面。
 
-资源 build/stage 必须串行完成后再开始测试。测试期间不要同时重新 staging 或改写 hash 清单。`scripts/cloud/setup.sh` 仍显式准备 Linux 开发用的 Record、Source worker；普通 `build:desktop` 按明确目标串行准备固定 Node、Record、Source 和 Pi 资源，不能以 Linux 开发环境代替产品目标。
+资源 build/stage 必须串行完成后再开始测试。测试期间不要同时重新 staging 或改写 hash 清单。`scripts/cloud/setup.sh` 仍显式准备 Linux 开发用的 Record、Source worker；普通 `build:desktop` 按明确目标串行准备固定版本的 Node、Record、Source、Office 和 DSH 资源，不能以 Linux 开发环境代替产品目标。
 
-正式桌面发行改用 `npm run build:tauri -- --target <triple>`：release overlay 通过 `build:desktop:release` 在现有资源链之后构建/暂存同目标 `mind` sidecar。直接运行基础 `npm run tauri build` 不包含 CLI。`prepare:cli` 使用 Cargo metadata 的实际 target_directory，支持独立 CARGO_TARGET_DIR；子 Cargo 只移除 inherited externalBin，避免 CLI 依赖复制自身。基础 Cargo/test 不要求预先暂存发行 sidecar；生成的 `src-tauri/binaries/` 不入库。
+正式桌面发行使用 `npm run build:tauri -- --target <triple>`。Tauri 先通过 `build:desktop` 准备资源，再用一次 `cargo build --locked --bins` 编译主程序和同目标的 `mind`，两者安装在同一目录。基础 `npm run tauri build` 也会包含 CLI。单独暂存 CLI 时可运行 `npm run prepare:cli -- <triple>`，生成的 `src-tauri/binaries/` 不入库，桌面发行不读取该目录。
 
 设置中的用户级 CLI 安装另由应用显式执行，不在构建或开发环境 setup 时自动修改 PATH。Unix 链接到 `~/.local/bin/mind`，按 bash、zsh 或 fish 的实际配置写入受管 PATH；Windows 复制到应用数据目录的 `cli/mind.exe`，只修改当前用户的 `HKCU\Environment\Path`。安装收据用于安全更新及卸载，未知 shell 给出手动配置提示。本环境已通过临时用户目录的 CLI 安装/卸载、真实 bash 执行与对象授权验证；生产 CLI、独立 Secret Service 及实际 socket 的读写/撤销链路通过，前端类型、构建与无窗口浏览器检查通过。详细证据见[执行计划](../requirements/ai-work-context-delivery.md)；Linux 结果不代替 macOS/Windows 原生实包或真实模型验收。
 

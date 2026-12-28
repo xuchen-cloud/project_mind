@@ -115,7 +115,7 @@ npm run seed:demo
 默认会在 `~/Documents/ProjectMind Demo Workspace` 下生成仅包含当前领域对象的演示数据，也可以指定路径：
 
 ```bash
-cargo run --manifest-path src-tauri/Cargo.toml --bin seed_demo_data -- --workspace-root "/path/to/demo-workspace" --force
+cargo run --manifest-path src-tauri/Cargo.toml --example seed_demo_data -- --workspace-root "/path/to/demo-workspace" --force
 ```
 
 ## 目录结构
