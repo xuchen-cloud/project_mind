@@ -18,14 +18,48 @@ pub struct ActivityHandle {
     silent: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     completed: Arc<AtomicBool>,
-    join: thread::JoinHandle<Result<()>>,
+    join: Option<thread::JoinHandle<Result<()>>>,
 }
 
 impl ActivityHandle {
     pub fn spawn(microphone: AudioFrameStream, system: AudioFrameStream) -> Result<Self> {
+        Self::spawn_with_detectors(microphone, system, || {
+            Ok([FsmnSpeechDetector::new()?, FsmnSpeechDetector::new()?])
+        })
+    }
+
+    pub(crate) fn start_optional(microphone: AudioFrameStream, system: AudioFrameStream) -> Self {
+        Self::start_optional_with(microphone, system, Self::spawn)
+    }
+
+    fn start_optional_with(
+        microphone: AudioFrameStream,
+        system: AudioFrameStream,
+        spawn: impl FnOnce(AudioFrameStream, AudioFrameStream) -> Result<Self>,
+    ) -> Self {
+        let health = microphone.activity_health.clone().unwrap_or_default();
+        match spawn(microphone, system) {
+            Ok(handle) => handle,
+            Err(_) => {
+                health.disable(2);
+                Self {
+                    health,
+                    silent: Arc::new(AtomicBool::new(false)),
+                    failed: Arc::new(AtomicBool::new(true)),
+                    completed: Arc::new(AtomicBool::new(true)),
+                    join: None,
+                }
+            }
+        }
+    }
+
+    fn spawn_with_detectors(
+        microphone: AudioFrameStream,
+        system: AudioFrameStream,
+        initialize: impl FnOnce() -> Result<[FsmnSpeechDetector; 2]> + Send + 'static,
+    ) -> Result<Self> {
         let health = microphone.activity_health.clone().unwrap_or_default();
         let worker_health = health.clone();
-        let mut detectors = [FsmnSpeechDetector::new()?, FsmnSpeechDetector::new()?];
         let silent = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
         let result_silent = silent.clone();
@@ -35,23 +69,26 @@ impl ActivityHandle {
         let join = thread::Builder::new()
             .name("voice-activity".into())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
-                let result = runtime.block_on(async {
-                    let mut tracks = [Track::new(), Track::new()];
-                    let mut activity = SpeechActivity::default();
-                    let mut capture = CaptureReader::new(microphone, system);
-                    loop {
-                        if worker_health.warning().is_some() { break; }
-                        let frame = tokio::select! {
-                            frame = capture.next([tracks[0].end(), tracks[1].end()]) => frame,
-                            _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => continue,
-                        };
-                        let Some(frame) = frame else { break; };
-                        observe_frame(&mut tracks, &mut detectors, &mut activity, frame)?;
-                        result_silent.store(activity.should_pause(), Ordering::Relaxed);
-                    }
-                    Ok(())
-                });
+                let result = (|| -> Result<()> {
+                    let mut detectors = initialize()?;
+                    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
+                    runtime.block_on(async {
+                        let mut tracks = [Track::new(), Track::new()];
+                        let mut activity = SpeechActivity::default();
+                        let mut capture = CaptureReader::new(microphone, system);
+                        loop {
+                            if worker_health.warning().is_some() { break; }
+                            let frame = tokio::select! {
+                                frame = capture.next([tracks[0].end(), tracks[1].end()]) => frame,
+                                _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => continue,
+                            };
+                            let Some(frame) = frame else { break; };
+                            observe_frame(&mut tracks, &mut detectors, &mut activity, frame)?;
+                            result_silent.store(activity.should_pause(), Ordering::Relaxed);
+                        }
+                        Ok(())
+                    })
+                })();
                 result_failed.store(result.is_err(), Ordering::Relaxed);
                 if result.is_err() { worker_health.disable(2); }
                 result_completed.store(true, Ordering::Release);
@@ -62,14 +99,16 @@ impl ActivityHandle {
             silent,
             failed,
             completed,
-            join,
+            join: Some(join),
         })
     }
     pub fn should_pause(&self) -> bool {
         self.warning().is_none() && self.silent.load(Ordering::Relaxed)
     }
     pub fn warning(&self) -> Option<&'static str> {
-        if self.join.is_finished() && !self.completed.load(Ordering::Acquire) {
+        if self.join.as_ref().is_some_and(|join| join.is_finished())
+            && !self.completed.load(Ordering::Acquire)
+        {
             self.health.disable(2);
         }
         self.health.warning()
@@ -78,9 +117,19 @@ impl ActivityHandle {
         self.failed.load(Ordering::Relaxed)
     }
     pub fn finish(self) -> Result<()> {
-        self.join
-            .join()
-            .map_err(|_| anyhow!("voice activity worker panicked"))?
+        match self.join {
+            Some(join) => join
+                .join()
+                .map_err(|_| anyhow!("voice activity worker panicked"))?,
+            None => Ok(()),
+        }
+    }
+
+    /// Stop observing immediately; dropping JoinHandle detaches an in-progress model call.
+    pub(crate) fn retire(self) {
+        self.health.disable(2);
+        self.silent.store(false, Ordering::Relaxed);
+        drop(self.join);
     }
 }
 
@@ -129,6 +178,83 @@ impl SpeechActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn empty_streams() -> (AudioFrameStream, AudioFrameStream) {
+        let (_, microphone) = crate::voice::capture::bounded_audio_frames(1).unwrap();
+        let (_, system) = crate::voice::capture::bounded_audio_frames(1).unwrap();
+        (microphone, system)
+    }
+
+    #[test]
+    fn detector_initialization_failure_disables_activity_in_the_worker() {
+        let (microphone, system) = empty_streams();
+        let mut handle = ActivityHandle::spawn_with_detectors(microphone, system, || {
+            Err(anyhow!("injected detector initialization failure"))
+        })
+        .unwrap();
+        let result = handle.join.take().unwrap().join().unwrap();
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("injected detector"));
+        assert!(handle.failed());
+        assert!(handle.warning().is_some());
+        assert!(!handle.should_pause());
+    }
+
+    #[test]
+    fn optional_thread_creation_failure_returns_a_disabled_handle() {
+        let (microphone, system) = empty_streams();
+        let handle = ActivityHandle::start_optional_with(microphone, system, |_, _| {
+            Err(anyhow!("injected thread creation failure"))
+        });
+        assert!(handle.failed());
+        assert!(handle.warning().is_some());
+        assert!(!handle.should_pause());
+        assert!(handle.finish().is_ok());
+    }
+
+    #[test]
+    fn startup_and_retirement_do_not_wait_for_detector_initialization() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let (microphone, system) = empty_streams();
+        let (entered, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let (returned, handle_receive) = mpsc::channel();
+        let launcher = thread::spawn(move || {
+            let handle = ActivityHandle::spawn_with_detectors(microphone, system, move || {
+                entered.send(()).unwrap();
+                wait.recv().unwrap();
+                Err(anyhow!("injected stopped initialization"))
+            })
+            .unwrap();
+            returned.send(handle).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(1)).unwrap();
+        let result = handle_receive.recv_timeout(Duration::from_secs(1));
+        if result.is_err() {
+            release.send(()).unwrap();
+            launcher.join().unwrap();
+            panic!("activity startup waited for detector initialization");
+        }
+        let handle = result.unwrap();
+        let health = handle.health.clone();
+        let (retired, done) = mpsc::channel();
+        let retire = thread::spawn(move || {
+            handle.retire();
+            retired.send(()).unwrap();
+        });
+        let result = done.recv_timeout(Duration::from_secs(1));
+        release.send(()).unwrap();
+        launcher.join().unwrap();
+        retire.join().unwrap();
+        assert!(
+            result.is_ok(),
+            "retirement waited for detector initialization"
+        );
+        assert!(health.warning().is_some());
+    }
 
     struct ReplayTrack {
         source: AudioSource,

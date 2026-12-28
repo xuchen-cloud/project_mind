@@ -29,6 +29,15 @@ impl Database {
             active_ms,
             capture_epoch,
         )?;
+        if let Some(reason) = pause_reason.filter(|r| {
+            r.starts_with("storage_fault:") || r.starts_with("capture_fault:")
+        }) {
+            tx.execute(
+                "INSERT INTO voice_timeline_events(session_id, epoch, kind, media_position_ms, reason, created_at)
+                 VALUES (?1, ?2, 'capture_warning', ?3, ?4, ?5)",
+                params![session_id, i64::try_from(capture_epoch)?, i64::try_from(active_ms)?, reason, now_iso()],
+            )?;
+        }
         if lifecycle == "ended" && auto_diarization {
             self.voice_diarization_enqueue(session_id)?;
         }

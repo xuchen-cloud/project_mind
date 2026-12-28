@@ -1010,7 +1010,7 @@ impl Database {
         self.voice_settings_upsert(settings)?;
         self.voice_live_transcription_suppress(false)?;
         if !settings.live_transcription_enabled {
-            self.voice_cloud_open_gap(session, epoch, "实时转写已关闭，音频保留用于补转写")?;
+            self.voice_control_gap(session, epoch)?;
         }
         if tx.execute(
             "UPDATE recording_sessions SET revision=revision+1 WHERE id=?1 AND revision=?2",
@@ -1380,6 +1380,10 @@ impl Database {
             )
             .collect::<Result<Vec<_>>>()?;
         Ok(Some(VoicePlaybackSnapshot {
+            capture_warning: self.conn.query_row(
+                "SELECT reason FROM voice_timeline_events WHERE session_id=?1 AND kind='capture_warning' ORDER BY id DESC LIMIT 1",
+                [&session_id], |row| row.get(0),
+            ).optional()?,
             recognition_error: self.voice_recognition_error(&session_id, None)?,
             session_id,
             phase,

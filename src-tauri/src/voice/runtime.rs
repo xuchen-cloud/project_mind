@@ -41,25 +41,24 @@ struct ActiveSession {
     run: Option<CaptureRun>,
     interim_text: Option<String>,
     pending_save: Option<StoppedRun>,
-    pending_updates: Vec<RecognitionUpdate>,
 }
 
 enum PreparedRecognition {
     Local {
-        worker: LocalAsrWorker,
         preview_enabled: bool,
         live_enabled: bool,
     },
     Paraformer {
         endpoint: String,
-        api_key: String,
-        credential_profile_id: i64,
+        api_key: Result<String>,
+        credential_profile_id: Option<i64>,
         preview_enabled: bool,
         live_enabled: bool,
     },
 }
 
 enum ActiveRecognition {
+    Unavailable(String),
     Local(LiveLocalHandle),
     Paraformer(LiveParaformerHandle),
 }
@@ -67,18 +66,21 @@ enum ActiveRecognition {
 impl ActiveRecognition {
     fn degraded(&self) -> bool {
         match self {
+            Self::Unavailable(_) => true,
             Self::Local(handle) => handle.degraded(),
             Self::Paraformer(handle) => handle.degraded(),
         }
     }
     fn set_live_enabled(&self, enabled: bool) {
         match self {
+            Self::Unavailable(_) => {}
             Self::Local(handle) => handle.set_live_enabled(enabled),
             Self::Paraformer(handle) => handle.set_live_enabled(enabled),
         }
     }
     fn live_enabled(&self) -> bool {
         match self {
+            Self::Unavailable(_) => false,
             Self::Local(handle) => handle.live_enabled(),
             Self::Paraformer(handle) => handle.live_enabled(),
         }
@@ -86,6 +88,7 @@ impl ActiveRecognition {
 
     fn try_result(&self) -> Option<Result<RecognitionUpdate>> {
         match self {
+            Self::Unavailable(_) => None,
             Self::Local(handle) => handle.try_result(),
             Self::Paraformer(handle) => handle.try_result(),
         }
@@ -93,6 +96,7 @@ impl ActiveRecognition {
 
     fn finish(self) -> Vec<Result<RecognitionUpdate>> {
         match self {
+            Self::Unavailable(error) => vec![Err(anyhow!(error))],
             Self::Local(handle) => handle.retire(),
             Self::Paraformer(handle) => handle.retire(),
         }
@@ -132,6 +136,21 @@ impl VoiceRuntime {
         db: &mut Database,
         settings: &super::contracts::VoiceSettings,
     ) -> Result<()> {
+        let previous = db.voice_settings_get()?;
+        if previous.speech_profile != settings.speech_profile
+            && (self
+                .active
+                .as_ref()
+                .is_some_and(|a| a.pending_save.is_some())
+                || db
+                    .voice_current_session()?
+                    .is_some_and(|session| session.lifecycle != "paused"))
+        {
+            return Err(anyhow!("请先暂停录音再切换识别引擎、服务地址或凭据"));
+        }
+        if previous.live_transcription_enabled == settings.live_transcription_enabled {
+            return db.voice_settings_upsert(settings);
+        }
         if let Some(active) = self.active.as_ref() {
             let input = super::contracts::LiveTranscriptionInput {
                 session_id: active.persisted.session_id.clone(),
@@ -169,15 +188,19 @@ impl VoiceRuntime {
         {
             return Err(anyhow!("录音正在结束或等待保存，无法修改实时转写"));
         }
-        if let Some(run) = active.run.as_ref() {
-            persist_available_transcripts(
-                db,
-                &active.persisted.session_id,
-                active.persisted.capture_epoch,
-                run,
-                &mut active.interim_text,
-                &mut active.pending_updates,
-            )?;
+        if let Some(run) = active.run.as_mut() {
+            persist_available_transcripts(db, &active.persisted, run, &mut active.interim_text);
+            if input.enabled {
+                match run.recognition.as_ref() {
+                    Some(ActiveRecognition::Unavailable(detail)) => {
+                        return Err(anyhow!("请暂停后继续录音以重新加载识别服务。{detail}"))
+                    }
+                    Some(ActiveRecognition::Local(handle)) if handle.stopped() => {
+                        return Err(anyhow!("识别线程已退出，请暂停后继续录音以重新加载模型"))
+                    }
+                    _ => {}
+                }
+            }
         }
         let mut settings = settings.unwrap_or(db.voice_settings_get()?);
         settings.live_transcription_enabled = input.enabled;
@@ -208,6 +231,7 @@ impl VoiceRuntime {
             if let Some(recognition) = active.run.as_ref().and_then(|run| run.recognition.as_ref())
             {
                 match recognition {
+                    ActiveRecognition::Unavailable(_) => {}
                     ActiveRecognition::Local(handle) => handle.set_preview_enabled(enabled),
                     ActiveRecognition::Paraformer(handle) => handle.set_preview_enabled(enabled),
                 }
@@ -268,7 +292,6 @@ impl VoiceRuntime {
                     run: None,
                     interim_text: None,
                     pending_save: None,
-                    pending_updates: Vec::new(),
                 });
                 return Err(error);
             }
@@ -280,7 +303,6 @@ impl VoiceRuntime {
             run: Some(run),
             interim_text: None,
             pending_save: None,
-            pending_updates: Vec::new(),
         };
         match db.voice_session_transition(
             &active.persisted.session_id,
@@ -444,7 +466,7 @@ impl VoiceRuntime {
             }
         }
         if let Some(active) = self.active.as_mut() {
-            if let Some(run) = &active.run {
+            if let Some(run) = &mut active.run {
                 let persisted = persist_manifests(
                     db,
                     &active.persisted.session_id,
@@ -461,16 +483,7 @@ impl VoiceRuntime {
                     storage_fault = Some(format!("storage_fault: {error}"));
                 }
                 // Recognition failures are independent of capture/storage health.
-                if let Err(error) = persist_available_transcripts(
-                    db,
-                    &active.persisted.session_id,
-                    active.persisted.capture_epoch,
-                    run,
-                    &mut active.interim_text,
-                    &mut active.pending_updates,
-                ) {
-                    storage_fault = Some(format!("storage_fault: {error}"));
-                }
+                persist_available_transcripts(db, &active.persisted, run, &mut active.interim_text);
             }
         }
         if self.active.is_none() {
@@ -498,7 +511,6 @@ impl VoiceRuntime {
                     run: None,
                     interim_text: None,
                     pending_save: None,
-                    pending_updates: Vec::new(),
                 });
             }
         }
@@ -564,7 +576,6 @@ impl VoiceRuntime {
                 run: None,
                 interim_text: None,
                 pending_save: None,
-                pending_updates: Vec::new(),
             });
         }
         Ok(())
@@ -582,7 +593,11 @@ fn stop_for_save(active: &mut ActiveSession, phase: &str, reason: &str) -> Resul
             .map(|start| start.elapsed().as_millis() as u64)
             .unwrap_or(0);
         active.persisted.active_ms = active.persisted.active_ms.saturating_add(elapsed);
-        active.pending_save = Some(stop_capture_run(active.run.take())?);
+        let mut saved = stop_capture_run(active.run.take())?;
+        if reason.starts_with("storage_fault:") || reason.starts_with("capture_fault:") {
+            saved.storage_error.get_or_insert_with(|| reason.to_owned());
+        }
+        active.pending_save = Some(saved);
     }
     active.persisted.lifecycle = phase.into();
     active.persisted.pause_reason = Some(
@@ -600,24 +615,27 @@ fn save_stopped_session(db: &Database, active: &mut ActiveSession) -> Result<()>
     if active.live_degraded {
         db.voice_live_transcription_suppress(true)?;
     }
-    let Some(saved) = &active.pending_save else {
+    let Some(saved) = &mut active.pending_save else {
         return Ok(());
     };
     let id = &active.persisted.session_id;
     persist_manifests(db, id, &saved.manifests)?;
     db.voice_recover_audio(id)?;
-    // Keep final text in memory until all database writes succeed; a retry is idempotent.
-    for update in &active.pending_updates {
-        persist_recognition_update(db, id, active.persisted.capture_epoch, update)?;
-    }
-    for update in &saved.results {
-        match update {
-            Ok(update) => {
-                persist_recognition_update(db, id, active.persisted.capture_epoch, update)?
+    // Never let a later coverage notification jump past a rejected final.
+    // Keep the failure for retry if even the diagnostic cannot be persisted.
+    let epoch = active.persisted.capture_epoch;
+    for update in std::mem::take(&mut saved.results) {
+        let result = match update {
+            Ok(update) => persist_recognition_update(db, id, epoch, &update),
+            Err(error) => db.voice_recognition_failed(id, epoch, &error.to_string()),
+        };
+        if let Err(error) = result {
+            let message = format!("转写写入失败，待从原音补齐。{error:#}");
+            if let Err(error) = db.voice_recognition_failed(id, epoch, &message) {
+                saved.results.push(Err(anyhow!(message)));
+                return Err(error);
             }
-            Err(error) => {
-                db.voice_recognition_failed(id, active.persisted.capture_epoch, &error.to_string())?
-            }
+            break;
         }
     }
     db.voice_cloud_finish_epochs(id)?;
@@ -636,13 +654,15 @@ fn save_stopped_session(db: &Database, active: &mut ActiveSession) -> Result<()>
         id,
         active.persisted.revision,
         phase,
-        active.persisted.pause_reason.as_deref(),
+        saved
+            .storage_error
+            .as_deref()
+            .or(active.persisted.pause_reason.as_deref()),
         db.voice_saved_duration_ms(id)?,
         active.persisted.capture_epoch,
         auto_diarization,
     )?;
     active.pending_save = None;
-    active.pending_updates.clear();
     Ok(())
 }
 
@@ -672,6 +692,19 @@ fn snapshot_active(db: &Database, active: &ActiveSession) -> Result<VoiceSession
     result.live_transcription_enabled = recognition
         .map(ActiveRecognition::live_enabled)
         .unwrap_or(result.live_transcription_enabled && !result.live_transcription_degraded);
+    if let Some(ActiveRecognition::Unavailable(detail)) = recognition {
+        result.recognition_error = Some(detail.clone());
+    } else if result.phase == "recording"
+        && (result.live_transcription_enabled || result.live_transcription_degraded)
+    {
+        if let Some(error) =
+            db.voice_live_gap_error(&result.session_id, active.persisted.capture_epoch)?
+        {
+            result.recognition_reconnecting = result.live_transcription_enabled
+                && matches!(recognition, Some(ActiveRecognition::Paraformer(_)));
+            result.recognition_error = Some(error);
+        }
+    }
     result.activity_warning = active
         .run
         .as_ref()
@@ -690,6 +723,7 @@ fn snapshot(
         .map(|started| started.elapsed().as_millis() as u64)
         .unwrap_or_default();
     Ok(VoiceSessionSnapshot {
+        recognition_reconnecting: false,
         live_transcription_enabled: {
             let settings = db.voice_settings_get()?;
             settings.live_transcription_enabled
@@ -738,31 +772,30 @@ fn persist_manifests(
 fn prepare_recognition(db: &Database) -> Result<Option<PreparedRecognition>> {
     let settings = db.voice_settings_get()?;
     match settings.speech_profile {
-        Some(SpeechProfile::SenseVoiceOnnx { .. }) => {
-            let cache = crate::default_app_data_dir()?;
-            Ok(Some(PreparedRecognition::Local {
-                worker: LocalAsrWorker::start(&cache)?,
-                preview_enabled: settings.live_preview_enabled,
-                live_enabled: settings.live_transcription_enabled
-                    && !db.voice_live_transcription_suppressed()?,
-            }))
-        }
+        Some(SpeechProfile::SenseVoiceOnnx { .. }) => Ok(Some(PreparedRecognition::Local {
+            preview_enabled: settings.live_preview_enabled,
+            live_enabled: settings.live_transcription_enabled
+                && !db.voice_live_transcription_suppressed()?,
+        })),
         Some(SpeechProfile::Paraformer {
             endpoint,
             model,
             credential_profile_id,
         }) => {
-            if model != "paraformer-realtime-v2" {
-                return Err(anyhow!("unsupported Paraformer model"));
-            }
-            super::paraformer::validate_endpoint(&endpoint)?;
-            let profile_id =
-                credential_profile_id.ok_or_else(|| anyhow!("请先选择 Paraformer 凭据"))?;
-            let api_key = db.voice_credential_from_ai_profile(profile_id)?;
+            let api_key = (|| {
+                if model != "paraformer-realtime-v2" {
+                    return Err(anyhow!("unsupported Paraformer model"));
+                }
+                super::paraformer::validate_endpoint(&endpoint)?;
+                let id =
+                    credential_profile_id.ok_or_else(|| anyhow!("请先选择 Paraformer 凭据"))?;
+                db.voice_credential_from_ai_profile(id)
+                    .map_err(|error| anyhow!("无法读取 Paraformer 凭据。{error}"))
+            })();
             Ok(Some(PreparedRecognition::Paraformer {
                 endpoint,
                 api_key,
-                credential_profile_id: profile_id,
+                credential_profile_id,
                 preview_enabled: settings.live_preview_enabled,
                 live_enabled: settings.live_transcription_enabled
                     && !db.voice_live_transcription_suppressed()?,
@@ -823,7 +856,7 @@ fn register_cloud_epoch(
     }
     if let Some(PreparedRecognition::Paraformer {
         endpoint,
-        credential_profile_id,
+        credential_profile_id: Some(credential_profile_id),
         ..
     }) = recognition
     {
@@ -848,9 +881,7 @@ fn persist_recognition_update(
         RecognitionUpdate::Final(result) if !result.text.trim().is_empty() => {
             db.voice_live_final(session, epoch, result)?;
         }
-        RecognitionUpdate::LiveSwitch => {
-            db.voice_cloud_open_gap(session, epoch, "实时转写发生切换，音频保留用于补转写")?
-        }
+        RecognitionUpdate::LiveSwitch => db.voice_control_gap(session, epoch)?,
         RecognitionUpdate::Covered { end_ms } => {
             db.voice_cloud_acknowledge(session, epoch, *end_ms)?
         }
@@ -874,32 +905,42 @@ fn persist_recognition_update(
 
 fn persist_available_transcripts(
     db: &Database,
-    session_id: &str,
-    epoch: u64,
-    run: &CaptureRun,
+    session: &PersistedVoiceSession,
+    run: &mut CaptureRun,
     interim_text: &mut Option<String>,
-    pending: &mut Vec<RecognitionUpdate>,
-) -> Result<()> {
-    let Some(recognition) = &run.recognition else {
-        return Ok(());
-    };
-    while let Some(result) = recognition.try_result() {
-        match result {
-            Ok(RecognitionUpdate::Partial(text)) => {
-                *interim_text = (!text.is_empty()).then_some(text)
+) {
+    while let Some(result) = run
+        .recognition
+        .as_ref()
+        .and_then(ActiveRecognition::try_result)
+    {
+        let update =
+            result.unwrap_or_else(|error| RecognitionUpdate::CloudGap(format!("{error:#}")));
+        match &update {
+            RecognitionUpdate::Partial(text) => {
+                *interim_text = (!text.is_empty()).then(|| text.clone());
+                continue;
             }
-            Ok(update) => pending.push(update),
-            Err(error) => {
-                *interim_text = None;
-                pending.push(RecognitionUpdate::CloudGap(error.to_string()));
+            RecognitionUpdate::CloudGap(_)
+            | RecognitionUpdate::LiveDegraded
+            | RecognitionUpdate::LiveSwitch => *interim_text = None,
+            _ => {}
+        }
+        if let Err(error) =
+            persist_recognition_update(db, &session.session_id, session.capture_epoch, &update)
+        {
+            *interim_text = None;
+            // Detach the ASR consumer only. Acknowledged audio stays committed and
+            // the unfinished epoch will replay everything else, even after a crash.
+            if let Some(recognition) = run.recognition.take() {
+                recognition.finish();
             }
+            run.recognition = Some(ActiveRecognition::Unavailable(format!(
+                "转写写入失败，待从原音补齐。{error:#}"
+            )));
+            break;
         }
     }
-    for update in pending.iter() {
-        persist_recognition_update(db, session_id, epoch, update)?;
-    }
-    pending.clear();
-    Ok(())
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -931,7 +972,7 @@ fn start_capture_run(
         epoch,
         epoch_offset_ms,
         recognition,
-        capture,
+        Some(capture),
         outputs,
     )
 }
@@ -943,72 +984,74 @@ fn build_capture_run(
     epoch: u64,
     epoch_offset_ms: u64,
     recognition: Option<PreparedRecognition>,
-    capture: NativeCaptureSession,
+    capture: Option<NativeCaptureSession>,
     outputs: NativeCaptureOutputs,
 ) -> Result<CaptureRun> {
-    let recognition = match recognition {
-        None => None,
-        Some(recognition) => {
+    // The two durable sinks must drain from the first callback. Optional consumers
+    // never participate in admission or teardown of the raw tracks.
+    let writer = |source, frames| {
+        WriterHandle::spawn(
+            workspace_root.to_path_buf(),
+            session_id.to_owned(),
+            source,
+            epoch,
+            frames,
+        )
+    };
+    let microphone_writer = writer(AudioSource::Microphone, outputs.microphone);
+    let system_writer = writer(AudioSource::System, outputs.system);
+    let activity = super::activity::ActivityHandle::start_optional(
+        outputs.activity_microphone,
+        outputs.activity_system,
+    );
+    let recognition = recognition.map(|prepared| {
+        let start = || -> Result<ActiveRecognition> {
             let microphone = outputs
                 .recognition_microphone
                 .ok_or_else(|| anyhow!("missing recognition microphone"))?;
             let system = outputs
                 .recognition_system
                 .ok_or_else(|| anyhow!("missing recognition system audio"))?;
-            Some(match recognition {
+            match prepared {
                 PreparedRecognition::Local {
-                    worker,
                     preview_enabled,
                     live_enabled,
-                } => ActiveRecognition::Local(LiveLocalHandle::spawn_controlled(
-                    worker,
+                } => LiveLocalHandle::spawn_loading(
+                    || LocalAsrWorker::start(&crate::default_app_data_dir()?),
                     microphone,
                     system,
                     epoch_offset_ms,
                     preview_enabled,
                     live_enabled,
-                )?),
+                )
+                .map(ActiveRecognition::Local),
                 PreparedRecognition::Paraformer {
                     endpoint,
                     api_key,
-                    credential_profile_id: _,
                     preview_enabled,
                     live_enabled,
-                } => ActiveRecognition::Paraformer(LiveParaformerHandle::spawn_controlled(
+                    ..
+                } => LiveParaformerHandle::spawn_controlled(
                     endpoint,
-                    api_key,
+                    api_key?,
                     microphone,
                     system,
                     epoch_offset_ms,
                     preview_enabled,
                     live_enabled,
-                )?),
-            })
-        }
-    };
-    let activity = super::activity::ActivityHandle::spawn(
-        outputs.activity_microphone,
-        outputs.activity_system,
-    )?;
+                )
+                .map(ActiveRecognition::Paraformer),
+            }
+        };
+        start().unwrap_or_else(|error| ActiveRecognition::Unavailable(format!("{error:#}")))
+    });
     Ok(CaptureRun {
         activity,
         workspace_root: workspace_root.to_path_buf(),
         session_id: session_id.to_owned(),
-        capture: Some(capture),
-        microphone_writer: WriterHandle::spawn(
-            workspace_root.to_path_buf(),
-            session_id.to_string(),
-            AudioSource::Microphone,
-            epoch,
-            outputs.microphone,
-        ),
-        system_writer: WriterHandle::spawn(
-            workspace_root.to_path_buf(),
-            session_id.to_string(),
-            AudioSource::System,
-            epoch,
-            outputs.system,
-        ),
+        capture,
+        microphone_writer,
+        system_writer,
         recognition,
         faults: outputs.faults,
     })
@@ -1054,7 +1097,7 @@ fn stop_capture_run(run: Option<CaptureRun>) -> Result<StoppedRun> {
     if let Some(fault) = take_native_capture_fault(&mut run) {
         storage_error.get_or_insert(fault);
     }
-    let _ = run.activity.finish();
+    run.activity.retire();
     let microphone = run.microphone_writer.finish();
     let system = run.system_writer.finish();
     let mut manifests = Vec::new();
@@ -1377,11 +1420,162 @@ mod tests {
                     run: Some(run),
                     interim_text: None,
                     pending_save: None,
-                    pending_updates: Vec::new(),
                 }),
             },
             fault_send,
         )
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn windows_stereo_tracks_survive_asr_startup_and_transcript_failures() {
+        use crate::voice::capture::{bounded_audio_frames, SourceTimeline};
+        use crate::voice::live_local::TranscriptFinal;
+        for failure in ["cloud", "load", "write", "end"] {
+            let root = tempfile::tempdir().unwrap();
+            let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+            let created = db
+                .voice_session_create(&RecordTarget::Workspace, "audio", "audio", "Voice")
+                .unwrap();
+            let epoch = created.capture_epoch;
+            let session = db
+                .voice_session_transition("audio", created.revision, "recording", None, 0, epoch)
+                .unwrap();
+            let cloud = (failure == "cloud").then(|| PreparedRecognition::Paraformer {
+                endpoint: "wss://dashscope.aliyuncs.com/api-ws/v1/inference".into(),
+                api_key: Err(anyhow!("credential missing")),
+                credential_profile_id: Some(999),
+                preview_enabled: true,
+                live_enabled: true,
+            });
+            if cloud.is_some() {
+                register_cloud_epoch(&db, &session, cloud.as_ref()).unwrap();
+            } else {
+                db.voice_local_epoch("audio", epoch, 0).unwrap();
+            }
+            let queue = || bounded_audio_frames(AUDIO_QUEUE_CAPACITY).unwrap();
+            let (mic, microphone) = queue();
+            let (sys, system) = queue();
+            let (_fault, faults) = tokio::sync::mpsc::channel(1);
+            let mut run = build_capture_run(
+                root.path(),
+                "audio",
+                epoch,
+                0,
+                cloud,
+                None,
+                NativeCaptureOutputs {
+                    microphone,
+                    system,
+                    activity_microphone: queue().1,
+                    activity_system: queue().1,
+                    recognition_microphone: Some(queue().1),
+                    recognition_system: Some(queue().1),
+                    faults,
+                },
+            )
+            .unwrap();
+            if failure == "load" {
+                let handle = LiveLocalHandle::spawn_loading(
+                    || Err(anyhow!("model load failed")),
+                    queue().1,
+                    queue().1,
+                    0,
+                    true,
+                    true,
+                )
+                .unwrap();
+                let deadline = Instant::now() + std::time::Duration::from_secs(3);
+                while !handle.stopped() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+                run.recognition = Some(ActiveRecognition::Local(handle));
+            } else if failure != "cloud" {
+                run.recognition = Some(ActiveRecognition::Local(LiveLocalHandle::queued_for_test(
+                    vec![
+                        RecognitionUpdate::Covered { end_ms: 10 },
+                        RecognitionUpdate::Final(TranscriptFinal {
+                            provider_key: "bad".into(),
+                            start_ms: 15,
+                            end_ms: 15,
+                            text: "invalid range".into(),
+                        }),
+                        RecognitionUpdate::Covered { end_ms: 50 },
+                        RecognitionUpdate::CloudComplete,
+                    ],
+                )));
+            }
+            let mut runtime = VoiceRuntime::default();
+            runtime.load_if_needed(&mut db, "audio").unwrap();
+            runtime.active.as_mut().unwrap().run = Some(run);
+            // The simulated device must eventually close even if a regression
+            // makes snapshot() stop and join its writers.
+            let (ready, first_half) = std::sync::mpsc::channel();
+            let (resume, next) = std::sync::mpsc::channel();
+            let device = std::thread::spawn(move || {
+                let mut timelines = [AudioSource::Microphone, AudioSource::System]
+                    .map(|source| SourceTimeline::new(source, epoch, 0, 48000, 2).unwrap());
+                for index in 0..8 {
+                    for (timeline, sink) in timelines.iter_mut().zip([&mic, &sys]) {
+                        sink.try_push(
+                            timeline
+                                .stamp(index * 10_000_000, vec![0.125; 960])
+                                .unwrap(),
+                        )
+                        .unwrap();
+                    }
+                    if index == 3 {
+                        ready.send(()).unwrap();
+                        next.recv_timeout(std::time::Duration::from_secs(5))
+                            .unwrap();
+                    }
+                }
+            });
+            first_half
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            if failure != "end" {
+                let snapshot = runtime.snapshot(&mut db, root.path()).unwrap().unwrap();
+                assert_eq!(snapshot.phase, "recording", "{failure}");
+                assert!(snapshot.live_transcription_degraded && snapshot.pause_reason.is_none());
+                assert!(snapshot.recognition_error.unwrap().contains(match failure {
+                    "cloud" => "credential missing",
+                    "load" => "model load failed",
+                    _ => "time range",
+                }));
+            }
+            resume.send(()).unwrap();
+            device.join().unwrap();
+            let saved = runtime.end(&mut db, "audio", session.revision).unwrap();
+            assert_eq!(saved.phase, "ended");
+            let tracks = recover_partial_tracks(root.path(), "audio").unwrap();
+            assert_eq!(tracks.len(), 2);
+            assert!(tracks
+                .iter()
+                .all(|m| m.sample_count == 3840 && m.sample_rate == 48000 && m.channels == 2));
+            let gaps = db.voice_cloud_gaps("audio").unwrap();
+            assert_eq!(gaps.len(), 1);
+            assert_eq!(
+                (gaps[0].start_ms, gaps[0].end_ms),
+                (
+                    if matches!(failure, "write" | "end") {
+                        10
+                    } else {
+                        0
+                    },
+                    Some(80)
+                )
+            );
+            assert!(gaps[0]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains(match failure {
+                    "cloud" => "credential missing",
+                    "load" => "model load failed",
+                    _ => "time range",
+                })));
+        }
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1509,7 +1703,6 @@ mod tests {
                 run: None,
                 interim_text: None,
                 pending_save: None,
-                pending_updates: Vec::new(),
             }),
         };
         let current = snapshot_active(&db, runtime.active.as_ref().unwrap()).unwrap();
@@ -1544,7 +1737,6 @@ mod tests {
                 run: None,
                 interim_text: None,
                 pending_save: None,
-                pending_updates: Vec::new(),
             }),
         };
         let toggled = runtime
@@ -1690,6 +1882,20 @@ mod tests {
             db.voice_session_get("fault").unwrap().unwrap().pause_reason,
             paused.pause_reason
         );
+        let record_id = db
+            .voice_session_get("fault")
+            .unwrap()
+            .unwrap()
+            .workspace_note_id
+            .unwrap();
+        runtime.end(&mut db, "fault", paused.revision).unwrap();
+        let playback = db
+            .voice_playback_get(&super::super::contracts::VoiceRecordLookup::Workspace {
+                record_id,
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(playback.capture_warning, paused.pause_reason);
         // The healthy peer is saved even when the microphone writer fails.
         assert_eq!(db.voice_saved_duration_ms("fault").unwrap(), 30);
     }
@@ -1819,6 +2025,50 @@ mod tests {
     }
 
     #[test]
+    fn missing_cloud_credentials_cannot_abort_recording_preparation() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+        let mut settings = db.voice_settings_get().unwrap();
+        settings.speech_profile = Some(SpeechProfile::Paraformer {
+            endpoint: "wss://dashscope.aliyuncs.com/api-ws/v1/inference".into(),
+            model: "paraformer-realtime-v2".into(),
+            credential_profile_id: Some(98765),
+        });
+        db.voice_settings_upsert(&settings).unwrap();
+        let Some(PreparedRecognition::Paraformer { api_key, .. }) =
+            prepare_recognition(&db).unwrap()
+        else {
+            panic!("expected Paraformer");
+        };
+        assert!(api_key.unwrap_err().to_string().contains("凭据"));
+    }
+
+    #[test]
+    fn engine_change_requires_pause_but_preview_can_change_live() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+        let (mut runtime, _) = stopped_capture_runtime(&mut db, root.path(), false, 0);
+        let mut settings = db.voice_settings_get().unwrap();
+        settings.live_preview_enabled = true;
+        runtime
+            .apply_live_transcription_setting(&mut db, &settings)
+            .unwrap();
+        settings.speech_profile = Some(SpeechProfile::SenseVoiceOnnx {
+            model_package_id: super::super::model_package::PACKAGE_ID.into(),
+        });
+        assert!(runtime
+            .apply_live_transcription_setting(&mut db, &settings)
+            .is_err());
+        assert!(db.voice_settings_get().unwrap().speech_profile.is_none());
+        let rev = runtime.active.as_ref().unwrap().persisted.revision;
+        runtime.pause(&mut db, "fault", rev).unwrap();
+        runtime
+            .apply_live_transcription_setting(&mut db, &settings)
+            .unwrap();
+        assert!(db.voice_settings_get().unwrap().speech_profile.is_some());
+    }
+
+    #[test]
     fn no_speech_profile_allows_audio_capture_without_recognition() {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open(
@@ -1901,7 +2151,6 @@ mod tests {
                 run: None,
                 interim_text: None,
                 pending_save: None,
-                pending_updates: Vec::new(),
             }),
         };
         let live = runtime.snapshot(&mut db, root.path()).unwrap().unwrap();
@@ -1959,7 +2208,6 @@ mod tests {
                 run: None,
                 interim_text: Some("正在识别".into()),
                 pending_save: None,
-                pending_updates: Vec::new(),
             }),
         };
         runtime.set_live_preview_enabled(false);
@@ -1988,7 +2236,6 @@ mod tests {
                 run: None,
                 interim_text: None,
                 pending_save: None,
-                pending_updates: Vec::new(),
             }),
         };
 

@@ -391,9 +391,9 @@ impl SCStreamOutputTrait for TrackHandler {
         };
         self.activity.push(&frame);
         if let Some(recognition) = &self.recognition {
-            // Recognition detects skipped timestamps and records recovery intervals.
+            // Record queue rejection even when no later frame arrives to expose a gap.
             // A failed network consumer must never stop the independent raw tracks.
-            let _ = recognition.try_push(frame.clone());
+            recognition.try_push_recognition(frame.clone());
         }
         if let Err(error) = self.frames.try_push(frame) {
             self.report(match error {

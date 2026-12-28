@@ -180,7 +180,7 @@ fn recover_one(workspace: &WorkspaceRuntime, handle: &tauri::AppHandle) -> Resul
     let result = replay(workspace, &gap);
     match result {
         Ok(Some(batch)) => {
-            let (result, changes) = {
+            let committed = {
                 use tauri::Manager;
                 let state = handle.state::<crate::AppState>();
                 let current = lock_mutex(&state.current_workspace);
@@ -205,13 +205,21 @@ fn recover_one(workspace: &WorkspaceRuntime, handle: &tauri::AppHandle) -> Resul
                             batch.local_state.as_ref(),
                         )
                     },
-                )?
+                )
             };
-            if let Some(changes) = changes {
-                crate::committed_changes::publish_to(handle, changes);
+            match committed {
+                Ok((Ok(()), changes)) => {
+                    if let Some(changes) = changes {
+                        crate::committed_changes::publish_to(handle, changes);
+                    }
+                    workspace.kick_voice_minutes();
+                }
+                Ok((Err(error), _)) | Err(error) => lock_mutex(&workspace.db).voice_cloud_release(
+                    &gap,
+                    Some(&error.to_string()),
+                    chrono::Utc::now().timestamp_millis(),
+                )?,
             }
-            result?;
-            workspace.kick_voice_minutes();
         }
         Ok(None) => lock_mutex(&workspace.db).voice_cloud_release(&gap, None, 0)?,
         Err(error)
@@ -466,7 +474,13 @@ fn infer_retained_with_timeout(
     let mut interrupted = false;
     loop {
         interrupted |= interrupt.load(Ordering::Acquire);
-        match answer.recv_timeout(Duration::from_millis(100)) {
+        // The worker owns the inference gate until the child has exited. A timed
+        // out waiter may drop its receiver without releasing that ownership.
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(anyhow!("本地补转写请求超时"));
+        }
+        match answer.recv_timeout(remaining.min(Duration::from_millis(100))) {
             Ok(result) => {
                 if started.elapsed() >= timeout {
                     return Err(anyhow!("本地补转写请求超时"));
@@ -527,6 +541,7 @@ mod tests {
                 },
             )
             .unwrap_err();
+            worker.shutdown_and_wait().unwrap();
             assert!(started.elapsed() >= Duration::from_millis(200));
             assert!(!interrupt.load(Ordering::Acquire));
             if !timeout_case {
@@ -537,8 +552,31 @@ mod tests {
             } else {
                 assert!(error.to_string().contains("超时"));
             }
-            worker.shutdown_and_wait().unwrap();
         }
+    }
+
+    #[test]
+    fn no_native_reply_times_out_while_worker_still_owns_the_request() {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let worker = super::super::local_asr::LocalAsrWorker::for_test(move |_| {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Err(anyhow!("late answer"))
+        });
+        let start = std::time::Instant::now();
+        let result = infer_retained_with_timeout(
+            &worker,
+            super::super::recognition::UtteranceSegment {
+                start_sample: 0,
+                samples: vec![0.25; 480],
+                forced_split: false,
+            },
+            &std::sync::atomic::AtomicBool::new(false),
+            Duration::from_millis(25),
+        );
+        assert!(result.unwrap_err().to_string().contains("超时"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        release.send(()).unwrap();
+        worker.shutdown_and_wait().unwrap();
     }
 
     #[test]
@@ -646,6 +684,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for rate in [48_000, 44_100] {
             let chunks = write_replay_fixture(root.path(), rate, 2, &[(0, u64::from(rate) * 30)]);
+            assert_eq!(read_mix(&chunks, 570, 571).unwrap().len(), 16);
             for start_ms in (0..30_000).step_by(30) {
                 let mixed = read_mix(&chunks, start_ms, start_ms + 30)
                     .unwrap_or_else(|error| panic!("{rate} Hz at {start_ms} ms: {error}"));
@@ -677,12 +716,31 @@ mod tests {
             let numerator = 570_u64 * u64::from(rate);
             let first = numerator / 1000;
             assert!((mixed[0] - 2.0 * (first % 97) as f32 / 1000.0).abs() < 0.00001);
-            let mut gap = chunks.clone();
-            gap[2].start_sample += 10;
-            gap[2].sample_count -= 10;
-            assert!(read_mix(&gap, 560, 600).is_err());
+            let gap = write_replay_fixture(
+                root.path(),
+                rate,
+                2,
+                &[
+                    (0, boundary),
+                    (boundary + 10, u64::from(rate) - boundary - 10),
+                ],
+            );
+            assert!(read_mix(&gap, 560, 600)
+                .unwrap_err()
+                .to_string()
+                .contains("uncovered"));
             assert!(read_mix(&chunks[..1], 570, 600).is_err());
         }
+    }
+
+    #[test]
+    fn replay_source_lifetime_exterior_is_silent() {
+        let root = tempfile::tempdir().unwrap();
+        let chunks = write_replay_fixture(root.path(), 44_100, 2, &[(4_411, 4_410)]);
+        let mixed = read_mix(&chunks, 0, 300).unwrap();
+        assert!(mixed[..1600].iter().all(|value| *value == 0.0));
+        assert!(mixed[3201..].iter().all(|value| *value == 0.0));
+        assert!(mixed[1601..3200].iter().any(|value| *value != 0.0));
     }
 
     #[test]

@@ -71,6 +71,7 @@ pub struct VoicePlaybackChunk {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoicePlaybackSnapshot {
+    pub capture_warning: Option<String>,
     pub session_id: String,
     pub phase: String,
     pub chunks: Vec<VoicePlaybackChunk>,
@@ -193,7 +194,7 @@ pub struct VoiceMinutesSnapshot {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SpeechProfile {
     Paraformer {
@@ -237,6 +238,7 @@ pub struct VoiceSettings {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceSessionSnapshot {
+    pub recognition_reconnecting: bool,
     pub live_transcription_enabled: bool,
     pub live_transcription_degraded: bool,
     pub activity_warning: Option<String>,
