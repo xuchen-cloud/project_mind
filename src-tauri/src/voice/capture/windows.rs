@@ -255,7 +255,7 @@ impl Track {
                 .map_err(|_| anyhow!("{:?} raw audio queue unavailable", self.source))?;
             self.sinks.1.push(&frame);
             if let Some(asr) = &self.sinks.2 {
-                let _ = asr.try_push(frame);
+                asr.try_push_recognition(frame);
             }
         }
         Ok(())

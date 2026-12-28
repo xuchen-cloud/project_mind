@@ -228,12 +228,7 @@ pub(crate) fn voice_settings_upsert(
         .map_err(|error| failed("settings_upsert", error))?;
     with_voice_db(&state, &runtime, "settings_upsert", |voice, db| {
         crate::db::Database::voice_settings_validate(&input)?;
-        let previous = db.voice_settings_get()?;
-        if previous.live_transcription_enabled != input.live_transcription_enabled {
-            voice.apply_live_transcription_setting(db, &input)?;
-        } else {
-            db.voice_settings_upsert(&input)?;
-        }
+        voice.apply_live_transcription_setting(db, &input)?;
         voice.set_live_preview_enabled(input.live_preview_enabled);
         Ok(())
     })

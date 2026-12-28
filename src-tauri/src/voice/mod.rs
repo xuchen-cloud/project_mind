@@ -31,3 +31,5 @@ pub mod diarization_process;
 pub(crate) mod diarization_parent;
 
 pub(crate) mod shutdown;
+
+pub mod asr_process;

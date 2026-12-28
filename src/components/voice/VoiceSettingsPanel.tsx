@@ -223,6 +223,7 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
     return <div className="grid min-h-48 place-items-center text-text-muted"><LoaderCircle className="animate-spin motion-reduce:animate-none" /></div>;
   }
 
+  const profileLocked = liveSession?.phase === "recording" || liveSession?.phase === "ending";
   const localRecognitionManagement = <>
     <p className="text-text-muted">选择包含 model.int8.onnx、tokens.txt 和 LICENSE 的文件夹，也可选择官方压缩包解压后的上一级目录。导入时会校验固定版本的 SHA-256。</p>
     <div className="flex flex-wrap gap-2">
@@ -237,16 +238,17 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
 
       <label className="grid gap-1.5 text-body text-text">
         <span className="font-medium">语音识别引擎</span>
-        <SettingsSelect label="语音识别引擎" value={settings.speechProfile?.kind ?? "none"}
+        <SettingsSelect disabled={profileLocked} label="语音识别引擎" value={settings.speechProfile?.kind ?? "none"}
           onChange={value => setProfile(value as "none" | "paraformer" | "sense_voice_onnx")}
           options={[{value:"none",label:"仅录音（无字幕和转写）"}, {value:"paraformer",label:"Paraformer 云端实时识别"}, {value:"sense_voice_onnx",label:"SenseVoice-Small 本地识别"}]} />
       </label>
 
+      {profileLocked ? <p className="text-ui text-text-muted">录音和保存期间无法更换识别引擎、服务地址或密钥，请先暂停录音。</p> : liveSession?.phase === "paused" ? <p className="text-ui text-text-muted">暂停时可更换识别配置，保存后从下一段录音生效。</p> : null}
       {settings.speechProfile?.kind === "paraformer" ? (
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1.5 text-body"><span className="font-medium">服务地址</span><TextField value={settings.speechProfile.endpoint} onChange={(event) => setSettings((current) => ({ ...current, speechProfile: { ...current.speechProfile as Extract<SpeechProfile, { kind: "paraformer" }>, endpoint: event.target.value } }))} /></label>
+          <label className="grid gap-1.5 text-body"><span className="font-medium">服务地址</span><TextField disabled={profileLocked} value={settings.speechProfile.endpoint} onChange={(event) => setSettings((current) => ({ ...current, speechProfile: { ...current.speechProfile as Extract<SpeechProfile, { kind: "paraformer" }>, endpoint: event.target.value } }))} /></label>
           <label className="grid gap-1.5 text-body"><span className="font-medium">密钥配置</span>
-            <SettingsSelect label="密钥配置" value={String(settings.speechProfile.credentialProfileId ?? "")}
+            <SettingsSelect disabled={profileLocked} label="密钥配置" value={String(settings.speechProfile.credentialProfileId ?? "")}
               onChange={value => setSettings(current => ({...current, speechProfile: {...current.speechProfile as Extract<SpeechProfile, {kind:"paraformer"}>, credentialProfileId: value ? Number(value) : null}}))}
               options={[{value:"",label:"请选择已保存密钥的服务商"}, ...credentialProfiles.map(profile => ({value:String(profile.id),label:profile.name + " / " + profile.defaultModel + " · 尾号 " + profile.apiKeyLast4,disabled:profile.keyReadable === false}))]} />
           </label>
@@ -267,9 +269,11 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
           onChange={(event) => void changeLiveTranscription(event.target.checked)} />
         实时转写（关闭后录音照常，结束后补齐文字）
       </label> : null}
+      {settings.speechProfile?.kind === "paraformer" ? <p className="text-ui text-text-muted">关闭实时转写后仍会上传原音补转写。</p> : null}
       {liveSession ? <p className="text-ui text-text-muted">录音中的实时转写开关立即生效。其他选项需保存。</p> : null}
       {liveSession?.phase === "ending" ? <p role="status" className="text-ui text-text-muted">音频待保存{liveSession.pauseReason ? `：${liveSession.pauseReason}` : ""}</p> : null}
-      {liveSession?.phase !== "ending" && liveSession?.liveTranscriptionDegraded ? <p role="status" className="text-ui text-text-muted">录音正常，文字稍后补齐；可手动重新开启实时转写。</p> : null}
+      {liveSession?.phase !== "ending" && !liveSession?.recognitionReconnecting && liveSession?.liveTranscriptionDegraded ? <p role="status" className="text-ui text-text-muted">{liveSession.phase === "recording" ? "录音正常，文字稍后补齐" : "录音已暂停，文字稍后补齐"}；可手动重新开启实时转写。</p> : null}
+      {liveSession?.recognitionReconnecting ? <p role="status" className="text-ui text-text-muted">转写连接中断，正在重连。{liveSession.recognitionError} {liveSession.phase === "recording" ? "双轨原音继续保存。" : liveSession.phase === "paused" ? "录音已暂停。" : "录音已停止，原音待保存。"}</p> : liveSession?.recognitionError ? <p role="alert" className="text-ui text-danger">转写已中断。{liveSession.recognitionError} {liveSession.phase === "recording" ? "双轨原音继续保存。" : liveSession.phase === "paused" ? "录音已暂停。" : "录音已停止，原音待保存。"}</p> : null}
       {settings.speechProfile ? (
         <label className="flex items-center gap-2 text-body text-text">
           <input type="checkbox" checked={settings.livePreviewEnabled}

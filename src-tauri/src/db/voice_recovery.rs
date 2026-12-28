@@ -148,7 +148,14 @@ impl Database {
             |row| row.get(0),
         )?;
         if registered {
-            return self.voice_cloud_open_gap(session, epoch, error);
+            let transaction = self.conn.unchecked_transaction()?;
+            self.voice_cloud_open_gap(session, epoch, error)?;
+            transaction.execute(
+                "UPDATE voice_cloud_gaps SET error=?3 WHERE session_id=?1 AND epoch=?2 AND end_ms IS NULL",
+                params![session, i64::try_from(epoch)?, error],
+            )?;
+            transaction.commit()?;
+            return Ok(());
         }
         // Older unregistered epochs retain their error history independently
         // from capture/storage faults, including after recording has ended.
@@ -173,7 +180,24 @@ impl Database {
         ).optional().map_err(Into::into)
     }
 
+    /// Diagnostics belong to the current interruption, never a closed replay task.
+    pub(crate) fn voice_live_gap_error(&self, session: &str, epoch: u64) -> Result<Option<String>> {
+        self.conn.query_row(
+            "SELECT g.error FROM voice_cloud_gaps g JOIN voice_cloud_epochs e ON e.session_id=g.session_id AND e.epoch=g.epoch WHERE g.session_id=?1 AND g.epoch=?2 AND g.end_ms IS NULL AND e.finalized=0 ORDER BY g.id DESC LIMIT 1",
+            params![session, i64::try_from(epoch)?],
+            |row| row.get::<_, Option<String>>(0),
+        ).optional().map(Option::flatten).map_err(Into::into)
+    }
+
     pub fn voice_cloud_open_gap(&self, session: &str, epoch: u64, error: &str) -> Result<()> {
+        self.open_voice_gap(session, epoch, Some(error))
+    }
+
+    pub(crate) fn voice_control_gap(&self, session: &str, epoch: u64) -> Result<()> {
+        self.open_voice_gap(session, epoch, None)
+    }
+
+    fn open_voice_gap(&self, session: &str, epoch: u64, error: Option<&str>) -> Result<()> {
         // Only an unfinished capture epoch can acquire new live gaps. Paused
         // control changes and late callbacks cannot reopen a finalized interval.
         self.conn.execute(r#"INSERT INTO voice_cloud_gaps(session_id, epoch, start_ms, cursor_ms, error)
@@ -218,6 +242,27 @@ impl Database {
         Ok(())
     }
 
+    /// Final text and its acknowledged audio prefix must survive or roll back together.
+    pub(crate) fn voice_live_final(
+        &self,
+        session: &str,
+        epoch: u64,
+        result: &crate::voice::live_local::TranscriptFinal,
+    ) -> Result<()> {
+        let transaction = self.conn.unchecked_transaction()?;
+        self.voice_transcript_append_final_in_transaction(
+            session,
+            &result.provider_key,
+            result.start_ms,
+            result.end_ms,
+            &result.text,
+            None,
+        )?;
+        self.voice_cloud_acknowledge_in_transaction(session, epoch, result.end_ms)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn voice_cloud_acknowledge(
         &self,
         session: &str,
@@ -225,11 +270,21 @@ impl Database {
         end_ms: u64,
     ) -> Result<()> {
         let transaction = self.conn.unchecked_transaction()?;
-        transaction.execute("UPDATE voice_cloud_epochs SET acknowledged_ms=MAX(acknowledged_ms, ?3) WHERE session_id=?1 AND epoch=?2", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
+        self.voice_cloud_acknowledge_in_transaction(session, epoch, end_ms)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn voice_cloud_acknowledge_in_transaction(
+        &self,
+        session: &str,
+        epoch: u64,
+        end_ms: u64,
+    ) -> Result<()> {
+        self.conn.execute("UPDATE voice_cloud_epochs SET acknowledged_ms=MAX(acknowledged_ms, ?3) WHERE session_id=?1 AND epoch=?2", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
         // A stop can open the gap before accepted inference drains. Its late final
         // remains authoritative; never replay that already acknowledged prefix.
-        transaction.execute("UPDATE voice_cloud_gaps SET start_ms=MAX(start_ms,?3),cursor_ms=MAX(cursor_ms,?3) WHERE session_id=?1 AND epoch=?2 AND end_ms IS NULL", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
-        transaction.commit()?;
+        self.conn.execute("UPDATE voice_cloud_gaps SET start_ms=MAX(start_ms,?3),cursor_ms=MAX(cursor_ms,?3) WHERE session_id=?1 AND epoch=?2 AND end_ms IS NULL", params![session, i64::try_from(epoch)?, i64::try_from(end_ms)?])?;
         Ok(())
     }
 
@@ -441,6 +496,77 @@ impl Database {
 mod tests {
     use super::*;
     #[test]
+    fn live_final_rolls_back_text_ack_and_gap_on_sql_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        db.voice_session_create(&RecordTarget::Workspace, "atomic-live", "atomic-live", "Voice").unwrap();
+        db.voice_local_epoch("atomic-live", 1, 0).unwrap();
+        db.voice_cloud_open_gap("atomic-live", 1, "off").unwrap();
+        let line = crate::voice::live_local::TranscriptFinal {
+            provider_key: "first".into(), start_ms: 0, end_ms: 500, text: "重复发言".into(),
+        };
+        // Each durable write can fail independently; no earlier write may survive.
+        for table in ["voice_transcript_segments", "voice_cloud_epochs", "voice_cloud_gaps"] {
+            let action = if table == "voice_transcript_segments" { "INSERT" } else { "UPDATE" };
+            db.conn.execute_batch(&format!("CREATE TEMP TRIGGER fail_live BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'injected live failure'); END;")).unwrap();
+            assert!(db.voice_live_final("atomic-live", 1, &line).is_err());
+            db.conn.execute_batch("DROP TRIGGER fail_live").unwrap();
+            assert!(db.voice_minutes_input("atomic-live").unwrap().segments.is_empty());
+            let acknowledged: i64 = db.conn.query_row("SELECT acknowledged_ms FROM voice_cloud_epochs WHERE session_id='atomic-live'", [], |r| r.get(0)).unwrap();
+            assert_eq!(acknowledged, 0);
+            let gaps = db.voice_cloud_gaps("atomic-live").unwrap();
+            assert_eq!((gaps[0].start_ms, gaps[0].cursor_ms), (0, 0));
+        }
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        assert!(db.voice_minutes_input("atomic-live").unwrap().segments.is_empty());
+        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        let repeated = crate::voice::live_local::TranscriptFinal {
+            provider_key: "second".into(), start_ms: 500, end_ms: 1000, text: line.text.clone(),
+        };
+        db.voice_live_final("atomic-live", 1, &repeated).unwrap();
+        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        let input = db.voice_minutes_input("atomic-live").unwrap();
+        assert_eq!(input.segments.len(), 2, "distinct repeated speech must survive idempotent delivery");
+        assert!(input.segments.iter().all(|s| s.text == "重复发言"));
+        let gaps = db.voice_cloud_gaps("atomic-live").unwrap();
+        assert_eq!((gaps[0].start_ms, gaps[0].cursor_ms), (1000, 1000));
+        let acknowledged: i64 = db.conn.query_row("SELECT acknowledged_ms FROM voice_cloud_epochs WHERE session_id='atomic-live'", [], |r| r.get(0)).unwrap();
+        assert_eq!(acknowledged, 1000);
+    }
+
+    #[test]
+    fn live_gap_error_tracks_current_failure_without_control_overwrite() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        db.voice_session_create(&RecordTarget::Workspace, "diagnostic", "diagnostic", "Voice").unwrap();
+        db.voice_local_epoch("diagnostic", 1, 0).unwrap();
+        db.voice_cloud_open_gap("diagnostic", 1, "实时转写已关闭，音频保留用于补转写").unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("实时转写已关闭，音频保留用于补转写"));
+        db.voice_recognition_failed("diagnostic", 1, "first real error").unwrap();
+        db.voice_recognition_failed("diagnostic", 1, "latest real error").unwrap();
+        db.voice_cloud_open_gap("diagnostic", 1, "实时转写积压，已自动关闭；音频已保留用于补转写").unwrap();
+        drop(db);
+        let db = Database::open(&path, root.path(), None).unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("latest real error"));
+        assert_eq!(db.voice_cloud_gaps("diagnostic").unwrap()[0].error.as_deref(), Some("latest real error"));
+        assert_eq!(db.voice_live_gap_error("diagnostic", 2).unwrap(), None);
+        db.voice_cloud_connected("diagnostic", 1, 100).unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap(), None);
+        db.voice_cloud_open_gap("diagnostic", 1, "manual close").unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("manual close"));
+        db.voice_recognition_failed("diagnostic", 1, "new failure").unwrap();
+        db.voice_cloud_connected("diagnostic", 1, 100).unwrap();
+        db.voice_cloud_open_gap("diagnostic", 1, "switch engine").unwrap();
+        assert_eq!(db.voice_live_gap_error("diagnostic", 1).unwrap().as_deref(), Some("switch engine"), "reopened zero-length gap cannot retain an old live error");
+    }
+
+    #[test]
     fn final_minutes_wait_for_all_recovery_batches_and_queue_once_after_silence() {
         let root = tempfile::tempdir().unwrap();
         let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
@@ -510,217 +636,283 @@ mod tests {
         assert!(db.voice_minutes_claim_next().unwrap().is_none());
     }
 
-    #[test]
-    #[cfg(unix)]
-    #[ignore = "requires private read-only WAV/model fixtures; set PROJECT_MIND_TEST_MIC_WAV, PROJECT_MIND_TEST_SYSTEM_WAV, PROJECT_MIND_TEST_MODEL_DIR"]
-    fn actual_local_off_recovery_matches_restart_and_preserves_edited_record() {
+    type ActualRecoveryResult = (String, usize, u64, String, usize, Vec<(i64, i64, String)>);
+
+    fn run_actual_local_recovery(
+        restart: bool,
+        cache: &std::path::Path,
+        wavs: [&std::path::Path; 2],
+    ) -> ActualRecoveryResult {
         use sha2::{Digest, Sha256};
         use std::sync::atomic::AtomicBool;
-        fn run(restart: bool) -> (String, usize, u64, String, usize) {
-            let root = tempfile::tempdir().unwrap();
-            let cache = tempfile::tempdir().unwrap();
-            let models = cache.path().join("voice-models");
-            std::fs::create_dir(&models).unwrap();
-            std::os::unix::fs::symlink(
-                std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap(),
-                models.join(crate::voice::model_package::PACKAGE_ID),
-            )
-            .unwrap();
-            let path = root.path().join("db.sqlite");
-            let mut db = Database::open(&path, root.path(), None).unwrap();
-            let session = db
-                .voice_session_create(
-                    &RecordTarget::Workspace,
-                    "actual-local",
-                    "actual-local",
-                    "Voice",
-                )
-                .unwrap();
-            let id = session.workspace_note_id.unwrap();
-            let edited = db
-                .workspace_record_upsert(WorkspaceRecordUpsertInput {
-                    note_id: Some(id),
-                    title: Some("Edited Voice Record".into()),
-                    markdown: "User edited durable body".into(),
-                    html: "<p>User edited durable body</p>".into(),
-                    tag_ids: vec![],
-                    default_code_language: None,
-                })
-                .unwrap();
-            let before = serde_json::to_string(&edited).unwrap();
-            db.voice_local_epoch("actual-local", 1, 0).unwrap();
-            let directory = root
-                .path()
-                .join(crate::voice::storage::VOICE_ASSET_DIR)
-                .join("actual-local/epoch-1");
-            std::fs::create_dir_all(&directory).unwrap();
-            let mut duration = 0;
-            for (source, variable) in [
-                ("microphone", "PROJECT_MIND_TEST_MIC_WAV"),
-                ("system", "PROJECT_MIND_TEST_SYSTEM_WAV"),
-            ] {
-                let original = std::path::PathBuf::from(std::env::var(variable).unwrap());
-                let bytes = std::fs::read(&original).unwrap();
-                let sample_rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
-                let channels = u16::from_le_bytes(bytes[22..24].try_into().unwrap());
-                let sample_count = (bytes.len() as u64 - 44) / 4 / u64::from(channels);
-                let start_sample = original
-                    .file_stem()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .rsplit('-')
-                    .next()
-                    .unwrap()
-                    .parse::<u64>()
-                    .unwrap();
-                duration =
-                    duration.max((start_sample + sample_count) * 1000 / u64::from(sample_rate));
-                let destination = directory.join(original.file_name().unwrap());
-                std::fs::write(&destination, &bytes).unwrap();
-                db.voice_audio_chunk_insert(
-                    "actual-local",
-                    &AudioChunkManifest {
-                        source,
-                        epoch: 1,
-                        chunk_index: 0,
-                        start_sample,
-                        sample_count,
-                        sample_rate,
-                        channels,
-                        relative_path: destination
-                            .strip_prefix(root.path())
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
-                            .into(),
-                        byte_size: bytes.len() as u64,
-                    },
-                )
-                .unwrap();
-            }
-            db.voice_cloud_open_gap("actual-local", 1, "live disabled")
-                .unwrap();
-            db.voice_cloud_finish_epochs("actual-local").unwrap();
-            db.voice_session_transition(
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let session = db
+            .voice_session_create(
+                &RecordTarget::Workspace,
                 "actual-local",
-                session.revision,
-                "ended",
-                None,
-                duration,
-                1,
+                "actual-local",
+                "Voice",
             )
             .unwrap();
-            let mut blocks = 0;
-            while let Some(gap) = db.voice_cloud_claim(10_000_000).unwrap() {
-                let chunks = db.voice_cloud_audio(&gap).unwrap();
-                // Cancellation cannot advance a cursor or persist a provisional checkpoint.
-                assert!(crate::voice::recovery::replay_local_with(
-                    &gap,
-                    &chunks,
-                    cache.path(),
-                    &AtomicBool::new(true)
-                )
+        let id = session.workspace_note_id.unwrap();
+        let edited = db
+            .workspace_record_upsert(WorkspaceRecordUpsertInput {
+                note_id: Some(id),
+                title: Some("Edited Voice Record".into()),
+                markdown: "User edited durable body".into(),
+                html: "<p>User edited durable body</p>".into(),
+                tag_ids: vec![],
+                default_code_language: None,
+            })
+            .unwrap();
+        let before = serde_json::to_string(&edited).unwrap();
+        db.voice_local_epoch("actual-local", 1, 0).unwrap();
+        let directory = root
+            .path()
+            .join(crate::voice::storage::VOICE_ASSET_DIR)
+            .join("actual-local/epoch-1");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut duration = 0;
+        for (source, original) in [("microphone", wavs[0]), ("system", wavs[1])] {
+            let bytes = std::fs::read(&original).unwrap();
+            let sample_rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+            let channels = u16::from_le_bytes(bytes[22..24].try_into().unwrap());
+            let sample_count = (bytes.len() as u64 - 44) / 4 / u64::from(channels);
+            let start_sample = original
+                .file_stem()
                 .unwrap()
-                .is_none());
-                let batch = crate::voice::recovery::replay_local_with(
-                    &gap,
-                    &chunks,
-                    cache.path(),
-                    &AtomicBool::new(false),
-                )
+                .to_str()
                 .unwrap()
+                .rsplit('-')
+                .next()
+                .unwrap()
+                .parse::<u64>()
                 .unwrap();
+            duration = duration.max((start_sample + sample_count) * 1000 / u64::from(sample_rate));
+            let destination = directory.join(original.file_name().unwrap());
+            std::fs::write(&destination, &bytes).unwrap();
+            db.voice_audio_chunk_insert(
+                "actual-local",
+                &AudioChunkManifest {
+                    source,
+                    epoch: 1,
+                    chunk_index: 0,
+                    start_sample,
+                    sample_count,
+                    sample_rate,
+                    channels,
+                    relative_path: destination
+                        .strip_prefix(root.path())
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .into(),
+                    byte_size: bytes.len() as u64,
+                },
+            )
+            .unwrap();
+        }
+        db.voice_cloud_open_gap("actual-local", 1, "live disabled")
+            .unwrap();
+        db.voice_cloud_finish_epochs("actual-local").unwrap();
+        db.voice_session_transition("actual-local", session.revision, "ended", None, duration, 1)
+            .unwrap();
+        let mut blocks = 0;
+        while let Some(gap) = db.voice_cloud_claim(10_000_000).unwrap() {
+            let chunks = db.voice_cloud_audio(&gap).unwrap();
+            // Cancellation cannot advance a cursor or persist a provisional checkpoint.
+            assert!(crate::voice::recovery::replay_local_with(
+                &gap,
+                &chunks,
+                cache,
+                &AtomicBool::new(true)
+            )
+            .unwrap()
+            .is_none());
+            let batch = crate::voice::recovery::replay_local_with(
+                &gap,
+                &chunks,
+                cache,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .unwrap();
+            db.voice_cloud_commit_state(
+                &gap,
+                batch.end_ms,
+                &batch.results,
+                batch.local_state.as_ref(),
+            )
+            .unwrap();
+            assert!(
                 db.voice_cloud_commit_state(
                     &gap,
                     batch.end_ms,
                     &batch.results,
-                    batch.local_state.as_ref(),
+                    batch.local_state.as_ref()
                 )
-                .unwrap();
-                assert!(
-                    db.voice_cloud_commit_state(
-                        &gap,
-                        batch.end_ms,
-                        &batch.results,
-                        batch.local_state.as_ref()
-                    )
-                    .is_err(),
-                    "stale second commit must fail atomically"
-                );
-                blocks += 1;
-                if restart && blocks == 1 {
-                    drop(db);
-                    db = Database::open(&path, root.path(), None).unwrap();
-                }
-                assert!(blocks <= 3);
-            }
-            let rows = db.conn.prepare("SELECT start_ms,end_ms,text FROM voice_transcript_segments WHERE session_id='actual-local' ORDER BY start_ms,end_ms,provider_key").unwrap().query_map([], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
-            assert!(!rows.is_empty());
-            assert!(rows
-                .iter()
-                .all(|(start, end, _)| *start >= 0 && *end >= *start && *end <= duration as i64));
-            let after = serde_json::to_string(&db.workspace_note_record(id).unwrap()).unwrap();
-            assert_eq!(
-                before, after,
-                "background replay cannot edit Record body or metadata"
+                .is_err(),
+                "stale second commit must fail atomically"
             );
-            let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&rows).unwrap()));
-            let normalized = rows
-                .iter()
-                .flat_map(|(_, _, text)| text.chars())
-                .filter(|ch| {
-                    !ch.is_whitespace()
-                        && !ch.is_ascii_punctuation()
-                        && !matches!(
-                            ch,
-                            '，' | '。'
-                                | '！'
-                                | '？'
-                                | '；'
-                                | '：'
-                                | '、'
-                                | '“'
-                                | '”'
-                                | '（'
-                                | '）'
-                        )
-                })
-                .collect::<String>();
-            let normalized_hash = format!("{:x}", Sha256::digest(normalized.as_bytes()));
-            if !restart {
-                if let Ok(export) = std::env::var("PROJECT_MIND_TEST_RECOVERY_FINALS_JSON") {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    let file = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create(true)
-                        .truncate(true)
-                        .mode(0o600)
-                        .open(export)
-                        .unwrap();
-                    use std::os::unix::fs::PermissionsExt;
-                    file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                        .unwrap();
-                    serde_json::to_writer(file, &rows).unwrap();
-                }
+            blocks += 1;
+            if restart && blocks == 1 {
+                drop(db);
+                db = Database::open(&path, root.path(), None).unwrap();
             }
-            let gaps = db.voice_cloud_gaps("actual-local").unwrap();
-            assert_eq!(
-                (gaps[0].cursor_ms, gaps[0].status.as_str()),
-                (duration, "ready")
-            );
-            (
-                hash,
-                rows.len(),
-                duration,
-                normalized_hash,
-                normalized.chars().count(),
-            )
+            assert!(blocks <= 3);
         }
-        let reference = run(false);
-        let resumed = run(true);
+        let rows = db.conn.prepare("SELECT start_ms,end_ms,text FROM voice_transcript_segments WHERE session_id='actual-local' ORDER BY start_ms,end_ms,provider_key").unwrap().query_map([], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|(start, end, _)| *start >= 0 && *end >= *start && *end <= duration as i64));
+        let after = serde_json::to_string(&db.workspace_note_record(id).unwrap()).unwrap();
+        assert_eq!(
+            before, after,
+            "background replay cannot edit Record body or metadata"
+        );
+        let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&rows).unwrap()));
+        let normalized = rows
+            .iter()
+            .flat_map(|(_, _, text)| text.chars())
+            .filter(|ch| {
+                !ch.is_whitespace()
+                    && !ch.is_ascii_punctuation()
+                    && !matches!(
+                        ch,
+                        '，' | '。' | '！' | '？' | '；' | '：' | '、' | '“' | '”' | '（' | '）'
+                    )
+            })
+            .collect::<String>();
+        let normalized_hash = format!("{:x}", Sha256::digest(normalized.as_bytes()));
+        #[cfg(unix)]
+        if !restart {
+            if let Ok(export) = std::env::var("PROJECT_MIND_TEST_RECOVERY_FINALS_JSON") {
+                use std::os::unix::fs::OpenOptionsExt;
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(export)
+                    .unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+                serde_json::to_writer(file, &rows).unwrap();
+            }
+        }
+        let gaps = db.voice_cloud_gaps("actual-local").unwrap();
+        assert_eq!(
+            (gaps[0].cursor_ms, gaps[0].status.as_str()),
+            (duration, "ready")
+        );
+        (
+            hash,
+            rows.len(),
+            duration,
+            normalized_hash,
+            normalized.chars().count(),
+            rows,
+        )
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "requires private read-only WAV/model fixtures; set PROJECT_MIND_TEST_MIC_WAV, PROJECT_MIND_TEST_SYSTEM_WAV, PROJECT_MIND_TEST_MODEL_DIR"]
+    fn actual_local_off_recovery_matches_restart_and_preserves_edited_record() {
+        let cache = tempfile::tempdir().unwrap();
+        let models = cache.path().join("voice-models");
+        std::fs::create_dir(&models).unwrap();
+        std::os::unix::fs::symlink(
+            std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap(),
+            models.join(crate::voice::model_package::PACKAGE_ID),
+        )
+        .unwrap();
+        let microphone =
+            std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MIC_WAV").unwrap());
+        let system =
+            std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_SYSTEM_WAV").unwrap());
+        let reference = run_actual_local_recovery(false, cache.path(), [&microphone, &system]);
+        let resumed = run_actual_local_recovery(true, cache.path(), [&microphone, &system]);
         assert_eq!(reference, resumed);
         eprintln!("actual-local-recovery sha256={} segments={} duration_ms={} normalized_text_sha256={} normalized_chars={} uninterrupted=restart stale_commit=rejected edited_record=unchanged", reference.0,reference.1,reference.2,reference.3,reference.4);
+    }
+
+    fn write_repeated_fixture_wav(path: &std::path::Path, mono: &[f32], silent: bool) {
+        use std::io::Write;
+        // 16 kHz mono -> 48 kHz stereo: preserve each input sample three times
+        // on both channels, including the leading/trailing one-second silence.
+        let data_size = u32::try_from(mono.len() * 3 * 2 * 4).unwrap();
+        let mut file = std::fs::File::create(path).unwrap();
+        file.write_all(b"RIFF").unwrap();
+        file.write_all(&(36 + data_size).to_le_bytes()).unwrap();
+        file.write_all(b"WAVEfmt ").unwrap();
+        file.write_all(&16u32.to_le_bytes()).unwrap();
+        file.write_all(&3u16.to_le_bytes()).unwrap(); // IEEE float
+        file.write_all(&2u16.to_le_bytes()).unwrap();
+        file.write_all(&48_000u32.to_le_bytes()).unwrap();
+        file.write_all(&(48_000u32 * 8).to_le_bytes()).unwrap();
+        file.write_all(&8u16.to_le_bytes()).unwrap();
+        file.write_all(&32u16.to_le_bytes()).unwrap();
+        file.write_all(b"data").unwrap();
+        file.write_all(&data_size.to_le_bytes()).unwrap();
+        let mut bytes = Vec::with_capacity(data_size as usize);
+        for sample in mono {
+            let sample = if silent { 0.0f32 } else { *sample };
+            for _ in 0..6 {
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+        }
+        file.write_all(&bytes).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires official SenseVoice model package and built helper; set PROJECT_MIND_TEST_MODEL_DIR and PROJECT_MIND_TEST_ASR_HELPER_BIN"]
+    fn official_repeated_chinese_recovery() {
+        let model = std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());
+        let wave =
+            sherpa_onnx::Wave::read(model.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
+        assert_eq!(wave.sample_rate(), 16_000);
+        let mut mono = Vec::new();
+        for _ in 0..8 {
+            mono.extend(std::iter::repeat_n(0.0f32, 16_000));
+            mono.extend_from_slice(wave.samples());
+        }
+        mono.extend(std::iter::repeat_n(0.0f32, 16_000));
+        assert_eq!(mono.len() as u64 * 1000 / 16_000, 53_736);
+        let fixtures = tempfile::tempdir().unwrap();
+        let microphone = fixtures.path().join("microphone-0.wav");
+        let system = fixtures.path().join("system-0.wav");
+        write_repeated_fixture_wav(&microphone, &mono, false);
+        write_repeated_fixture_wav(&system, &mono, true);
+        let cache = tempfile::tempdir().unwrap();
+        assert!(
+            crate::voice::model_package::import_sense_voice(&model, cache.path())
+                .unwrap()
+                .ready
+        );
+        let reference = run_actual_local_recovery(false, cache.path(), [&microphone, &system]);
+        let resumed = run_actual_local_recovery(true, cache.path(), [&microphone, &system]);
+        assert_eq!(
+            reference, resumed,
+            "continuous and restarted official replay must match exactly"
+        );
+        assert_eq!(reference.2, 53_736);
+        assert_eq!(reference.5.len(), 8, "official replay must produce exactly eight utterances: {:?}", reference.5);
+        let phrase = "时间早上9点至下午5点";
+        let sentences = reference.5.iter().map(|(start, end, text)| {
+            let normalized = text.chars().filter(|ch| ch.is_alphanumeric()).collect::<String>();
+            assert_eq!(normalized.matches(phrase).count(), 1,
+                "each repeated sentence must occur exactly once in its segment: {text}");
+            (*start, *end)
+        }).collect::<Vec<_>>();
+        assert!(
+            sentences.windows(2).all(|pair| pair[0].1 <= pair[1].0),
+            "repeated utterances must occupy separate time intervals: {sentences:?}"
+        );
     }
 
     #[test]

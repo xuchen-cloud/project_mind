@@ -80,7 +80,7 @@ impl LiveParaformerHandle {
                     .build()?;
                 let outcome = runtime.block_on(async {
                     let connection = async {
-                        if !live_enabled { send.send(Ok(RecognitionUpdate::CloudGap("实时转写已关闭，音频保留用于补转写".into()))).ok(); }
+                        if !live_enabled { send.send(Ok(RecognitionUpdate::LiveSwitch)).ok(); }
                         'capture: loop {
                             let generation = worker_control.load(Ordering::SeqCst);
                             if generation & 1 == 0 {
@@ -99,14 +99,16 @@ impl LiveParaformerHandle {
                                     result = &mut connection => {
                                         let _gate = worker_send_gate.lock().unwrap_or_else(|error| error.into_inner());
                                         if worker_control.load(Ordering::SeqCst) != generation {
-                                            send.send(Ok(RecognitionUpdate::CloudGap("实时转写发生切换，音频保留用于补转写".into()))).ok();
+                                            // The previous connection has not published this batch under the gate.
+                                            // Replay its unacknowledged suffix instead of accepting stale results.
+                                            send.send(Ok(RecognitionUpdate::LiveSwitch)).ok();
                                             continue 'capture;
                                         }
                                         for update in generation_receive.try_iter() { send.send(update).ok(); }
                                         match result {
                                             Ok(()) => return Ok(()),
                                             Err(error) => {
-                                                send.send(Ok(RecognitionUpdate::CloudGap(error.to_string()))).ok();
+                                                send.send(Ok(RecognitionUpdate::CloudGap(format!("{error:#}")))).ok();
                                                 worker_degraded.store(true, Ordering::SeqCst);
                                                 worker_control.fetch_and(!1, Ordering::SeqCst);
                                                 send.send(Ok(RecognitionUpdate::LiveDegraded)).ok();
@@ -117,7 +119,9 @@ impl LiveParaformerHandle {
                                     _ = tokio::time::sleep(Duration::from_millis(20)) => {
                                         let _gate = worker_send_gate.lock().unwrap_or_else(|error| error.into_inner());
                                         if worker_control.load(Ordering::SeqCst) != generation {
-                                            send.send(Ok(RecognitionUpdate::CloudGap("实时转写发生切换，音频保留用于补转写".into()))).ok();
+                                            // The previous connection has not published this batch under the gate.
+                                            // Replay its unacknowledged suffix instead of accepting stale results.
+                                            send.send(Ok(RecognitionUpdate::LiveSwitch)).ok();
                                             break;
                                         }
                                         for update in generation_receive.try_iter() { send.send(update).ok(); }
@@ -155,11 +159,11 @@ impl LiveParaformerHandle {
     }
 
     pub fn set_live_enabled(&self, enabled: bool) {
-        self.degraded.store(false, Ordering::SeqCst);
         let _gate = self
             .send_gate
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        self.degraded.store(false, Ordering::SeqCst);
         self.control
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
                 Some(((old >> 1) + 1) * 2 + u64::from(enabled))
@@ -170,7 +174,7 @@ impl LiveParaformerHandle {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         for result in self.results.try_iter() {
-            if matches!(result, Ok(RecognitionUpdate::Final(_)) | Err(_)) {
+            if retain_across_switch(&result) {
                 retained.push_back(result);
             }
         }
@@ -189,11 +193,7 @@ impl LiveParaformerHandle {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        if let Some(join) = self.join.take() {
-            thread::spawn(move || {
-                let _ = join.join();
-            });
-        }
+        drop(self.join.take());
         results
     }
 
@@ -226,7 +226,13 @@ impl LiveParaformerHandle {
             let _ = stop.send(());
         }
         let joined = self.join.take().expect("joined once").join();
-        let mut results: Vec<_> = self.results.try_iter().collect();
+        let mut results: Vec<_> = self
+            .retained
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .drain(..)
+            .collect();
+        results.extend(self.results.try_iter());
         if joined.is_err() {
             results.push(Err(anyhow!("Paraformer thread panicked")));
         }
@@ -298,6 +304,25 @@ pub(crate) async fn transcribe_saved(
     Ok(results)
 }
 
+fn retain_across_switch(result: &Result<RecognitionUpdate>) -> bool {
+    !matches!(
+        result,
+        Ok(RecognitionUpdate::Partial(_) | RecognitionUpdate::LiveDegraded)
+    )
+}
+
+fn check_ingress(microphone: &AudioFrameStream, system: &AudioFrameStream) -> Result<()> {
+    if let Some(reason) = microphone
+        .ingress_failure()
+        .or_else(|| system.ingress_failure())
+    {
+        microphone.clear_ingress_failure();
+        system.clear_ingress_failure();
+        return Err(anyhow!(reason));
+    }
+    Ok(())
+}
+
 async fn run_reconnecting(
     endpoint: &str,
     api_key: &str,
@@ -308,6 +333,7 @@ async fn run_reconnecting(
     preview_enabled: &AtomicBool,
 ) -> Result<()> {
     let mut acknowledged_ms = epoch_offset_ms;
+    let mut last_error = String::new();
     for attempt in 0..=5 {
         let result = run_connection(
             endpoint,
@@ -326,7 +352,13 @@ async fn run_reconnecting(
                 return Ok(());
             }
             Err(error) => {
-                let _ = send.send(Ok(RecognitionUpdate::CloudGap(error.to_string())));
+                last_error = format!("{error:#}");
+                if attempt < 5 {
+                    let _ = send.send(Ok(RecognitionUpdate::CloudGap(format!(
+                        "云端连接中断，第 {} 次重连。{error:#}",
+                        attempt + 1
+                    ))));
+                }
             }
         }
         if attempt == 5 {
@@ -343,7 +375,9 @@ async fn run_reconnecting(
             }
         }
     }
-    Err(anyhow!("云端重连已达重试上限，音频已保留用于补转写"))
+    Err(anyhow!(
+        "云端重连已达重试上限，音频已保留用于补转写：{last_error}"
+    ))
 }
 
 async fn run_connection(
@@ -356,6 +390,7 @@ async fn run_connection(
     preview_enabled: &AtomicBool,
     acknowledged_ms: &mut u64,
 ) -> Result<()> {
+    check_ingress(microphone, system)?;
     super::paraformer::validate_endpoint(endpoint)?;
     if api_key.trim().is_empty() {
         return Err(anyhow!("Paraformer API key is empty"));
@@ -407,9 +442,11 @@ where
 {
     let task_id = format!("{:032x}", rand::random::<u128>());
     let mut task = ParaformerTask::new(task_id)?;
-    socket
-        .send(Message::Text(task.run_task().to_string().into()))
-        .await?;
+    send_message(
+        &mut socket,
+        Message::Text(task.run_task().to_string().into()),
+    )
+    .await?;
     loop {
         let event = tokio::time::timeout(Duration::from_secs(15), socket.next())
             .await
@@ -453,6 +490,7 @@ where
     let mut microphone_open = microphone_open;
     let mut system_open = system_open;
     while microphone_open || system_open {
+        check_ingress(microphone, system)?;
         tokio::select! {
             frame = microphone.next(), if microphone_open => match frame {
                 Some(frame) => send_audio(&mut socket, &mut mixer, frame).await?,
@@ -474,11 +512,14 @@ where
             .into_iter()
             .flat_map(|sample| ((sample * 32767.0) as i16).to_le_bytes())
             .collect();
-        socket.send(Message::Binary(pcm.into())).await?;
+        send_message(&mut socket, Message::Binary(pcm.into())).await?;
     }
-    socket
-        .send(Message::Text(task.finish_task()?.to_string().into()))
-        .await?;
+    check_ingress(microphone, system)?;
+    send_message(
+        &mut socket,
+        Message::Text(task.finish_task()?.to_string().into()),
+    )
+    .await?;
     loop {
         let event = tokio::time::timeout(Duration::from_secs(15), socket.next())
             .await
@@ -495,8 +536,19 @@ where
             break;
         }
     }
-    let _ = socket.close(None).await;
+    check_ingress(microphone, system)?;
+    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close(None)).await;
     Ok(())
+}
+
+async fn send_message<S>(socket: &mut WebSocketStream<S>, message: Message) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tokio::time::timeout(Duration::from_secs(2), socket.send(message))
+        .await
+        .context("Paraformer write timed out; saved audio retained for recovery")?
+        .context("Paraformer write failed")
 }
 
 async fn send_audio<S>(
@@ -512,7 +564,7 @@ where
         for sample in samples {
             pcm.extend_from_slice(&((sample * 32767.0) as i16).to_le_bytes());
         }
-        socket.send(Message::Binary(pcm.into())).await?;
+        send_message(socket, Message::Binary(pcm.into())).await?;
     }
     Ok(())
 }
@@ -572,6 +624,56 @@ mod tests {
     use super::*;
     use crate::voice::capture::{bounded_audio_frames, AudioSource, SourceTimeline};
     use serde_json::{json, Value};
+
+    #[test]
+    fn switch_preserves_accepted_boundaries_and_errors_but_discards_old_preview_state() {
+        assert!(retain_across_switch(&Ok(
+            RecognitionUpdate::CloudConnected { start_ms: 120 }
+        )));
+        assert!(retain_across_switch(&Ok(RecognitionUpdate::CloudGap(
+            "disconnect".into()
+        ))));
+        assert!(retain_across_switch(&Ok(RecognitionUpdate::CloudComplete)));
+        assert!(retain_across_switch(&Ok(RecognitionUpdate::LiveSwitch)));
+        assert!(retain_across_switch(&Ok(RecognitionUpdate::Covered {
+            end_ms: 200
+        })));
+        assert!(retain_across_switch(&Err(anyhow!("failure"))));
+        assert!(!retain_across_switch(&Ok(RecognitionUpdate::Partial(
+            "old".into()
+        ))));
+        assert!(!retain_across_switch(&Ok(RecognitionUpdate::LiveDegraded)));
+    }
+
+    #[test]
+    fn rejected_tail_prevents_clean_completion_and_can_be_cleared_for_reconnect() {
+        let (sink, mic) = bounded_audio_frames(1).unwrap();
+        let (_, sys) = bounded_audio_frames(1).unwrap();
+        let mut timeline = SourceTimeline::new(AudioSource::Microphone, 1, 0, 16_000, 1).unwrap();
+        sink.try_push_recognition(timeline.stamp(0, vec![0.1; 480]).unwrap());
+        sink.try_push_recognition(timeline.stamp(0, vec![0.1; 480]).unwrap());
+        drop(sink);
+        assert!(check_ingress(&mic, &sys)
+            .unwrap_err()
+            .to_string()
+            .contains("overflow"));
+        assert!(check_ingress(&mic, &sys).is_ok());
+    }
+
+    #[tokio::test]
+    async fn stalled_cloud_write_times_out() {
+        let (writer, _unread_peer) = tokio::io::duplex(1);
+        let mut socket = WebSocketStream::from_raw_socket(
+            writer,
+            tokio_tungstenite::tungstenite::protocol::Role::Client,
+            None,
+        )
+        .await;
+        let error = send_message(&mut socket, Message::Binary(vec![0; 960].into()))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("write timed out"));
+    }
 
     #[test]
     fn preview_switch_hides_only_cloud_interim_results() {

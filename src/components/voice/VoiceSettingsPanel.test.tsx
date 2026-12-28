@@ -310,6 +310,18 @@ describe("VoiceSettingsPanel", () => {
     expect(screen.getByRole("button", { name: "重新导入本地模型" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "导入本地模型" })).not.toBeInTheDocument();
   });
+  it.each(["recording", "ending", "paused"])("locks engine credentials only during active capture or saving (%s)", async phase => {
+    mocks.snapshotGet.mockResolvedValue({ sessionId: "s", phase } as never);
+    renderPanel();
+    const engine = await screen.findByRole("combobox", { name: "语音识别引擎" });
+    for (const control of [engine, screen.getByRole("textbox", { name: "服务地址" }), screen.getByRole("combobox", { name: "密钥配置" })]) {
+      if (phase === "paused") expect(control).toBeEnabled(); else expect(control).toBeDisabled();
+    }
+    if (phase === "paused") expect(screen.getByText(/下一段录音生效/)).toBeInTheDocument();
+    expect(screen.getByText(/关闭实时转写后仍会上传原音补转写/)).toBeInTheDocument();
+    mocks.snapshotGet.mockResolvedValue(null);
+  });
+
 });
 
 it("synchronizes a manual floating-window preference change while settings is open", async () => {

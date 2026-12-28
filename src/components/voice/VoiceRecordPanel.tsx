@@ -367,9 +367,10 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
           录音
         </div>
         <span className="text-caption text-text-muted">
-          {playbackQuery.data.phase === "ended" ? "已保存" : "录制尚未结束"}
+          {playbackQuery.data.phase === "ended" ? playbackQuery.data.captureWarning ? "部分原音已保存" : "已保存" : "录制尚未结束"}
         </span>
       </div>
+      {playbackQuery.data.captureWarning ? <p role="alert" className="mb-2 text-caption text-danger">原音可能不完整：{playbackQuery.data.captureWarning}</p> : null}
       {playbackQuery.isError ? <p role="alert" className="mb-2 text-caption text-danger">录音刷新失败：{String(playbackQuery.error)}</p> : null}
       {recoveryQuery.isError ? <p role="alert" className="mb-2 text-caption text-danger">补转写状态读取失败：{String(recoveryQuery.error)}</p> : null}
       {recoveryQuery.data?.some(gap => gap.status !== "ready") ? (
@@ -378,7 +379,8 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
             <p key={gap.id}>
               {formatTime(gap.startMs)}–{gap.endMs === null ? "录制中" : formatTime(gap.endMs)}：
               {gap.status === "running" ? "正在补转写" : gap.status === "failed" ? "补转写失败" : "等待补转写（实时录音优先）"}
-              {gap.status === "failed" && gap.error ? `：${gap.error}` : ""}
+              {gap.cursorMs > gap.startMs ? `，已补至 ${formatTime(gap.cursorMs)}` : ""}
+              {gap.error && gap.status !== "running" ? `：${gap.error}` : ""}
             </p>
           ))}
           {recoveryQuery.data.some(gap => gap.status === "failed") ? (

@@ -9,5 +9,8 @@ fn main() {
     if let Some(code) = project_mind_alpha_lib::voice::diarization_process::helper_main() {
         std::process::exit(code);
     }
+    if let Some(code) = project_mind_alpha_lib::voice::asr_process::helper_main() {
+        std::process::exit(code);
+    }
     project_mind_alpha_lib::run();
 }

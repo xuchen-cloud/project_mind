@@ -306,9 +306,26 @@ pub enum AudioReceiveError {
 
 pub struct AudioFrameSink {
     sender: tokio::sync::mpsc::Sender<AudioFrame>,
+    ingress_failure: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl AudioFrameSink {
+    /// Recognition is auxiliary: retain a sticky loss signal without blocking raw capture.
+    pub(crate) fn try_push_recognition(&self, frame: AudioFrame) {
+        if let Err(error) = self.try_push(frame) {
+            let reason = match error {
+                AudioIngressError::Backpressure(_) => 1,
+                AudioIngressError::Closed(_) => 2,
+            };
+            let _ = self.ingress_failure.compare_exchange(
+                0,
+                reason,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            );
+        }
+    }
+
     pub fn try_push(&self, frame: AudioFrame) -> Result<(), AudioIngressError> {
         self.sender.try_send(frame).map_err(|error| match error {
             tokio::sync::mpsc::error::TrySendError::Full(frame) => {
@@ -373,9 +390,26 @@ pub(crate) fn bounded_activity_frames(
 pub struct AudioFrameStream {
     pub(crate) activity_health: Option<std::sync::Arc<ActivityHealth>>,
     receiver: tokio::sync::mpsc::Receiver<AudioFrame>,
+    ingress_failure: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl AudioFrameStream {
+    pub(crate) fn clear_ingress_failure(&self) {
+        self.ingress_failure
+            .store(0, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn ingress_failure(&self) -> Option<&'static str> {
+        match self
+            .ingress_failure
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            0 => None,
+            1 => Some("recognition audio queue overflow; saved audio retained for recovery"),
+            _ => Some("recognition audio consumer closed; saved audio retained for recovery"),
+        }
+    }
+
     pub fn try_next(&mut self) -> Result<AudioFrame, AudioReceiveError> {
         self.receiver.try_recv().map_err(|error| match error {
             tokio::sync::mpsc::error::TryRecvError::Empty => AudioReceiveError::Empty,
@@ -399,11 +433,16 @@ pub fn bounded_audio_frames(
         return Err(AudioQueueError::ZeroCapacity);
     }
     let (sender, receiver) = tokio::sync::mpsc::channel(capacity);
+    let ingress_failure = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
     Ok((
-        AudioFrameSink { sender },
+        AudioFrameSink {
+            sender,
+            ingress_failure: ingress_failure.clone(),
+        },
         AudioFrameStream {
             receiver,
             activity_health: None,
+            ingress_failure,
         },
     ))
 }
@@ -411,6 +450,41 @@ pub fn bounded_audio_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_sized_recognition_queue_reports_tail_loss_without_affecting_raw() {
+        let (recognition, mut frames) = bounded_audio_frames(256).unwrap();
+        let (raw, mut raw_frames) = bounded_audio_frames(257).unwrap();
+        let mut timeline = SourceTimeline::new(AudioSource::System, 1, 0, 48_000, 2).unwrap();
+        for index in 0..257 {
+            let frame = timeline.stamp(index * 10_000_000, vec![0.1; 960]).unwrap();
+            raw.try_push(frame.clone()).unwrap();
+            recognition.try_push_recognition(frame);
+        }
+        drop(recognition);
+        drop(raw);
+        for _ in 0..256 {
+            frames.try_next().unwrap();
+        }
+        assert_eq!(frames.try_next(), Err(AudioReceiveError::Closed));
+        assert!(frames.ingress_failure().unwrap().contains("overflow"));
+        for _ in 0..257 {
+            raw_frames.try_next().unwrap();
+        }
+        assert!(raw_frames.ingress_failure().is_none());
+        frames.clear_ingress_failure();
+        assert!(frames.ingress_failure().is_none());
+    }
+
+    #[test]
+    fn recognition_closed_consumer_is_observable_without_failing_capture() {
+        let (recognition, frames) = bounded_audio_frames(1).unwrap();
+        let health = recognition.ingress_failure.clone();
+        drop(frames);
+        let mut timeline = SourceTimeline::new(AudioSource::Microphone, 1, 0, 48_000, 1).unwrap();
+        recognition.try_push_recognition(timeline.stamp(0, vec![0.1; 480]).unwrap());
+        assert_eq!(health.load(std::sync::atomic::Ordering::Acquire), 2);
+    }
 
     #[test]
     fn auxiliary_backlog_disables_both_observers_but_preserves_raw_frames() {

@@ -22,6 +22,19 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
     if end_ms <= start_ms || end_ms - start_ms > 30_000 {
         return Err(anyhow!("invalid replay interval"));
     }
+    // All timeline comparisons use 16 kHz output ticks and exact rational
+    // input positions. Floating point is only needed for sample interpolation.
+    let output_start = u128::from(start_ms) * 16;
+    let output_end = u128::from(end_ms) * 16;
+    for chunk in chunks {
+        if chunk.sample_rate == 0 || chunk.channels == 0 {
+            return Err(anyhow!("invalid saved audio format"));
+        }
+        chunk
+            .start_sample
+            .checked_add(chunk.sample_count)
+            .ok_or_else(|| anyhow!("saved audio sample range overflow"))?;
+    }
     let mut mixed = vec![0_f32; ((end_ms - start_ms) * 16) as usize];
     let mut covered = [vec![false; mixed.len()], vec![false; mixed.len()]];
     for (source, name) in ["microphone", "system"].iter().enumerate() {
@@ -32,19 +45,23 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
         if track.is_empty() {
             return Err(anyhow!("saved audio source manifest is missing"));
         }
-        let first = track
+        let first_tick = track
             .iter()
-            .map(|c| c.start_sample as f64 / c.sample_rate as f64)
-            .fold(f64::INFINITY, f64::min);
-        let last = track
+            .map(|c| (u128::from(c.start_sample) * 16_000).div_ceil(u128::from(c.sample_rate)))
+            .min()
+            .unwrap();
+        let last_tick = track
             .iter()
-            .map(|c| (c.start_sample + c.sample_count) as f64 / c.sample_rate as f64)
-            .fold(0.0_f64, f64::max);
+            .map(|c| {
+                (u128::from(c.start_sample + c.sample_count) * 16_000)
+                    .div_ceil(u128::from(c.sample_rate))
+            })
+            .max()
+            .unwrap();
         for (index, value) in covered[source].iter_mut().enumerate() {
-            let time = start_ms as f64 / 1000.0 + index as f64 / 16000.0;
-            // A source's known callback lifetime can begin/end between the two
-            // tracks. Only that exterior is silence; internal missing data fails.
-            *value = time < first || time >= last;
+            let tick = output_start + index as u128;
+            // Only the exterior of a source's known callback lifetime is silence.
+            *value = tick < first_tick || tick >= last_tick;
         }
     }
     for chunk in chunks {
@@ -53,16 +70,16 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
             "system" => 1,
             _ => return Err(anyhow!("unknown saved audio source")),
         };
-        if chunk.sample_rate == 0 || chunk.channels == 0 {
-            return Err(anyhow!("invalid saved audio format"));
-        }
-        let start = start_ms * u64::from(chunk.sample_rate) / 1000;
-        let end = end_ms * u64::from(chunk.sample_rate) / 1000;
-        let first = start.max(chunk.start_sample);
-        let last = end.min(chunk.start_sample + chunk.sample_count);
+        let rate = u128::from(chunk.sample_rate);
+        let start = output_start * rate / 16_000;
+        let end = (output_end * rate).div_ceil(16_000);
+        let first = start.max(u128::from(chunk.start_sample));
+        let last = end.min(u128::from(chunk.start_sample + chunk.sample_count));
         if first >= last {
             continue;
         }
+        let first = first as u64;
+        let last = last as u64;
         let mut file = std::fs::File::open(&chunk.path)?;
         let mut header = [0; 44];
         file.read_exact(&mut header)?;
@@ -99,14 +116,14 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
             })
             .collect();
         for (index, output) in mixed.iter_mut().enumerate() {
-            let position = (start_ms as f64 / 1000.0 + index as f64 / 16000.0)
-                * f64::from(chunk.sample_rate)
-                - first as f64;
-            if position < 0.0 || position >= mono.len() as f64 {
+            let position = (output_start + index as u128) * rate;
+            let first_position = u128::from(first) * 16_000;
+            if position < first_position || position >= u128::from(last) * 16_000 {
                 continue;
             }
-            let left = position as usize;
-            let fraction = (position - left as f64) as f32;
+            let relative = position - first_position;
+            let left = (relative / 16_000) as usize;
+            let fraction = (relative % 16_000) as f32 / 16_000.0;
             let value = mono[left] + (mono[(left + 1).min(mono.len() - 1)] - mono[left]) * fraction;
             if !value.is_finite() {
                 return Err(anyhow!("non-finite saved audio"));
@@ -163,7 +180,7 @@ fn recover_one(workspace: &WorkspaceRuntime, handle: &tauri::AppHandle) -> Resul
     let result = replay(workspace, &gap);
     match result {
         Ok(Some(batch)) => {
-            let (result, changes) = {
+            let committed = {
                 use tauri::Manager;
                 let state = handle.state::<crate::AppState>();
                 let current = lock_mutex(&state.current_workspace);
@@ -188,13 +205,21 @@ fn recover_one(workspace: &WorkspaceRuntime, handle: &tauri::AppHandle) -> Resul
                             batch.local_state.as_ref(),
                         )
                     },
-                )?
+                )
             };
-            if let Some(changes) = changes {
-                crate::committed_changes::publish_to(handle, changes);
+            match committed {
+                Ok((Ok(()), changes)) => {
+                    if let Some(changes) = changes {
+                        crate::committed_changes::publish_to(handle, changes);
+                    }
+                    workspace.kick_voice_minutes();
+                }
+                Ok((Err(error), _)) | Err(error) => lock_mutex(&workspace.db).voice_cloud_release(
+                    &gap,
+                    Some(&error.to_string()),
+                    chrono::Utc::now().timestamp_millis(),
+                )?,
             }
-            result?;
-            workspace.kick_voice_minutes();
         }
         Ok(None) => lock_mutex(&workspace.db).voice_cloud_release(&gap, None, 0)?,
         Err(error)
@@ -449,7 +474,13 @@ fn infer_retained_with_timeout(
     let mut interrupted = false;
     loop {
         interrupted |= interrupt.load(Ordering::Acquire);
-        match answer.recv_timeout(Duration::from_millis(100)) {
+        // The worker owns the inference gate until the child has exited. A timed
+        // out waiter may drop its receiver without releasing that ownership.
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(anyhow!("本地补转写请求超时"));
+        }
+        match answer.recv_timeout(remaining.min(Duration::from_millis(100))) {
             Ok(result) => {
                 if started.elapsed() >= timeout {
                     return Err(anyhow!("本地补转写请求超时"));
@@ -510,6 +541,7 @@ mod tests {
                 },
             )
             .unwrap_err();
+            worker.shutdown_and_wait().unwrap();
             assert!(started.elapsed() >= Duration::from_millis(200));
             assert!(!interrupt.load(Ordering::Acquire));
             if !timeout_case {
@@ -520,8 +552,31 @@ mod tests {
             } else {
                 assert!(error.to_string().contains("超时"));
             }
-            worker.shutdown_and_wait().unwrap();
         }
+    }
+
+    #[test]
+    fn no_native_reply_times_out_while_worker_still_owns_the_request() {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let worker = super::super::local_asr::LocalAsrWorker::for_test(move |_| {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Err(anyhow!("late answer"))
+        });
+        let start = std::time::Instant::now();
+        let result = infer_retained_with_timeout(
+            &worker,
+            super::super::recognition::UtteranceSegment {
+                start_sample: 0,
+                samples: vec![0.25; 480],
+                forced_split: false,
+            },
+            &std::sync::atomic::AtomicBool::new(false),
+            Duration::from_millis(25),
+        );
+        assert!(result.unwrap_err().to_string().contains("超时"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        release.send(()).unwrap();
+        worker.shutdown_and_wait().unwrap();
     }
 
     #[test]
@@ -584,6 +639,108 @@ mod tests {
         let full = run(false);
         assert!(!full.is_empty());
         assert_eq!(full, run(true));
+    }
+
+    fn write_replay_fixture(
+        root: &Path,
+        rate: u32,
+        channels: u16,
+        ranges: &[(u64, u64)],
+    ) -> Vec<SavedChunk> {
+        let mut chunks = Vec::new();
+        for (index, &(start, count)) in ranges.iter().enumerate() {
+            let path = root.join(format!("{rate}-{index}.wav"));
+            let mut bytes = vec![0; 44];
+            bytes[..4].copy_from_slice(b"RIFF");
+            bytes[8..16].copy_from_slice(b"WAVEfmt ");
+            bytes[20..22].copy_from_slice(&3_u16.to_le_bytes());
+            bytes[22..24].copy_from_slice(&channels.to_le_bytes());
+            bytes[24..28].copy_from_slice(&rate.to_le_bytes());
+            bytes[36..40].copy_from_slice(b"data");
+            bytes[40..44].copy_from_slice(&(count as u32 * u32::from(channels) * 4).to_le_bytes());
+            for frame in 0..count {
+                let value = ((start + frame) % 97) as f32 / 1000.0;
+                for _ in 0..channels {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            std::fs::write(&path, bytes).unwrap();
+            for source in ["microphone", "system"] {
+                chunks.push(SavedChunk {
+                    path: path.clone(),
+                    source: source.into(),
+                    start_sample: start,
+                    sample_count: count,
+                    sample_rate: rate,
+                    channels,
+                });
+            }
+        }
+        chunks
+    }
+
+    #[test]
+    fn replay_nonzero_starts_use_exact_sample_positions() {
+        let root = tempfile::tempdir().unwrap();
+        for rate in [48_000, 44_100] {
+            let chunks = write_replay_fixture(root.path(), rate, 2, &[(0, u64::from(rate) * 30)]);
+            assert_eq!(read_mix(&chunks, 570, 571).unwrap().len(), 16);
+            for start_ms in (0..30_000).step_by(30) {
+                let mixed = read_mix(&chunks, start_ms, start_ms + 30)
+                    .unwrap_or_else(|error| panic!("{rate} Hz at {start_ms} ms: {error}"));
+                assert_eq!(mixed.len(), 480);
+                for (index, actual) in mixed.iter().enumerate() {
+                    let numerator = (u128::from(start_ms) * 16 + index as u128) * u128::from(rate);
+                    let left = numerator / 16_000;
+                    let fraction = (numerator % 16_000) as f32 / 16_000.0;
+                    let a = (left % 97) as f32 / 1000.0;
+                    let b = ((left + 1) % 97) as f32 / 1000.0;
+                    assert!((actual - 2.0 * (a + (b - a) * fraction)).abs() < 0.00001);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn replay_exact_positions_preserve_chunk_boundaries_and_real_gaps() {
+        let root = tempfile::tempdir().unwrap();
+        for (rate, boundary) in [(48_000, 27_360), (44_100, 25_137)] {
+            let chunks = write_replay_fixture(
+                root.path(),
+                rate,
+                2,
+                &[(0, boundary), (boundary, u64::from(rate) - boundary)],
+            );
+            let mixed = read_mix(&chunks, 570, 600).unwrap();
+            assert_eq!(mixed.len(), 480);
+            let numerator = 570_u64 * u64::from(rate);
+            let first = numerator / 1000;
+            assert!((mixed[0] - 2.0 * (first % 97) as f32 / 1000.0).abs() < 0.00001);
+            let gap = write_replay_fixture(
+                root.path(),
+                rate,
+                2,
+                &[
+                    (0, boundary),
+                    (boundary + 10, u64::from(rate) - boundary - 10),
+                ],
+            );
+            assert!(read_mix(&gap, 560, 600)
+                .unwrap_err()
+                .to_string()
+                .contains("uncovered"));
+            assert!(read_mix(&chunks[..1], 570, 600).is_err());
+        }
+    }
+
+    #[test]
+    fn replay_source_lifetime_exterior_is_silent() {
+        let root = tempfile::tempdir().unwrap();
+        let chunks = write_replay_fixture(root.path(), 44_100, 2, &[(4_411, 4_410)]);
+        let mixed = read_mix(&chunks, 0, 300).unwrap();
+        assert!(mixed[..1600].iter().all(|value| *value == 0.0));
+        assert!(mixed[3201..].iter().all(|value| *value == 0.0));
+        assert!(mixed[1601..3200].iter().any(|value| *value != 0.0));
     }
 
     #[test]

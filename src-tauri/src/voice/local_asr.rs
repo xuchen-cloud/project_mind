@@ -34,13 +34,23 @@ impl LocalAsrWorker {
         if !model_package::status(cache_root).ready {
             return Err(anyhow!("SenseVoice model package is not verified"));
         }
-        let directory = model_package::package_directory(cache_root);
+        let cache_root = cache_root.to_path_buf();
         let (sender, receiver) = mpsc::sync_channel::<Work>(MAX_BACKLOG);
         let (loaded_sender, loaded_receiver) = mpsc::sync_channel(1);
         let join = thread::Builder::new()
             .name("voice-local-asr".into())
             .spawn(move || {
-                let recognizer = create_recognizer(&directory);
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let _ = loaded_sender.send(Err(error.to_string()));
+                        return;
+                    }
+                };
+                let recognizer = runtime.block_on(super::asr_process::Process::start(&cache_root));
                 let ready = recognizer.is_ok();
                 let _ = loaded_sender.send(
                     recognizer
@@ -51,7 +61,7 @@ impl LocalAsrWorker {
                 if !ready {
                     return;
                 }
-                let recognizer = recognizer.expect("checked above");
+                let mut recognizer = recognizer.expect("checked above");
                 while let Ok(work) = receiver.recv() {
                     let _ownership = INFERENCE_GATE
                         .lock()
@@ -61,7 +71,23 @@ impl LocalAsrWorker {
                     }) {
                         continue;
                     }
-                    let _ = work.answer.send(recognize(&recognizer, work.segment));
+                    // After a fatal exchange, only a new live generation may start
+                    // another child. Never retry or republish the failed utterance.
+                    if recognizer.failed() && work.control.is_some() {
+                        match runtime.block_on(super::asr_process::Process::start(&cache_root)) {
+                            Ok(new) => recognizer = new,
+                            Err(error) => {
+                                let _ = work.answer.send(Err(error));
+                                continue;
+                            }
+                        }
+                    }
+                    let _ = work
+                        .answer
+                        .send(runtime.block_on(recognizer.recognize(work.segment)));
+                }
+                if let Err(error) = runtime.block_on(recognizer.stop()) {
+                    eprintln!("SenseVoice helper cleanup: {error:#}");
                 }
             })?;
         loaded_receiver.recv()?.map_err(|error| anyhow!(error))?;
@@ -156,7 +182,7 @@ impl Drop for LocalAsrWorker {
     }
 }
 
-fn create_recognizer(directory: &Path) -> Result<OfflineRecognizer> {
+pub(super) fn create_recognizer(directory: &Path) -> Result<OfflineRecognizer> {
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
         model: Some(
@@ -174,7 +200,10 @@ fn create_recognizer(directory: &Path) -> Result<OfflineRecognizer> {
     OfflineRecognizer::create(&config).ok_or_else(|| anyhow!("SenseVoice model failed to load"))
 }
 
-fn recognize(recognizer: &OfflineRecognizer, segment: UtteranceSegment) -> Result<LocalAsrResult> {
+pub(super) fn recognize(
+    recognizer: &OfflineRecognizer,
+    segment: UtteranceSegment,
+) -> Result<LocalAsrResult> {
     let end_sample = segment.end_sample();
     let forced_split = segment.forced_split;
     let stream = recognizer.create_stream();
@@ -269,7 +298,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "requires the verified external SenseVoice package; set PROJECT_MIND_TEST_MODEL_DIR"]
+    #[ignore = "requires the verified external SenseVoice package; set PROJECT_MIND_TEST_MODEL_DIR and PROJECT_MIND_TEST_ASR_HELPER_BIN"]
     fn recognizes_official_chinese_fixture_in_the_product_worker() {
         let source = std::path::PathBuf::from(
             std::env::var("PROJECT_MIND_TEST_MODEL_DIR").expect("model directory"),

@@ -36,6 +36,7 @@ pub enum RecognitionUpdate {
     CloudConnected { start_ms: u64 },
     CloudGap(String),
     CloudComplete,
+    LiveSwitch,
     LiveDegraded,
     Covered { end_ms: u64 },
 }
@@ -85,6 +86,24 @@ impl LiveLocalHandle {
         preview_enabled: bool,
         live_enabled: bool,
     ) -> Result<Self> {
+        Self::spawn_loading(
+            move || Ok(worker),
+            microphone,
+            system,
+            epoch_offset_ms,
+            preview_enabled,
+            live_enabled,
+        )
+    }
+
+    pub(crate) fn spawn_loading(
+        load: impl FnOnce() -> Result<LocalAsrWorker> + Send + 'static,
+        microphone: AudioFrameStream,
+        system: AudioFrameStream,
+        epoch_offset_ms: u64,
+        preview_enabled: bool,
+        live_enabled: bool,
+    ) -> Result<Self> {
         let (send, results) = mpsc::channel();
         let preview_enabled = Arc::new(AtomicBool::new(preview_enabled));
         let worker_preview = Arc::clone(&preview_enabled);
@@ -97,45 +116,39 @@ impl LiveLocalHandle {
         let join = thread::Builder::new()
             .name("voice-live-local".into())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                let result = runtime.block_on(async {
-                    let mut pipeline =
-                        Pipeline::new(worker, send.clone(), epoch_offset_ms, worker_preview)?;
-                    pipeline.control = worker_control;
-                    pipeline.send_gate = worker_send_gate;
-                    pipeline.degraded = worker_degraded;
+                let result = (|| -> Result<()> {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
                     let mut capture = CaptureReader::new(microphone, system);
-                    let capture_result: Result<()> = async {
-                        loop {
-                            let frame = tokio::select! {
-                                frame = capture.next([pipeline.mixer.microphone.end(), pipeline.mixer.system.end()]) => frame,
-                                _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {
-                                    if let Err(error) = pipeline.poll() { pipeline.degrade(error)?; }
-                                    continue;
-                                }
+                    let mut position = [0, 0];
+                    if !live_enabled {
+                        send.send(Ok(RecognitionUpdate::LiveSwitch)).ok();
+                        // An audio-only interval must not start a native helper.
+                        while worker_control.load(Ordering::SeqCst) & 1 == 0 {
+                            let Some(frame) = runtime.block_on(capture.next(position)) else {
+                                return Ok(());
                             };
-                            match frame {
-                                Some(frame) => if let Err(error) = pipeline.feed(frame) {
-                                    pipeline.degrade(error)?;
-                                    pipeline.mixer = Mixer::new_at(pipeline.mixer.microphone.end().max(pipeline.mixer.system.end()));
-                                },
-                                None => break,
-                            }
-                        }
-                        Ok(())
-                    }.await;
-                    match capture_result {
-                        Ok(()) => pipeline.finish(),
-                        Err(error) => {
-                            pipeline.degrade(error)?;
-                            pipeline.finish_accepted()
+                            let track = usize::from(frame.source == AudioSource::System);
+                            position[track] = frame.media_position_ns().saturating_mul(RATE)
+                                / 1_000_000_000
+                                + frame.samples.len() as u64 * RATE
+                                    / u64::from(frame.channels)
+                                    / u64::from(frame.sample_rate);
                         }
                     }
-                });
+                    let mut pipeline =
+                        Pipeline::new(load()?, send.clone(), epoch_offset_ms, worker_preview)?;
+                    pipeline.control = worker_control;
+                    pipeline.send_gate = worker_send_gate;
+                    pipeline.degraded = worker_degraded.clone();
+                    pipeline.mixer = Mixer::new_at(position[0].min(position[1]));
+                    runtime.block_on(pipeline.consume(capture))
+                })();
                 if let Err(error) = &result {
-                    let _ = send.send(Err(anyhow!(error.to_string())));
+                    worker_degraded.store(true, Ordering::SeqCst);
+                    let _ = send.send(Err(anyhow!("{error:#}")));
+                    let _ = send.send(Ok(RecognitionUpdate::LiveDegraded));
                 }
                 result
             })?;
@@ -148,6 +161,12 @@ impl LiveLocalHandle {
             join: Some(join),
             preview_enabled,
         })
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.join
+            .as_ref()
+            .is_some_and(|thread| thread.is_finished())
     }
 
     pub fn degraded(&self) -> bool {
@@ -183,6 +202,23 @@ impl LiveLocalHandle {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn queued_for_test(updates: Vec<RecognitionUpdate>) -> Self {
+        let (send, results) = mpsc::channel();
+        for update in updates {
+            send.send(Ok(update)).unwrap();
+        }
+        Self {
+            results,
+            join: None,
+            control: Arc::new(AtomicU64::new(5)),
+            send_gate: Arc::default(),
+            retained: Default::default(),
+            degraded: Arc::default(),
+            preview_enabled: Arc::default(),
+        }
+    }
+
     pub fn set_live_enabled(&self, enabled: bool) {
         let _gate = self
             .send_gate
@@ -199,7 +235,12 @@ impl LiveLocalHandle {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         for result in self.results.try_iter() {
-            if matches!(result, Ok(RecognitionUpdate::Final(_)) | Err(_)) {
+            // A subsequent final must never advance an unsealed, earlier gap.
+            // Manual control supersedes only transient captions and suppression.
+            if !matches!(
+                result,
+                Ok(RecognitionUpdate::Partial(_) | RecognitionUpdate::LiveDegraded)
+            ) {
                 retained.push_back(result);
             }
         }
@@ -216,11 +257,7 @@ impl LiveLocalHandle {
         while let Some(result) = self.try_result() {
             results.push(result);
         }
-        if let Some(join) = self.join.take() {
-            thread::spawn(move || {
-                let _ = join.join();
-            });
-        }
+        drop(self.join.take());
         results
     }
 
@@ -242,7 +279,10 @@ impl LiveLocalHandle {
 
     pub fn finish(mut self) -> Vec<Result<RecognitionUpdate>> {
         let joined = self.join.take().expect("joined once").join();
-        let mut results: Vec<_> = self.results.try_iter().collect();
+        let mut results = Vec::new();
+        while let Some(result) = self.try_result() {
+            results.push(result);
+        }
         if joined.is_err() {
             results.push(Err(anyhow!("local recognition thread panicked")));
         }
@@ -501,6 +541,26 @@ impl Pipeline {
         })
     }
 
+    async fn consume(mut self, mut capture: CaptureReader) -> Result<()> {
+        loop {
+            let ends = [self.mixer.microphone.end(), self.mixer.system.end()];
+            let frame = tokio::select! {
+                frame = capture.next(ends) => frame,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {
+                    if let Err(error) = self.poll() { self.degrade(error)?; }
+                    continue;
+                }
+            };
+            let Some(frame) = frame else { break };
+            let frame_start = frame.media_position_ns().saturating_mul(RATE) / 1_000_000_000;
+            if let Err(error) = self.feed(frame) {
+                self.degrade(error)?;
+                self.mixer = Mixer::new_at(frame_start.max(ends[0]).max(ends[1]));
+            }
+        }
+        self.finish()
+    }
+
     fn feed(&mut self, frame: AudioFrame) -> Result<()> {
         self.poll()?;
         for (start_sample, samples) in self.mixer.push(frame)? {
@@ -641,7 +701,10 @@ impl Pipeline {
             self.assembler = SentenceAssembler::new();
             self.segmenter = UtteranceSegmenter::new(RATE as u32, SegmenterConfig::default())
                 .map_err(|error| anyhow!("invalid VAD segmenter: {error:?}"))?;
-            self.vad = SpeechDetector::new()?;
+            // Avoid opening a native detector under the publication lock on failure.
+            if generation & 1 == 1 {
+                self.vad = SpeechDetector::new()?;
+            }
             self.pending_finals.clear();
             self.pending_preview = None;
             self.preview_generation += 1;
@@ -649,11 +712,7 @@ impl Pipeline {
             self.last_preview_sample = None;
             self.generation = generation;
             self.connected_pending = generation & 1 == 1;
-            self.results
-                .send(Ok(RecognitionUpdate::CloudGap(
-                    "实时转写发生切换，音频保留用于补转写".into(),
-                )))
-                .ok();
+            self.results.send(Ok(RecognitionUpdate::LiveSwitch)).ok();
             self.results
                 .send(Ok(RecognitionUpdate::Partial(String::new())))
                 .ok();
@@ -874,6 +933,27 @@ mod tests {
     }
 
     #[test]
+    fn disabled_interval_never_starts_a_model() {
+        let (mic, microphone) = super::super::capture::bounded_audio_frames(1).unwrap();
+        let (sys, system) = super::super::capture::bounded_audio_frames(1).unwrap();
+        let handle = LiveLocalHandle::spawn_loading(
+            || panic!("disabled ASR was loaded"),
+            microphone,
+            system,
+            0,
+            true,
+            false,
+        )
+        .unwrap();
+        drop((mic, sys));
+        let results = handle.finish();
+        assert!(matches!(
+            results.as_slice(),
+            [Ok(RecognitionUpdate::LiveSwitch)]
+        ));
+    }
+
+    #[test]
     fn failed_final_disables_later_finals_so_acknowledgement_cannot_skip_failed_audio() {
         let (release, wait) = mpsc::channel();
         let (started, starts) = mpsc::channel();
@@ -912,7 +992,7 @@ mod tests {
         assert!(updates.iter().any(|update| matches!(update, Err(error) if error.to_string().contains("real inference failure"))));
         assert!(updates
             .iter()
-            .any(|update| matches!(update, Ok(RecognitionUpdate::CloudGap(_)))));
+            .any(|update| matches!(update, Ok(RecognitionUpdate::LiveSwitch))));
         assert!(updates
             .iter()
             .any(|update| matches!(update, Ok(RecognitionUpdate::LiveDegraded))));
@@ -933,7 +1013,7 @@ mod tests {
         let updates = receive.try_iter().map(Result::unwrap).collect::<Vec<_>>();
         assert!(matches!(
             updates.first(),
-            Some(RecognitionUpdate::CloudGap(_))
+            Some(RecognitionUpdate::LiveSwitch)
         ));
         assert!(updates
             .iter()
@@ -1134,7 +1214,7 @@ mod tests {
         let updates = results.try_iter().map(Result::unwrap).collect::<Vec<_>>();
         assert!(updates
             .iter()
-            .any(|update| matches!(update, RecognitionUpdate::CloudGap(_))));
+            .any(|update| matches!(update, RecognitionUpdate::LiveSwitch)));
         assert!(updates
             .iter()
             .any(|update| matches!(update, RecognitionUpdate::LiveDegraded)));
