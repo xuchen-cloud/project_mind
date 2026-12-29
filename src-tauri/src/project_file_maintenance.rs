@@ -104,8 +104,11 @@ impl Pending {
         Some(path)
     }
 
-    fn record_event(&mut self, root: &Path, event: &Event) -> bool {
-        if !business_event(root, event) { return false; }
+    // Return the actual changed paths separately from the UI hints, which
+    // include all ancestors and accumulate until the next notification.
+    fn record_event(&mut self, root: &Path, event: &Event) -> Option<HashSet<String>> {
+        if !business_event(root, event) { return None; }
+        let mut changed = HashSet::new();
         self.dirty = true;
         self.directory_dirty = true;
         if event.need_rescan() || event.paths.is_empty() {
@@ -128,6 +131,7 @@ impl Pending {
                     self.full_scan = true; self.directory_full_scope = true; break;
                 }
                 if !self.directory_full_scope {
+                    changed.insert(relative.clone());
                     let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
                     // A document can make every formerly empty ancestor
                     // visible, or remove the last document from that branch.
@@ -146,7 +150,9 @@ impl Pending {
                     {
                         self.directory_paths.insert(relative.clone());
                     }
-                    if self.directory_paths.len() > 256 { self.directory_full_scope = true; }
+                    if self.directory_paths.len() > 256 || changed.len() > 256 {
+                        self.directory_full_scope = true;
+                    }
                 }
                 if !self.full_scan {
                     // Discovery coalesces subtrees independently from the UI's
@@ -168,9 +174,18 @@ impl Pending {
         }
         if self.full_scan { self.paths.clear(); }
         if self.directory_full_scope { self.directory_paths.clear(); }
-        true
+        Some(changed)
     }
 }
+
+#[cfg(test)]
+pub(crate) fn event_paths_for_test(root: &Path, event: &Event) -> HashSet<String> {
+    let mut pending = Pending::default();
+    let paths = pending.record_event(root, event).unwrap();
+    assert!(!pending.directory_full_scope);
+    paths
+}
+
 fn merge_directory_notice(
     notices: &mut HashMap<Option<i64>, Option<HashSet<String>>>,
     scope: Option<i64>, paths: Option<HashSet<String>>,
@@ -460,7 +475,7 @@ impl Driver {
                 let mut watcher =
                     notify::recommended_watcher(move |event: notify::Result<Event>| {
                         let mut pending = pending.lock().unwrap();
-                        let changed = match event {
+                        let changed_paths = match event {
                             Ok(event) => {
                                 let changed = pending.record_event(&callback_root, &event);
                                 #[cfg(target_os = "macos")]
@@ -470,15 +485,15 @@ impl Driver {
                                 #[cfg(not(target_os = "macos"))]
                                 let invalidated = root_event_invalidates_watch(&callback_root, &event);
                                 pending.invalidated |= invalidated;
-                                changed || pending.invalidated
+                                changed
                             }
                             Err(error) => {
                                 pending.error = Some(error.to_string());
                                 pending.invalidated = true;
-                                true
+                                None
                             }
                         };
-                        if changed {
+                        if changed_paths.is_some() || pending.invalidated {
                             if pending.invalidated {
                                 pending.directory_dirty = true;
                                 pending.directory_full_scope = true;
@@ -489,7 +504,7 @@ impl Driver {
                                 if pending.invalidated || pending.directory_full_scope {
                                     None
                                 } else {
-                                    Some(&pending.directory_paths)
+                                    changed_paths.as_ref()
                                 },
                                 pending.invalidated,
                             );
@@ -1090,7 +1105,7 @@ mod tests {
         progress.watcher = None;
         fs::write(&path, b"part").unwrap();
         let event = Event::new(EventKind::Create(notify::event::CreateKind::File)).add_path(path.clone());
-        assert!(progress.pending.lock().unwrap().record_event(root, &event));
+        assert!(progress.pending.lock().unwrap().record_event(root, &event).is_some());
         let page = || store.current.lock().unwrap().1
             .project_page_get(crate::models::ProjectIdInput { project_id: project })
             .unwrap().project_documents;
@@ -1114,8 +1129,8 @@ mod tests {
         std::fs::create_dir(root.path().join("copied")).unwrap();
         let mut pending = Pending::default();
         let event = Event::new(EventKind::Create(CreateKind::File)).add_path(root.path().join("copied/new.txt"));
-        assert!(pending.record_event(root.path(), &event));
-        assert!(pending.record_event(root.path(), &event));
+        assert!(pending.record_event(root.path(), &event).is_some());
+        assert!(pending.record_event(root.path(), &event).is_some());
         assert!(!pending.full_scan);
         assert!(pending.directory_dirty, "empty directory changes must invalidate the UI too");
         assert_eq!(pending.paths.len(), 1);
@@ -1531,7 +1546,7 @@ mod tests {
             root.path(),
             &Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
                 .add_path(document)
-        ));
+        ).is_some());
         assert_eq!(
             pending.directory_paths,
             HashSet::from(["".into(), "a".into(), "a/nested".into()])
@@ -1542,7 +1557,7 @@ mod tests {
         let rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(old)
             .add_path(new);
-        assert!(pending.record_event(root.path(), &rename));
+        assert!(pending.record_event(root.path(), &rename).is_some());
         assert!(pending.directory_paths.contains("renamed"));
         assert!(pending.directory_paths.contains("a"));
     }
