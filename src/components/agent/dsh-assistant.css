@@ -49,8 +49,11 @@
   --dsw-alias-state-business-primary: var(--color-accent);
   --dsw-alias-border-l2: var(--color-border);
   --dsw-alias-border-l3: var(--color-border-strong);
+  --dsw-alias-border-l4: var(--color-border-strong);
   --dsw-alias-settings-card-fill: var(--background);
   --dsw-alias-settings-card-stroke: var(--color-border);
+  --dsw-alias-button-tool-bar-fill: var(--secondary);
+  --dsw-alias-button-tool-bar-hover: color-mix(in srgb, var(--secondary) 92%, var(--foreground));
   --dsw-alias-button-primary-fill: var(--primary);
   --dsw-alias-button-primary-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
   --dsw-alias-label-primary-foreground: var(--primary-foreground);

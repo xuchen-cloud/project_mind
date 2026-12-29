@@ -9,7 +9,7 @@ import { desktopApi } from "../../services/desktopApi";
 import { projectMindApi } from "../../services/projectMindApi";
 import { voiceApi } from "../../services/voiceApi";
 import { useFeedbackStore } from "../../state/feedback-store";
-import { Button, SectionHeader, TextField } from "../../ui/components";
+import { Button, RangeInput, SectionHeader, TextField } from "../../ui/components";
 
 import { useSettingsDraft } from "../settings/useSettingsDraft";
 
@@ -317,7 +317,7 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
       <details className="settings-disclosure"><summary>字幕与识别偏好</summary><div className="settings-block">
       <label className="grid gap-1.5 text-body text-text">
         <span className="font-medium">字幕行数</span>
-        <input type="range" min={2} max={8} value={settings.captionLines} onChange={(event) => setSettings((current) => ({ ...current, captionLines: Number(event.target.value) }))} />
+        <RangeInput min={2} max={8} value={settings.captionLines} onChange={(event) => setSettings((current) => ({ ...current, captionLines: Number(event.target.value) }))} />
         <span className="text-text-muted">{settings.captionLines} 行</span>
       </label>
 

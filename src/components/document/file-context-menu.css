@@ -11,4 +11,3 @@
   font-size: var(--type-label-size);
   line-height: var(--type-label-line);
 }
-.mind-modern .file-context-menu__panel .context-menu__item { border-radius: var(--radius-6); }

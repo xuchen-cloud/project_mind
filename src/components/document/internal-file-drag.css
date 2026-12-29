@@ -10,3 +10,35 @@
 .internal-file-drag__destinations { position: absolute; inset-inline: 8px; bottom: 8px; z-index: 5; pointer-events: none; }
 [data-internal-file-dragging] .internal-file-drag__destinations { pointer-events: auto; }
 [data-internal-file-dragging] .internal-file-drag__destinations > div { background: var(--color-bg); }
+
+/* The in-row destination must fit inside a directory row without covering its neighbours. */
+.mind-modern [data-internal-file-dragging] :is([data-file-internal-target], [data-file-internal-choose]) {
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-6);
+  color: var(--foreground);
+  text-align: center;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.mind-modern [data-internal-file-dragging] [data-file-selection-key] [data-file-internal-target] {
+  inset-inline-end: var(--space-4);
+  padding: var(--space-2) var(--space-6);
+  white-space: nowrap;
+}
+.mind-modern [data-internal-file-dragging] .internal-file-drag__destinations {
+  display: grid;
+  gap: var(--space-4);
+}
+.mind-modern [data-internal-file-dragging] :is([data-file-internal-target], [data-file-internal-choose])[data-internal-file-over] {
+  border-style: solid;
+  border-color: var(--ring);
+  background: var(--color-bg-active);
+  color: var(--color-accent);
+  outline: none;
+}
+.mind-modern .internal-file-drag__hint {
+  border-radius: var(--radius-8);
+  box-shadow: var(--shadow-md);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}

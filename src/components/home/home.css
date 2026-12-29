@@ -227,40 +227,6 @@
   white-space:nowrap;
   background:var(--home-surface)}
 
-.home-quick-note__append {
-  position:absolute;
-  right:12px;
-  bottom:56px;
-  width:290px;
-  z-index:8;
-  background:var(--home-surface);
-  border:1px solid var(--home-line);
-  border-radius:8px;
-  padding:12px;
-  box-shadow:0 8px 30px var(--home-shadow-popup)}
-.home-quick-note__append label {
-  font-size:var(--type-label-size);line-height:var(--type-label-line);
-  font-weight:var(--weight-medium)}
-.home-quick-note__append input {
-  display:block;
-  margin:10px 0;
-  width:100%;
-  border:1px solid var(--home-line);
-  border-radius:6px;
-  padding:7px;
-  font-weight:var(--weight-regular)}
-.home-quick-note__append-list {
-  max-height:240px;
-  overflow:auto}
-.home-quick-note__append-list button {
-  display:block;
-  text-align:left;
-  padding:9px;
-  width:100%;
-  border-radius:5px}
-.home-quick-note__append-list button:hover {
-  background:var(--home-hover)}
-
 .home-quick-note--expanded {
   position:fixed;
   inset:0;

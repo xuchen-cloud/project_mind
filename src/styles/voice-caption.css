@@ -222,3 +222,10 @@ body,
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
+
+.mind-modern .voice-caption-shell .voice-caption-header-actions button,
+.mind-modern .voice-caption-shell .voice-caption-controls button {
+  font-family: var(--font-ui);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}

@@ -1,0 +1,48 @@
+/* WebKit's native slider ignores accent-color; keep its native input semantics
+   while using the same compact theme as adjacent controls. Forced colors keep
+   the platform slider so its high-contrast palette remains authoritative. */
+@media (forced-colors: none) {
+  .mind-modern [data-slot="range-input"] {
+    appearance: none;
+    height: var(--control-sm);
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .mind-modern [data-slot="range-input"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: var(--radius-4);
+    background: linear-gradient(to right, var(--color-accent) var(--range-progress), var(--color-border-strong) var(--range-progress));
+  }
+
+  .mind-modern [data-slot="range-input"]::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-accent);
+  }
+
+  .mind-modern [data-slot="range-input"]::-moz-range-track {
+    height: 4px;
+    border-radius: var(--radius-4);
+    background: var(--color-border-strong);
+  }
+
+  .mind-modern [data-slot="range-input"]::-moz-range-progress {
+    height: 4px;
+    border-radius: var(--radius-4);
+    background: var(--color-accent);
+  }
+
+  .mind-modern [data-slot="range-input"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-accent);
+  }
+}

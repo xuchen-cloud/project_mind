@@ -45,3 +45,33 @@
 @media (prefers-reduced-motion:reduce) {
   .recommendation-panel .recommendation-item { transition:none; }
 }
+
+/* Modern pickers share the app menu scale; classic suggestions keep theirs. */
+.mind-modern .recommendation-panel {
+  min-width: min(160px, calc(100vw - 32px));
+  padding: var(--space-4);
+  border-color: var(--color-border);
+  border-radius: var(--radius-8);
+  background: var(--background);
+  color: var(--color-text-secondary);
+  box-shadow: var(--shadow-md);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.mind-modern .recommendation-panel .recommendation-item {
+  min-height: var(--control-md);
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-6);
+}
+.mind-modern .recommendation-panel .recommendation-item[aria-selected="true"] {
+  background: var(--color-bg-active);
+  color: var(--color-accent);
+}
+.mind-modern .recommendation-row { gap: var(--space-6); }
+.mind-modern .recommendation-icon { height: var(--type-label-line); }
+.mind-modern .recommendation-icon > svg { width: 14px; height: 14px; }
+.mind-modern .recommendation-subtitle,
+.mind-modern .recommendation-empty {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}

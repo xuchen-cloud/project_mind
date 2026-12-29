@@ -298,7 +298,8 @@ CSS 分别使用 `--duration-fast`、`--duration-standard`、`--duration-deliber
 - 待办主项使用受控 Checkbox，保留 20 × 24 px 热区与 16 × 16 px 可视方框，高对比度描边和蓝色选中态。状态提交仍走现有待办业务回调；经典版保持原入口。
 - 新版 `IconButton`、`ToolbarButton` 有 `title` 时使用官方 Tooltip，悬停与键盘聚焦均可读，Escape 关闭；经典版保留系统原生提示。无文字操作必须有可访问名称。
 - `Dialog`、`ActionContextMenu` 保留经过验证的嵌套 Portal、焦点恢复、退出动画和滚动控制，壳层统一使用 shadcn token、文字层级、边框、状态和焦点。不能为换肤替换或重置业务控制器。
-- 原生 checkbox/radio/range/select 共用强调色及输入焦点 token；保留原生语义，排除 DSH、Office/网页及编辑内容。鼠标点击不额外显示键盘焦点环。
+- 原生 checkbox/radio/range/select 共用强调色及输入焦点 token，保留原生语义。录音进度、字幕行数和封面定位复用 `RangeInput`。新版使用 28 px 操作区、4 px 轨道和 14 px 滑块，强制色模式交由系统绘制。排除 DSH、Office/网页及编辑内容。鼠标点击不额外显示键盘焦点环。
+- 新版普通弹窗和封面弹窗共用 `--color-overlay`，标题 18 px。全局搜索沿用自己的背景遮罩。轻浮层使用主题适配的 `--shadow-md`，深色主题避免从浅色前景混出发光边缘。
 - shadcn 的 `background`、`foreground`、`primary`、`secondary`、`muted`、`input`、`ring` 等语义变量映射到产品 token，不维护独立色盘。跨页组件和 Portal 继承根主题。
 
 ### 6.1 `SurfaceCard`
@@ -377,6 +378,7 @@ CSS 分别使用 `--duration-fast`、`--duration-standard`、`--duration-deliber
 ### 7.1 首页连续性
 
 - QuickNote 与 Record 同页展示，不提供视图切换按钮。
+- 速记的拆分按钮主操作保存为新记录，次操作直接打开「追加到记录」选择器。打开时重置检索并聚焦搜索框，候选列表复用滚动边缘遮罩。展开速记中按 Escape 先关闭选择器，保留草稿和展开状态。
 - 标题、封面和 QuickNote 的滚动关系由同一进度驱动；吸顶时使用平移与缩放连续过渡。
 - 列表新增、删除、完成和筛选使用共享布局动画，避免后续内容瞬移。
 
@@ -469,7 +471,7 @@ Tag、Internal Reference 与 Contact Mention 在 Todo 和 RichEditor 中使用�
 `context-menu__item`，禁止各业务另写一套字号、行距和阴影。
 
 - 面板：主题背景色、8px 圆角、细边框、`--shadow-md`、4px 内边距。
-- 操作行：12px / 400，18px 行高，7px × 9px 内边距，5px 圆角；14px 图标与文字间距 8px。
+- 新版操作行与设置选项、编辑器候选项共用 13/20 px 字号和行高、6 × 8 px 内边距、6 px 圆角，常规行最小高度为 32 px。时间、快捷键和提示用 12/18 px。经典版操作行保留 12/18 px、7 × 9 px 内边距和 5 px 圆角。图标 14 px，与文字间距 8 px。
 - 普通项用次级文字色，悬浮和键盘焦点用浅灰底；危险项以 `data-tone="danger"` 标记红色文字，默认无红色底板。
 - 保留轻微缩放淡入和 reduced-motion 支持；点击外部、Escape 关闭。
 - 宽度按内容固定：短标签菜单 140px，通用菜单 176px，带标签编辑的文件菜单 240px，AI 输入面板 256px；展开标签不得撑宽面板。
