@@ -5,6 +5,9 @@ use anyhow::{anyhow, ensure, Result};
 use sherpa_onnx::{VadModelConfig, VoiceActivityDetector};
 use std::collections::VecDeque;
 
+mod level;
+pub(crate) use level::{AdaptiveLevel, HISTORY_MS};
+
 #[derive(Debug)]
 pub struct TranscriptSegment {
     pub id: String,
@@ -154,6 +157,7 @@ pub(crate) struct LocalSegmenter {
     end: u64,
     buffered: VecDeque<f32>,
     continuation: Option<u64>,
+    pub(super) levels: AdaptiveLevel,
 }
 
 impl LocalSegmenter {
@@ -169,6 +173,7 @@ impl LocalSegmenter {
             end: 0,
             buffered: VecDeque::new(),
             continuation: None,
+            levels: AdaptiveLevel::default(),
         })
     }
 
@@ -216,11 +221,17 @@ impl LocalSegmenter {
                 start < end && end <= self.end && end > base,
                 "invalid Silero range"
             );
-            let start = if self
+            let continued = self
                 .continuation
                 .take()
-                .is_some_and(|cut| start <= cut + PADDING)
-            {
+                .is_some_and(|cut| start <= cut + PADDING);
+            let core_start = start.max(base);
+            let core = &self.buffered.make_contiguous()
+                [(core_start - base) as usize..(end - base) as usize];
+            let accepted = self
+                .levels
+                .accept(core_start, end, core, detection.forced || continued);
+            let start = if continued {
                 base
             } else {
                 start.saturating_sub(PADDING).max(base)
@@ -230,6 +241,12 @@ impl LocalSegmenter {
             } else {
                 (end + PADDING).min(self.end)
             };
+            // Advance coverage even for deliberately skipped speech. It must
+            // not be decoded again when the saved audio is replayed.
+            if !accepted {
+                self.buffered.drain(..(end - base) as usize);
+                return Ok(None);
+            }
             let samples = self
                 .buffered
                 .range((start - base) as usize..(end - base) as usize)
@@ -250,8 +267,13 @@ impl LocalSegmenter {
             }));
         }
         if !detection.active && self.buffered.len() > LOOKBACK as usize {
-            self.buffered
-                .drain(..self.buffered.len() - LOOKBACK as usize);
+            let expired = self.buffered.len() - LOOKBACK as usize;
+            let (front, back) = self.buffered.as_slices();
+            self.levels
+                .observe_silence(&front[..expired.min(front.len())]);
+            self.levels
+                .observe_silence(&back[..expired.saturating_sub(front.len())]);
+            self.buffered.drain(..expired);
         }
         ensure!(
             self.buffered.len() <= (MAX_CONTINUOUS + 2 * RATE) as usize,
@@ -332,6 +354,44 @@ mod tests {
         }
         let tail = segment(&wave.samples()[..73501]);
         assert_eq!(tail.last().unwrap().end_sample(), 73501);
+    }
+
+    #[test]
+    #[ignore = "requires official test_wavs/zh.wav under PROJECT_MIND_TEST_MODEL_DIR"]
+    fn official_adaptive_level_keeps_quiet_speakers_and_rejects_isolated_background() {
+        let source =
+            std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());
+        let wave =
+            sherpa_onnx::Wave::read(source.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
+        let phrase = wave.samples();
+        let run = |gains: &[f32], gap: usize| {
+            let mut vad = LocalSegmenter::new().unwrap();
+            let mut pcm = Vec::new();
+            for &gain in gains {
+                if !pcm.is_empty() {
+                    pcm.extend(std::iter::repeat_n(0., gap));
+                }
+                pcm.extend(phrase.iter().map(|x| x * gain));
+            }
+            let mut kept = Vec::new();
+            for (i, frame) in pcm.chunks(480).enumerate() {
+                kept.extend(vad.push(i as u64 * 480, frame).unwrap());
+            }
+            kept.extend(vad.flush().unwrap());
+            kept.into_iter()
+                .map(|s| {
+                    assert_eq!(
+                        s.samples,
+                        pcm[s.start_sample as usize..s.end_sample() as usize]
+                    );
+                    s.start_sample as usize / (phrase.len() + gap)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(&[1., 0.01, 1., 0.01], 16000), [0, 2]);
+        assert_eq!(run(&[0.01, 0.01, 1.], 16000), [0, 1, 2]);
+        assert_eq!(run(&[1., 0.1, 0.05, 0.025], 16000), [0, 1, 2, 3]);
+        assert_eq!(run(&[1., 0.01], 20 * 16000), [0, 1]);
     }
 
     #[test]
