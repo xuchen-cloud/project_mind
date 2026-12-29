@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -50,17 +50,41 @@ impl DirectoryScope {
         }
     }
 }
+enum DirectoryContents {
+    Membership(bool),
+    Listing(Vec<DirectoryEntry>),
+}
 struct CachedDirectory {
     stamp: FileStamp,
-    entries: Vec<DirectoryEntry>,
+    contents: DirectoryContents,
 }
 #[derive(Default)]
 struct ScopeListings {
     watched: bool,
     revision: u64,
-    branches: HashMap<String, CachedDirectory>,
-    #[cfg(test)]
-    enumerations: usize,
+    branches: BTreeMap<String, CachedDirectory>,
+}
+impl ScopeListings {
+    // An event changes the membership of its ancestors. Only the event path
+    // itself can retire a subtree, never an ancestor added for UI refresh.
+    fn invalidate_path(&mut self, path: &str) {
+        self.branches.remove("");
+        for (end, _) in path.match_indices('/') {
+            self.branches.remove(&path[..end]);
+        }
+        self.branches.remove(path);
+        // Search by prefix so even a root file write does not walk the cache.
+        let prefix = format!("{path}/");
+        let descendants: Vec<_> = self
+            .branches
+            .range(prefix.clone()..)
+            .take_while(|(key, _)| key.starts_with(&prefix))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in descendants {
+            self.branches.remove(&key);
+        }
+    }
 }
 #[derive(Default)]
 struct DirectoryCache(Mutex<HashMap<DirectoryScope, ScopeListings>>);
@@ -83,63 +107,83 @@ impl DirectoryCache {
             scope.watched = false;
         }
         if let Some(paths) = paths {
-            // Descendant membership controls whether ancestors are visible.
-            // A folder removal/rename also retires cached descendants.
-            scope.branches.retain(|path, _| {
-                !paths.iter().any(|dirty| {
-                    path.is_empty()
-                        || path == dirty
-                        || (!dirty.is_empty() && path.starts_with(&format!("{dirty}/")))
-                        || (!path.is_empty() && dirty.starts_with(&format!("{path}/")))
-                })
-            });
+            for path in paths {
+                scope.invalidate_path(path);
+            }
         } else {
             scope.branches.clear();
         }
     }
     fn list(&self, key: &DirectoryScope, relative: &str) -> Result<Vec<DirectoryEntry>> {
-        // A single directory stat catches membership changes even before the
-        // native notification arrives. The watcher invalidates ancestors when
-        // descendant membership changes the visible document tree.
         let resolved = resolve(&key.root, relative)?;
         let stamp = FileStamp::from_metadata(&fs::metadata(&resolved.canonical)?);
         let revision = {
-            let mut scopes = self.0.lock().unwrap();
-            let scope = scopes.entry(key.clone()).or_default();
-            if scope.watched {
-                if let Some(cached) = scope
-                    .branches
-                    .get(relative)
-                    .filter(|cached| cached.stamp == stamp)
-                {
-                    let entries = cached.entries.clone();
-                    drop(scopes);
-                    resolved.verify()?;
-                    return Ok(entries);
-                }
-            }
-            #[cfg(test)]
-            {
-                scope.enumerations += 1;
-            }
-            scope.revision
+            let scopes = self.0.lock().unwrap();
+            scopes.get(key).filter(|s| s.watched).map(|s| s.revision)
         };
-        let entries = list(&key.root, relative)?;
+        let mut read = DirectoryRead {
+            cache: self,
+            key,
+            revision,
+            updates: Vec::new(),
+        };
+        if let Some(entries) = read.cached(relative, &stamp, |contents| match contents {
+            DirectoryContents::Listing(entries) => Some(entries.clone()),
+            DirectoryContents::Membership(_) => None,
+        }) {
+            resolved.verify()?;
+            return Ok(entries);
+        }
+        let (entries, complete) = read.list(&resolved, relative)?;
         let after = FileStamp::from_metadata(&fs::metadata(&resolved.canonical)?);
         resolved.verify()?;
-        let mut scopes = self.0.lock().unwrap();
-        let scope = scopes.entry(key.clone()).or_default();
-        // A dirty event during I/O must survive the older read's completion.
-        if scope.watched && scope.revision == revision && stamp == after {
-            scope.branches.insert(
-                relative.to_owned(),
-                CachedDirectory {
-                    stamp,
-                    entries: entries.clone(),
-                },
-            );
+        // Publish the listing and its membership proofs together. An event
+        // during I/O must survive the older read's completion.
+        if stamp == after {
+            let mut scopes = self.0.lock().unwrap();
+            if let Some(scope) = scopes
+                .get_mut(key)
+                .filter(|s| s.watched && Some(s.revision) == revision)
+            {
+                for (path, branch) in read.updates {
+                    scope.branches.insert(path, branch);
+                }
+                if complete {
+                    scope.branches.insert(
+                        relative.to_owned(),
+                        CachedDirectory {
+                            stamp,
+                            contents: DirectoryContents::Listing(entries.clone()),
+                        },
+                    );
+                }
+            }
         }
         Ok(entries)
+    }
+}
+
+struct DirectoryRead<'a> {
+    cache: &'a DirectoryCache,
+    key: &'a DirectoryScope,
+    revision: Option<u64>,
+    updates: Vec<(String, CachedDirectory)>,
+}
+impl DirectoryRead<'_> {
+    fn cached<T>(
+        &self,
+        path: &str,
+        stamp: &FileStamp,
+        select: impl FnOnce(&DirectoryContents) -> Option<T>,
+    ) -> Option<T> {
+        let revision = self.revision?;
+        let scopes = self.cache.0.lock().unwrap();
+        let scope = scopes.get(self.key)?;
+        let branch = scope.branches.get(path)?;
+        if scope.revision != revision || branch.stamp != *stamp {
+            return None;
+        }
+        select(&branch.contents)
     }
 }
 fn directory_cache() -> &'static DirectoryCache {
@@ -253,117 +297,167 @@ impl ResolvedPath {
     }
 }
 
-/// Read only enough descendant entries to prove that a directory leads to a
-/// supported document. Resolve each branch without following symlinks, and use
-/// an explicit stack so deep project folders do not consume the call stack.
-fn contains_project_document(root: &Path, relative: &str) -> Result<bool> {
-    let mut pending = vec![relative.to_owned()];
-    while let Some(relative) = pending.pop() {
-        let resolved = resolve(root, &relative)?;
-        for entry in fs::read_dir(&resolved.canonical).context("无法读取项目目录")? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if !kind.is_dir() && !kind.is_file() {
-                continue;
-            }
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("项目目录包含无法显示的非 UTF-8 文件名"))?;
-            if crate::db::project_directory_files::excluded_component(&name)
-                || (kind.is_file() && !crate::project_file_exclusions::is_project_document(&name))
-            {
-                continue;
-            }
-            if crate::db::project_directory_files::hidden_metadata(&entry.metadata()?) {
-                continue;
-            }
-            let relative_path = format!("{relative}/{name}");
-            let child = resolve(&resolved.root, &relative_path)?;
-            let metadata = fs::metadata(&child.canonical)?;
-            child.verify()?;
-            if kind.is_file() && metadata.is_file() {
-                resolved.verify()?;
-                return Ok(true);
-            }
-            if kind.is_dir() && metadata.is_dir() {
-                pending.push(relative_path);
-            } else {
-                bail!("目录子项在读取期间发生变化，请刷新后重试");
-            }
-        }
-        resolved.verify()?;
-    }
-    Ok(false)
+#[cfg(test)]
+thread_local! {
+    static DIRECTORY_READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-fn list(root: &Path, relative: &str) -> Result<Vec<DirectoryEntry>> {
-    let resolved = resolve(root, relative)?;
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(&resolved.canonical).context("无法读取项目目录")? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        // Do not offer links or special files as navigable ordinary entries.
-        if !kind.is_dir() && !kind.is_file() {
-            continue;
+
+#[cfg(test)]
+fn take_directory_reads() -> Vec<String> {
+    DIRECTORY_READS.take()
+}
+
+fn read_directory(resolved: &ResolvedPath, _relative: &str) -> Result<fs::ReadDir> {
+    #[cfg(test)]
+    DIRECTORY_READS.with(|reads| reads.borrow_mut().push(_relative.to_owned()));
+    fs::read_dir(&resolved.canonical).context("无法读取项目目录")
+}
+
+// Both membership probes and expanded listings use the same document filter
+// and revalidate the resolved path after filesystem I/O.
+struct DirectoryChild {
+    name: String,
+    relative_path: String,
+    path: ResolvedPath,
+    metadata: fs::Metadata,
+}
+
+fn directory_child(
+    root: &Path,
+    relative: &str,
+    entry: fs::DirEntry,
+) -> Result<Option<DirectoryChild>> {
+    let kind = entry.file_type()?;
+    if !kind.is_dir() && !kind.is_file() {
+        return Ok(None);
+    }
+    let name = entry
+        .file_name()
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("项目目录包含无法显示的非 UTF-8 文件名"))?;
+    if crate::db::project_directory_files::excluded_component(&name)
+        || (kind.is_file() && !crate::project_file_exclusions::is_project_document(&name))
+        || crate::db::project_directory_files::hidden_metadata(&entry.metadata()?)
+    {
+        return Ok(None);
+    }
+    let relative_path = if relative.is_empty() {
+        name.clone()
+    } else {
+        format!("{relative}/{name}")
+    };
+    let path = resolve(root, &relative_path)?;
+    let metadata = fs::metadata(&path.canonical)?;
+    if kind.is_file() != metadata.is_file() || kind.is_dir() != metadata.is_dir() {
+        bail!("目录子项在读取期间发生变化，请刷新后重试");
+    }
+    Ok(Some(DirectoryChild {
+        name,
+        relative_path,
+        path,
+        metadata,
+    }))
+}
+
+impl DirectoryRead<'_> {
+    /// A positive result short-circuits the search. Only completed subtrees
+    /// and ancestors of the first document acquire a membership result.
+    fn contains_project_document(&mut self, relative: &str, stamp: FileStamp) -> Result<bool> {
+        enum Visit {
+            Check(String, FileStamp),
+            Finish(String, FileStamp),
         }
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("项目目录包含无法显示的非 UTF-8 文件名"))?;
-        if crate::db::project_directory_files::excluded_component(&name) {
-            continue;
-        }
-        if kind.is_file() && !crate::project_file_exclusions::is_project_document(&name) {
-            continue;
-        }
-        if crate::db::project_directory_files::hidden_metadata(&entry.metadata()?) {
-            continue;
-        }
-        let relative_path = if relative.is_empty() {
-            name.clone()
-        } else {
-            format!("{relative}/{name}")
-        };
-        let child = resolve(&resolved.root, &relative_path)?;
-        let metadata = fs::metadata(&child.canonical)?;
-        if !metadata.is_dir() && !metadata.is_file() {
-            bail!("目录子项在读取期间发生变化，请刷新后重试");
-        }
-        if metadata.is_dir() {
-            // An unreadable or disappearing descendant does not prove that its
-            // branch is empty. Keep the directory navigable so opening that
-            // branch exposes the existing actionable read error locally.
-            let contains_document = contains_project_document(&resolved.root, &relative_path)
-                .unwrap_or(true);
-            if !contains_document {
-                child.verify()?;
+        let mut pending = vec![Visit::Check(relative.to_owned(), stamp)];
+        let mut found = false;
+        while let Some(visit) = pending.pop() {
+            let (relative, stamp) = match visit {
+                Visit::Finish(path, stamp) => {
+                    if self.revision.is_some() {
+                        self.updates.push((
+                            path,
+                            CachedDirectory {
+                                stamp,
+                                contents: DirectoryContents::Membership(found),
+                            },
+                        ));
+                    }
+                    continue;
+                }
+                Visit::Check(..) if found => continue,
+                Visit::Check(path, stamp) => (path, stamp),
+            };
+            if let Some(present) = self.cached(&relative, &stamp, |contents| {
+                Some(match contents {
+                    DirectoryContents::Listing(entries) => !entries.is_empty(),
+                    DirectoryContents::Membership(present) => *present,
+                })
+            }) {
+                found = present;
                 continue;
             }
+            let resolved = resolve(&self.key.root, &relative)?;
+            pending.push(Visit::Finish(relative.clone(), stamp));
+            for entry in read_directory(&resolved, &relative)? {
+                let Some(child) = directory_child(&resolved.root, &relative, entry?)? else {
+                    continue;
+                };
+                child.path.verify()?;
+                if child.metadata.is_file() {
+                    found = true;
+                    break;
+                }
+                pending.push(Visit::Check(
+                    child.relative_path,
+                    FileStamp::from_metadata(&child.metadata),
+                ));
+            }
+            resolved.verify()?;
         }
-        entries.push(DirectoryEntry {
-            name,
-            relative_path,
-            kind: if metadata.is_dir() {
-                "directory"
-            } else {
-                "file"
-            },
-            bytes: if metadata.is_file() {
-                metadata.len()
-            } else {
-                0
-            },
-        });
-        child.verify()?;
+        Ok(found)
     }
-    resolved.verify()?;
-    entries.sort_by(|a, b| {
-        (a.kind != "directory")
-            .cmp(&(b.kind != "directory"))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    Ok(entries)
+
+    fn list(
+        &mut self,
+        resolved: &ResolvedPath,
+        relative: &str,
+    ) -> Result<(Vec<DirectoryEntry>, bool)> {
+        let mut entries = Vec::new();
+        let mut complete = true;
+        for entry in read_directory(resolved, relative)? {
+            let Some(child) = directory_child(&resolved.root, relative, entry?)? else {
+                continue;
+            };
+            let is_dir = child.metadata.is_dir();
+            let visible = !is_dir
+                || self
+                    .contains_project_document(
+                        &child.relative_path,
+                        FileStamp::from_metadata(&child.metadata),
+                    )
+                    .unwrap_or_else(|_| {
+                        // An unreadable branch stays navigable so opening it reports
+                        // the error. Cache only the successfully verified siblings.
+                        complete = false;
+                        true
+                    });
+            child.path.verify()?;
+            if visible {
+                entries.push(DirectoryEntry {
+                    name: child.name,
+                    relative_path: child.relative_path,
+                    kind: if is_dir { "directory" } else { "file" },
+                    bytes: if is_dir { 0 } else { child.metadata.len() },
+                });
+            }
+        }
+        entries.sort_by(|a, b| {
+            (a.kind != "directory")
+                .cmp(&(b.kind != "directory"))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok((entries, complete))
+    }
 }
 
 fn preview(root: &Path, relative: &str) -> Result<DirectoryPreview> {
@@ -635,8 +729,178 @@ mod tests {
             root,
         )
     }
-    fn enumerations(cache: &DirectoryCache, scope: &DirectoryScope) -> usize {
-        cache.0.lock().unwrap()[scope].enumerations
+    fn list(root: &Path, relative: &str) -> Result<Vec<DirectoryEntry>> {
+        DirectoryCache::default().list(&cached_scope(root), relative)
+    }
+    fn invalidate_for_test(cache: &DirectoryCache, scope: &DirectoryScope, event: &notify::Event) {
+        let paths = crate::project_file_maintenance::event_paths_for_test(&scope.root, event);
+        cache.invalidate(scope, Some(&paths), false);
+    }
+    #[test]
+    fn directory_cache_root_content_change_reuses_one_hundred_warmed_subtrees() {
+        use notify::{
+            event::{DataChange, ModifyKind},
+            Event, EventKind,
+        };
+        let root = tempdir().unwrap();
+        for index in 0..100 {
+            let directory = root.path().join(format!("unrelated-{index:03}"));
+            fs::create_dir(&directory).unwrap();
+            match index % 4 {
+                0 => fs::write(directory.join("photo.png"), b"resource").unwrap(),
+                1 => {}
+                2 => fs::write(directory.join("note.md"), b"document").unwrap(),
+                _ => fs::write(directory.join("~$draft.docx"), b"temporary").unwrap(),
+            }
+        }
+        let file = root.path().join("root.md");
+        fs::write(&file, b"old").unwrap();
+        let scope = cached_scope(root.path());
+        let cache = DirectoryCache::default();
+        cache.watch(&scope);
+        take_directory_reads();
+        assert_eq!(cache.list(&scope, "").unwrap().len(), 26);
+        let warm_reads = take_directory_reads();
+        assert_eq!(warm_reads.len(), 101);
+        assert_eq!(warm_reads.iter().collect::<HashSet<_>>().len(), 101);
+        assert_eq!(warm_reads.iter().filter(|path| path.is_empty()).count(), 1);
+        fs::write(&file, b"updated root content").unwrap();
+        let event =
+            Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content))).add_path(file);
+        invalidate_for_test(&cache, &scope, &event);
+        let entries = cache.list(&scope, "").unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .find(|entry| entry.name == "root.md")
+                .unwrap()
+                .bytes,
+            20
+        );
+        assert_eq!(take_directory_reads(), [""]);
+    }
+    #[test]
+    fn directory_cache_deep_first_and_last_document_preserve_warmed_siblings() {
+        use notify::{
+            event::{CreateKind, RemoveKind},
+            Event, EventKind,
+        };
+        let root = tempdir().unwrap();
+        for path in [
+            "parent/target/deep",
+            "parent/resource",
+            "parent/empty",
+            "parent/document",
+        ] {
+            fs::create_dir_all(root.path().join(path)).unwrap();
+        }
+        fs::write(root.path().join("parent/resource/photo.png"), b"resource").unwrap();
+        fs::write(root.path().join("parent/document/note.md"), b"document").unwrap();
+        let scope = DirectoryScope {
+            project: None,
+            ..cached_scope(root.path())
+        };
+        let cache = DirectoryCache::default();
+        cache.watch(&scope);
+        cache.list(&scope, "").unwrap();
+        cache.list(&scope, "parent").unwrap();
+        take_directory_reads();
+        let file = root.path().join("parent/target/deep/new.md");
+        fs::write(&file, b"new").unwrap();
+        invalidate_for_test(
+            &cache,
+            &scope,
+            &Event::new(EventKind::Create(CreateKind::File)).add_path(file.clone()),
+        );
+        let names = cache
+            .list(&scope, "parent")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["document", "target"]);
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "parent");
+        assert_eq!(
+            take_directory_reads(),
+            ["parent", "parent/target", "parent/target/deep", ""]
+        );
+        fs::remove_file(&file).unwrap();
+        invalidate_for_test(
+            &cache,
+            &scope,
+            &Event::new(EventKind::Remove(RemoveKind::File)).add_path(file),
+        );
+        let names = cache
+            .list(&scope, "parent")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["document"]);
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "parent");
+        assert_eq!(
+            take_directory_reads(),
+            ["parent", "parent/target", "parent/target/deep", ""]
+        );
+    }
+    #[test]
+    fn directory_cache_rename_and_remove_retire_descendants_before_path_reuse() {
+        use notify::{
+            event::{CreateKind, ModifyKind, RemoveKind, RenameMode},
+            Event, EventKind,
+        };
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("original/nested")).unwrap();
+        fs::write(root.path().join("original/nested/old.md"), b"old").unwrap();
+        let scope = cached_scope(root.path());
+        let cache = DirectoryCache::default();
+        cache.watch(&scope);
+        for path in ["", "original", "original/nested"] {
+            cache.list(&scope, path).unwrap();
+        }
+        fs::rename(root.path().join("original"), root.path().join("renamed")).unwrap();
+        invalidate_for_test(
+            &cache,
+            &scope,
+            &Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+                .add_path(root.path().join("original"))
+                .add_path(root.path().join("renamed")),
+        );
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "renamed");
+        assert_eq!(
+            cache.list(&scope, "renamed/nested").unwrap()[0].name,
+            "old.md"
+        );
+        assert!(cache.list(&scope, "original/nested").is_err());
+        fs::create_dir_all(root.path().join("original/nested")).unwrap();
+        fs::write(root.path().join("original/nested/new.md"), b"new").unwrap();
+        invalidate_for_test(
+            &cache,
+            &scope,
+            &Event::new(EventKind::Create(CreateKind::Folder))
+                .add_path(root.path().join("original")),
+        );
+        assert_eq!(
+            cache.list(&scope, "original/nested").unwrap()[0].name,
+            "new.md"
+        );
+        fs::remove_dir_all(root.path().join("original")).unwrap();
+        invalidate_for_test(
+            &cache,
+            &scope,
+            &Event::new(EventKind::Remove(RemoveKind::Folder))
+                .add_path(root.path().join("original")),
+        );
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "renamed");
+        fs::create_dir_all(root.path().join("original/nested")).unwrap();
+        invalidate_for_test(
+            &cache,
+            &scope,
+            &Event::new(EventKind::Create(CreateKind::Folder))
+                .add_path(root.path().join("original")),
+        );
+        assert!(cache.list(&scope, "original/nested").unwrap().is_empty());
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "renamed");
     }
     #[test]
     fn directory_cache_reuses_a_b_a_without_reenumerating_and_refreshes_only_dirty_branches() {
@@ -651,15 +915,15 @@ mod tests {
         assert_eq!(cache.list(&scope, "a").unwrap()[0].name, "old.txt");
         cache.list(&scope, "b").unwrap();
         cache.list(&scope, "a").unwrap();
-        assert_eq!(enumerations(&cache, &scope), 2);
+        assert_eq!(take_directory_reads(), ["a", "b"]);
         // A data change does not change the parent directory stamp. The native
         // dirty path must still retire that branch while preserving its sibling.
         fs::write(root.path().join("a/old.txt"), b"longer content").unwrap();
         cache.invalidate(&scope, Some(&HashSet::from(["a".into()])), false);
         cache.list(&scope, "b").unwrap();
-        assert_eq!(enumerations(&cache, &scope), 2);
+        assert!(take_directory_reads().is_empty());
         assert_eq!(cache.list(&scope, "a").unwrap()[0].bytes, 14);
-        assert_eq!(enumerations(&cache, &scope), 3);
+        assert_eq!(take_directory_reads(), ["a"]);
     }
     #[test]
     fn directory_cache_discovers_additions_on_use_even_before_a_native_event() {
@@ -670,7 +934,7 @@ mod tests {
         assert!(cache.list(&scope, "").unwrap().is_empty());
         fs::write(root.path().join("new.txt"), b"new").unwrap();
         assert_eq!(cache.list(&scope, "").unwrap()[0].name, "new.txt");
-        assert_eq!(enumerations(&cache, &scope), 2);
+        assert_eq!(take_directory_reads(), ["", ""]);
     }
     #[test]
     fn directory_cache_isolates_workspace_generation_root_and_project_and_distrusts_lost_watches() {
@@ -705,14 +969,14 @@ mod tests {
         assert_eq!(cache.list(&scope, "").unwrap()[0].bytes, 15);
         cache.list(&scope, "").unwrap();
         assert_eq!(
-            enumerations(&cache, &scope),
-            3,
+            take_directory_reads(),
+            ["", "", ""],
             "an unavailable watcher must never vouch for a cache hit"
         );
         cache.watch(&scope);
         cache.list(&scope, "").unwrap();
         cache.list(&scope, "").unwrap();
-        assert_eq!(enumerations(&cache, &scope), 4);
+        assert_eq!(take_directory_reads(), [""]);
     }
     #[test]
     fn directory_cache_folder_invalidation_retires_descendants_but_keeps_other_subtrees() {
@@ -793,9 +1057,13 @@ mod tests {
             fs::set_permissions(&private, original).unwrap();
             return; // Privileged environments cannot represent unreadable directories.
         }
-        let root_entries = list(root.path(), "");
-        let branch_entries = list(root.path(), "private");
-        let inaccessible = list(root.path(), "private/deep");
+        let scope = cached_scope(root.path());
+        let cache = DirectoryCache::default();
+        cache.watch(&scope);
+        fs::create_dir(root.path().join("unrelated")).unwrap();
+        let root_entries = cache.list(&scope, "");
+        let branch_entries = cache.list(&scope, "private");
+        let inaccessible = cache.list(&scope, "private/deep");
         fs::set_permissions(&private, original).unwrap();
         let names = root_entries
             .unwrap()
@@ -805,6 +1073,10 @@ mod tests {
         assert_eq!(names, ["private", "visible.txt"]);
         assert_eq!(branch_entries.unwrap()[0].name, "deep");
         assert!(inaccessible.is_err());
+        // A failed probe keeps the branch visible only until it can be read.
+        take_directory_reads();
+        assert_eq!(cache.list(&scope, "").unwrap()[0].name, "visible.txt");
+        assert!(!take_directory_reads().iter().any(|path| path == "unrelated"));
     }
     #[test]
     fn nested_document_event_retires_cached_ancestor_membership() {
@@ -1742,7 +2014,7 @@ mod bound_tests {
         };
         assert!(bound_file_command(&store, &binding, |db| native_file_path(db, &foreign)).is_err());
         let replacement = path.with_file_name("replacement.txt");
-        for (content, version) in [("current original", 1), ("externally saved", 2)] {
+        for content in ["current original", "externally saved"] {
             fs::write(&replacement, content).unwrap();
             fs::rename(&replacement, &path).unwrap();
             bound_file_command(&store, &binding, |db| revalidate_native_file(
@@ -1758,7 +2030,15 @@ mod bound_tests {
             .unwrap();
             let current = store.db.project_file_resolve(&file.object).unwrap();
             assert_eq!(current.state, "ready");
-            assert_eq!(current.version_number, version);
+            // External saves update working bytes without archiving immediately.
+            assert_eq!(current.object, file.object);
+            assert_eq!(current.version_number, file.version_number);
+            assert_eq!(current.content_hash, file.content_hash);
+            let live_hash = crate::db::file_versions::checksum(&path).unwrap();
+            assert_eq!(
+                current.working_hash,
+                (content == "externally saved").then_some(live_hash)
+            );
         }
         fs::remove_file(&path).unwrap();
         assert!(
