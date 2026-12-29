@@ -27,4 +27,22 @@
 cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --test-threads=1 official_pause_boundaries live_mixed_capture_generates_chinese_transcript official_repeated_chinese_recovery
 ```
 
-这组数据仅覆盖一条公开语音的变体。VAD 无法判断哪位说话人是主讲人，背景对话仍可能被转写。Windows x86_64 MSVC 的独立模块类型检查覆盖 WASAPI、进程管道、本地实时链路和实际 sherpa Rust 接口，跳过原生库链接。整机声卡、远场会议、背景人声及打包启动仍待 [#294](https://github.com/xuchen-cloud/project_mind/issues/294) 实机验证。
+## 微弱背景人声对照
+
+从官方 zh.wav 和 en.wav 中分别取一条作主讲、另一条作背景，再交换角色。背景取 0.8 到 4.8 秒，按主讲对应四秒的 RMS 对齐后衰减。中文主讲参考电平约为 −16.2 dBFS，英文为 −14.2 dBFS。每条录音先让两人同时说话，再在主讲停顿期间单独播放背景，最后只播放主讲作对照。用每个样本复制三次的方式生成 48 kHz 双声道、10 ms 回调，送入新旧 LiveLocalHandle 和真实 SenseVoice 辅助进程。没有打开真实录音设备。
+
+表内为主讲停顿期间出现背景字幕的次数，每档包含中、英文互换的两次试验。干净双轨把主讲放在麦克风轨、背景放在系统轨。同轨试验将两人混入麦克风轨，加入 RMS 为 −55 dBFS 的白噪声，系统轨为静音。
+
+| 背景比主讲低 | 旧版干净双轨 | 新版干净双轨 | 新版同轨加底噪 |
+| --- | --- | --- | --- |
+| 20 dB | 2/2 | 2/2 | 2/2 |
+| 30 dB | 2/2 | 2/2 | 2/2 |
+| 40 dB | 2/2 | 2/2 | 0/2 |
+| 50 dB | 2/2 | 0/2 | 0/2 |
+| 60 dB | 0/2 | 0/2 | 0/2 |
+
+同时讲话时，低 20 到 60 dB 的背景没有单独成句，但主讲词可能受干扰。新版在干净双轨的 20 dB 档把“开放”听成“开饭”，英文主讲的 40 dB 档也有错词。两人等响时有一次完全转写成背景语言。以上仅为两条公开音频的有限对照，不能推断产品截断阈值或总体准确率。Silero 区分语音和非语音，无法判断发言者身份。本次没有增加音量硬门限，以免丢失远场参会者的内容。
+
+## 平台验证范围
+
+Windows x86_64 MSVC 的独立模块类型检查覆盖 WASAPI、进程管道、本地实时链路和实际 sherpa Rust 接口，跳过原生库链接。整机声卡、远场会议、背景人声及打包启动仍待 [#294](https://github.com/xuchen-cloud/project_mind/issues/294) 实机验证。
