@@ -472,12 +472,13 @@ pub(crate) fn voice_recovery_get(
 pub(crate) fn voice_recovery_retry(
     state: State<'_, AppState>,
     input: VoiceRecordLookup,
+    replacement_credential_profile_id: Option<i64>,
 ) -> VoiceResult<()> {
     let workspace = state
         .current_workspace()
         .map_err(|error| failed("recovery_retry", error))?;
     let result = lock_mutex(&workspace.db)
-        .voice_cloud_retry(&input)
+        .voice_cloud_retry_authorized(&input, replacement_credential_profile_id)
         .map_err(|error| failed("recovery_retry", error));
     super::supervision::wake();
     result

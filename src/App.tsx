@@ -970,6 +970,11 @@ export function WorkspaceLayout({
     setCreatingVoiceRecord(true);
     try {
       const snapshot = await voiceApi.start({ target: { scope: "project", projectId: activeProjectId }, requestId: crypto.randomUUID() });
+      try {
+        await desktopApi.emitEvent("voice:live-state", { origin: "sidebar", type: "changed", packet: { session: snapshot, captions: null } });
+      } catch (error) {
+        pushToast({ tone: "error", title: "录音已开始，浮窗状态同步失败", detail: String(error) });
+      }
       await refreshProjectScope(queryClient, activeProjectId);
       await queryClient.invalidateQueries({ queryKey: ["voice-playback"] });
       if (snapshot.projectNoteId !== null) {

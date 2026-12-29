@@ -204,6 +204,7 @@ fn write_track(
     let mut active: Option<TrackChunk> = None;
     let mut format = None;
     let mut next_start = None;
+    let mut next_source_sample = 0;
     let mut space_checked = std::time::Instant::now();
     ensure_storage_capacity(workspace_root, MIN_FREE_BYTES)?;
     while let Some(frame) = frames.blocking_next() {
@@ -213,6 +214,15 @@ fn write_track(
         {
             return Err(anyhow!("invalid audio frame"));
         }
+        if frame.source != source
+            || frame.epoch != epoch
+            || frame.start_sample != next_source_sample
+        {
+            return Err(anyhow!(
+                "raw audio discontinuity: refusing to splice later samples"
+            ));
+        }
+        next_source_sample += (frame.samples.len() / usize::from(frame.channels)) as u64;
         if space_checked.elapsed().as_secs() >= 1 {
             ensure_storage_capacity(workspace_root, MIN_FREE_BYTES)?;
             space_checked = std::time::Instant::now();
@@ -466,6 +476,31 @@ mod tests {
         let path = std::env::temp_dir().join(format!("project-mind-voice-writer-{unique}"));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn rejected_raw_frame_never_splices_later_samples_onto_the_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let (sink, mut stream) = bounded_audio_frames(2).unwrap();
+        let mut timeline = SourceTimeline::new(AudioSource::Microphone, 1, 0, 48_000, 1).unwrap();
+        sink.try_push(timeline.stamp(0, vec![0.25; 480]).unwrap())
+            .unwrap();
+        let _lost = timeline.stamp(10_000_000, vec![0.5; 480]).unwrap();
+        sink.try_push(timeline.stamp(20_000_000, vec![0.75; 480]).unwrap())
+            .unwrap();
+        drop(sink);
+        assert!(write_track(
+            root.path(),
+            "gap",
+            AudioSource::Microphone,
+            1,
+            &mut stream,
+            None
+        )
+        .is_err());
+        let saved = recover_partial_tracks(root.path(), "gap").unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].sample_count, 480);
     }
 
     #[test]

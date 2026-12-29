@@ -29,6 +29,7 @@ pub enum MacCaptureFault {
     Backpressure { source: AudioSource },
     ConsumerClosed { source: AudioSource },
     StreamStopped(String),
+    MissingCallbacks { source: AudioSource },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +80,8 @@ pub struct MacCaptureOutputs {
 pub struct MacCaptureSession {
     stream: SCStream,
     running: bool,
+    started_at: Instant,
+    microphone_callbacks: Arc<super::CallbackLiveness>,
 }
 
 impl MacCaptureSession {
@@ -151,6 +154,7 @@ impl MacCaptureSession {
                 .map_err(|_| MacCaptureError::InvalidQueueCapacity)?;
         let (fault_sink, faults) = tokio::sync::mpsc::channel(queue_capacity);
         let started_at = Instant::now();
+        let microphone_callbacks = Arc::new(super::CallbackLiveness::default());
 
         let delegate_faults = fault_sink.clone();
         let delegate = ErrorHandler::new(move |error: SCError| {
@@ -168,6 +172,7 @@ impl MacCaptureSession {
                 recognition_system_sink,
                 activity_system_sink,
                 fault_sink.clone(),
+                None,
             ),
             SCStreamOutputType::Audio,
         )?;
@@ -181,6 +186,7 @@ impl MacCaptureSession {
                 recognition_microphone_sink,
                 activity_microphone_sink,
                 fault_sink,
+                Some(microphone_callbacks.clone()),
             ),
             SCStreamOutputType::Microphone,
         )?;
@@ -188,11 +194,15 @@ impl MacCaptureSession {
         stream
             .start_capture()
             .map_err(|error| MacCaptureError::Start(error.to_string()))?;
+        // Device startup may itself take longer than the callback deadline.
+        microphone_callbacks.received(started_at.elapsed());
 
         Ok((
             Self {
                 stream,
                 running: true,
+                started_at,
+                microphone_callbacks,
             },
             MacCaptureOutputs {
                 microphone,
@@ -204,6 +214,16 @@ impl MacCaptureSession {
                 faults,
             },
         ))
+    }
+
+    /// System audio may omit silent callbacks; only microphone PCM has a
+    /// continuous callback contract. Zero-filled PCM still refreshes liveness.
+    pub fn health_fault(&self) -> Option<MacCaptureFault> {
+        (self.running && self.microphone_callbacks.expired(self.started_at.elapsed())).then_some(
+            MacCaptureFault::MissingCallbacks {
+                source: AudioSource::Microphone,
+            },
+        )
     }
 
     pub fn stop(&mut self) -> Result<(), MacCaptureError> {
@@ -259,6 +279,7 @@ struct TrackHandler {
     recognition: Option<AudioFrameSink>,
     activity: ActivityFrameSink,
     faults: tokio::sync::mpsc::Sender<MacCaptureFault>,
+    callbacks: Option<Arc<super::CallbackLiveness>>,
 }
 
 impl TrackHandler {
@@ -270,6 +291,7 @@ impl TrackHandler {
         recognition: Option<AudioFrameSink>,
         activity: ActivityFrameSink,
         faults: tokio::sync::mpsc::Sender<MacCaptureFault>,
+        callbacks: Option<Arc<super::CallbackLiveness>>,
     ) -> Self {
         Self {
             source,
@@ -280,6 +302,7 @@ impl TrackHandler {
             recognition,
             activity,
             faults,
+            callbacks,
         }
     }
 
@@ -389,6 +412,9 @@ impl SCStreamOutputTrait for TrackHandler {
             });
             return;
         };
+        if let Some(callbacks) = &self.callbacks {
+            callbacks.received(self.started_at.elapsed());
+        }
         self.activity.push(&frame);
         if let Some(recognition) = &self.recognition {
             // Record queue rejection even when no later frame arrives to expose a gap.

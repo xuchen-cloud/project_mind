@@ -132,9 +132,15 @@ impl LiveParaformerHandle {
                     };
                     tokio::pin!(connection);
                     tokio::select! {
+                        biased;
+                        signal = shutdown => match signal {
+                            // Retiring detaches immediately. Only an explicit finish
+                            // may keep sending queued audio while waiting for finals.
+                            Err(_) => Ok(()),
+                            Ok(()) => tokio::time::timeout(Duration::from_secs(3), &mut connection)
+                                .await.context("Paraformer final drain timed out; saved audio retained")?,
+                        },
                         result = &mut connection => result,
-                        _ = shutdown => tokio::time::timeout(Duration::from_secs(3), &mut connection)
-                            .await.context("Paraformer final drain timed out; saved audio retained")?,
                     }
                 });
                 if let Err(error) = &outcome {
@@ -186,12 +192,11 @@ impl LiveParaformerHandle {
     }
 
     pub fn retire(mut self) -> Vec<Result<RecognitionUpdate>> {
+        self.set_live_enabled(false);
+        drop(self.stop.take());
         let mut results = Vec::new();
         while let Some(result) = self.try_result() {
             results.push(result);
-        }
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
         }
         drop(self.join.take());
         results
@@ -428,7 +433,43 @@ async fn next_unacknowledged(
     None
 }
 
+fn common_available_start(first: &[Option<super::capture::AudioFrame>; 2]) -> u64 {
+    // Before this boundary one track may already have been discarded while
+    // disabled or reconnecting. Leave that prefix to durable replay.
+    first
+        .iter()
+        .flatten()
+        .map(|frame| frame.media_position_ns())
+        .max()
+        .unwrap_or(0)
+}
+
 async fn stream_session<S>(
+    socket: WebSocketStream<S>,
+    microphone: &mut AudioFrameStream,
+    system: &mut AudioFrameStream,
+    epoch_offset_ms: u64,
+    send: &mpsc::Sender<Result<RecognitionUpdate>>,
+    preview_enabled: &AtomicBool,
+    acknowledged_ms: &mut u64,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    stream_session_with_timeout(
+        socket,
+        microphone,
+        system,
+        epoch_offset_ms,
+        send,
+        preview_enabled,
+        acknowledged_ms,
+        Duration::from_secs(30),
+    )
+    .await
+}
+
+async fn stream_session_with_timeout<S>(
     mut socket: WebSocketStream<S>,
     microphone: &mut AudioFrameStream,
     system: &mut AudioFrameStream,
@@ -436,6 +477,7 @@ async fn stream_session<S>(
     send: &mpsc::Sender<Result<RecognitionUpdate>>,
     preview_enabled: &AtomicBool,
     acknowledged_ms: &mut u64,
+    receive_timeout: Duration,
 ) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -471,17 +513,12 @@ where
     if first.iter().all(Option::is_none) {
         return Err(anyhow!("no new audio available after reconnect"));
     }
-    let base_ns = first
-        .iter()
-        .flatten()
-        .map(|frame| frame.media_position_ns())
-        .min()
-        .unwrap_or(0);
-    let stream_offset_ms = epoch_offset_ms + base_ns / 1_000_000;
+    let base_ms = common_available_start(&first).div_ceil(1_000_000);
+    let stream_offset_ms = epoch_offset_ms + base_ms;
     let _ = send.send(Ok(RecognitionUpdate::CloudConnected {
         start_ms: stream_offset_ms,
     }));
-    let mut mixer = Mixer::new_at(base_ns.saturating_mul(16_000) / 1_000_000_000);
+    let mut mixer = Mixer::new_at(base_ms * 16);
     let microphone_open = first[0].is_some();
     let system_open = first[1].is_some();
     for frame in first.into_iter().flatten() {
@@ -489,6 +526,7 @@ where
     }
     let mut microphone_open = microphone_open;
     let mut system_open = system_open;
+    let mut receive_deadline = tokio::time::Instant::now() + receive_timeout;
     while microphone_open || system_open {
         check_ingress(microphone, system)?;
         tokio::select! {
@@ -503,6 +541,11 @@ where
             event = socket.next() => {
                 let message = event.ok_or_else(|| anyhow!("Paraformer stream disconnected"))??;
                 accept_message(message, &mut task, stream_offset_ms, send, preview_enabled, acknowledged_ms)?;
+                // Heartbeats keep a silent, healthy task alive without transcript text.
+                receive_deadline = tokio::time::Instant::now() + receive_timeout;
+            },
+            _ = tokio::time::sleep_until(receive_deadline) => {
+                return Err(anyhow!("Paraformer receive heartbeat timed out; saved audio retained for recovery"));
             }
         }
     }
@@ -624,6 +667,114 @@ mod tests {
     use super::*;
     use crate::voice::capture::{bounded_audio_frames, AudioSource, SourceTimeline};
     use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn staggered_tracks_resume_only_at_the_common_available_boundary() {
+        for (mic_ms, sys_ms) in [(1000, 900), (900, 1000)] {
+            let mut microphone =
+                SourceTimeline::new(AudioSource::Microphone, 1, 0, 16_000, 1).unwrap();
+            let mut system = SourceTimeline::new(AudioSource::System, 1, 0, 16_000, 1).unwrap();
+            let first = [
+                Some(
+                    microphone
+                        .stamp(mic_ms * 1_000_000, vec![0.2; 4800])
+                        .unwrap(),
+                ),
+                Some(system.stamp(sys_ms * 1_000_000, vec![0.1; 4800]).unwrap()),
+            ];
+            let boundary = common_available_start(&first);
+            assert_eq!(boundary, 1_000_000_000);
+            let mut mixer = Mixer::new_at(boundary * 16_000 / 1_000_000_000);
+            let mut blocks = Vec::new();
+            for frame in first.into_iter().flatten() {
+                blocks.extend(mixer.push(frame).unwrap());
+            }
+            assert_eq!(blocks[0].0, 16_000);
+            assert!(blocks
+                .iter()
+                .flat_map(|(_, pcm)| pcm)
+                .all(|sample| (*sample - 0.3).abs() < 0.001));
+        }
+    }
+
+    #[tokio::test]
+    async fn half_open_socket_times_out_but_silent_heartbeats_keep_it_alive() {
+        for heartbeat in [false, true] {
+            let (client, server) = tokio::io::duplex(64 * 1024);
+            let socket = WebSocketStream::from_raw_socket(
+                client,
+                tokio_tungstenite::tungstenite::protocol::Role::Client,
+                None,
+            )
+            .await;
+            let server = tokio::spawn(async move {
+                let mut peer = WebSocketStream::from_raw_socket(
+                    server,
+                    tokio_tungstenite::tungstenite::protocol::Role::Server,
+                    None,
+                )
+                .await;
+                let run: Value =
+                    serde_json::from_str(&peer.next().await.unwrap().unwrap().into_text().unwrap())
+                        .unwrap();
+                let task_id = run["header"]["task_id"].as_str().unwrap();
+                peer.send(Message::Text(
+                    json!({"header":{"task_id":task_id,"event":"task-started"},"payload":{}})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+                let mut ticks = tokio::time::interval(Duration::from_millis(10));
+                loop {
+                    tokio::select! {
+                        _ = ticks.tick(), if heartbeat => {
+                            if peer.send(Message::Text(json!({"header":{"task_id":task_id,"event":"result-generated"},"payload":{"output":{"sentence":{"heartbeat":true}}}}).to_string().into())).await.is_err() { break; }
+                        },
+                        message = peer.next() => if !matches!(message, Some(Ok(_))) { break; },
+                    }
+                }
+            });
+            let (mic_sink, mut mic) = bounded_audio_frames(2).unwrap();
+            let (sys_sink, mut sys) = bounded_audio_frames(2).unwrap();
+            let mut mic_timeline =
+                SourceTimeline::new(AudioSource::Microphone, 0, 0, 16_000, 1).unwrap();
+            let mut sys_timeline =
+                SourceTimeline::new(AudioSource::System, 0, 0, 16_000, 1).unwrap();
+            mic_sink
+                .try_push(mic_timeline.stamp(0, vec![0.0; 480]).unwrap())
+                .unwrap();
+            sys_sink
+                .try_push(sys_timeline.stamp(0, vec![0.0; 480]).unwrap())
+                .unwrap();
+            let (send, _receive) = mpsc::channel();
+            let result = tokio::time::timeout(
+                Duration::from_millis(160),
+                stream_session_with_timeout(
+                    socket,
+                    &mut mic,
+                    &mut sys,
+                    0,
+                    &send,
+                    &AtomicBool::new(false),
+                    &mut 0,
+                    Duration::from_millis(60),
+                ),
+            )
+            .await;
+            if heartbeat {
+                assert!(result.is_err(), "healthy silence must remain connected");
+            } else {
+                assert!(result
+                    .unwrap()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("heartbeat timed out"));
+            }
+            drop((mic_sink, sys_sink));
+            server.abort();
+        }
+    }
 
     #[test]
     fn switch_preserves_accepted_boundaries_and_errors_but_discards_old_preview_state() {

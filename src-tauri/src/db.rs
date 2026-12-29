@@ -1103,6 +1103,22 @@ impl Database {
         Ok(())
     }
 
+    /// An idle false→true action explicitly opts back into recognition. Persist
+    /// the preference and remove the previous runtime suppression together.
+    pub fn voice_settings_upsert_idle(&self, settings: &VoiceSettings) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let previous = self.voice_settings_get()?;
+        self.voice_settings_upsert(settings)?;
+        if !previous.live_transcription_enabled && settings.live_transcription_enabled {
+            self.voice_live_transcription_suppress(false)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn voice_credential_from_ai_profile(&self, profile_id: i64) -> Result<String> {
         let profile = self.ai_profile_storage(profile_id)?;
         if !profile.enabled {
@@ -1199,6 +1215,62 @@ impl Database {
         transaction.commit()?;
         self.voice_session_get(session_id)?
             .ok_or_else(|| anyhow!("created voice session was not found"))
+    }
+
+    /// Cancel only a freshly created, unchanged reservation whose native
+    /// capture failed before durable writers were installed. Callers also
+    /// verify that no capture directory exists before requesting cancellation.
+    pub fn voice_session_cancel_unstarted(
+        &mut self,
+        expected: &PersistedVoiceSession,
+        title: &str,
+    ) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let eligible: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM recording_sessions s JOIN voice_records v ON v.id=s.voice_record_id WHERE s.id=?1 AND s.voice_record_id=?2 AND v.project_note_id IS ?3 AND v.workspace_note_id IS ?4 AND s.started_at=?5 AND s.lifecycle='preparing' AND s.revision=1 AND s.capture_epoch=1 AND s.active_ms=0 AND s.pause_reason IS NULL AND s.ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM voice_audio_chunks WHERE session_id=s.id) AND NOT EXISTS(SELECT 1 FROM voice_transcript_segments WHERE session_id=s.id))",
+            params![expected.session_id, expected.voice_record_id, expected.project_note_id, expected.workspace_note_id, expected.started_at], |row| row.get(0),
+        )?;
+        if !eligible {
+            return Ok(false);
+        }
+        let (table, note_id, links, link_column) =
+            match (expected.project_note_id, expected.workspace_note_id) {
+                (Some(id), None) => ("notes", id, "note_tag_links", "note_id"),
+                (None, Some(id)) => (
+                    "workspace_notes",
+                    id,
+                    "workspace_note_tag_links",
+                    "workspace_note_id",
+                ),
+                _ => return Err(anyhow!("invalid voice note ownership")),
+            };
+        let pristine: bool = tx.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1 AND title=?2 AND content_markdown='' AND content_html='' AND default_code_language IS NULL AND created_at=?3 AND updated_at=created_at AND NOT EXISTS(SELECT 1 FROM {links} WHERE {link_column}=?1))"),
+            params![note_id, title, expected.started_at], |row| row.get(0),
+        )?;
+        if !pristine {
+            return Ok(false);
+        }
+        // Honor the ordinary deletion guard: end only this verified empty
+        // reservation inside the same transaction, then cascade its epochs.
+        // Any later delete failure rolls this transition back as well.
+        tx.execute(
+            "UPDATE recording_sessions SET lifecycle='ended' WHERE id=?1",
+            [&expected.session_id],
+        )?;
+        tx.execute(
+            "DELETE FROM recording_sessions WHERE id=?1",
+            [&expected.session_id],
+        )?;
+        if tx.execute(&format!("DELETE FROM {table} WHERE id=?1"), [note_id])? != 1 {
+            return Err(anyhow!(
+                "unstarted voice note disappeared during cancellation"
+            ));
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn voice_current_session(&self) -> Result<Option<PersistedVoiceSession>> {
@@ -1734,14 +1806,32 @@ impl Database {
         Ok(changed == 1)
     }
 
+    // The scheduler and the worker must agree on what is runnable. A failed
+    // recovery must not cause an unclaimable minutes job to wake the worker.
+    const CLAIMABLE_MINUTES: &'static str = r#"
+        SELECT j.id, j.session_id FROM voice_minutes_jobs j
+        WHERE j.status = 'pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM recording_sessions s WHERE s.id = j.session_id
+              AND s.lifecycle IN ('ending','ended')
+              AND (j.request_key='final' OR j.request_key LIKE 'auto:%' OR j.request_key LIKE 'recovery:%')
+              AND (EXISTS(SELECT 1 FROM voice_cloud_epochs e WHERE e.session_id=s.id AND e.finalized=0)
+                OR EXISTS(SELECT 1 FROM voice_cloud_gaps g WHERE g.session_id=s.id AND (g.end_ms IS NULL OR g.cursor_ms < g.end_ms))))
+          AND NOT EXISTS (SELECT 1 FROM voice_minutes_jobs other
+                           WHERE other.session_id = j.session_id AND other.status = 'running')
+    "#;
+
     pub fn voice_minutes_claim_next(&mut self) -> Result<Option<(i64, String)>> {
         let transaction = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let job = transaction.query_row(
-            "SELECT id, session_id FROM voice_minutes_jobs j WHERE status = 'pending' AND NOT EXISTS (SELECT 1 FROM recording_sessions s WHERE s.id=j.session_id AND s.lifecycle IN ('ending','ended') AND (j.request_key='final' OR j.request_key LIKE 'auto:%' OR j.request_key LIKE 'recovery:%') AND (EXISTS(SELECT 1 FROM voice_cloud_epochs e WHERE e.session_id=s.id AND e.finalized=0) OR EXISTS(SELECT 1 FROM voice_cloud_gaps g WHERE g.session_id=s.id AND (g.end_ms IS NULL OR g.cursor_ms < g.end_ms)))) AND NOT EXISTS (SELECT 1 FROM voice_minutes_jobs other WHERE other.session_id = j.session_id AND other.status = 'running') ORDER BY id LIMIT 1",
-            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        ).optional()?;
+        let job = transaction
+            .query_row(
+                &format!("{} ORDER BY j.id LIMIT 1", Self::CLAIMABLE_MINUTES),
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
         if let Some((id, _)) = &job {
             transaction.execute(
                 "UPDATE voice_minutes_jobs SET status = 'running', preview = '', started_at = ?2 WHERE id = ?1",
@@ -1757,7 +1847,7 @@ impl Database {
         self.conn.execute("UPDATE voice_minutes_jobs SET status = 'pending', started_at = NULL WHERE status = 'running' AND started_at < ?1", [stale_before])?;
         self.conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM voice_minutes_jobs WHERE status = 'pending')",
+                &format!("SELECT EXISTS({})", Self::CLAIMABLE_MINUTES),
                 [],
                 |row| row.get(0),
             )
@@ -8889,6 +8979,147 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
             .conn
             .prepare("SELECT preview FROM voice_minutes_jobs")
             .unwrap();
+    }
+
+    #[test]
+    fn failed_new_capture_removes_only_its_untouched_reservation() {
+        let (harness, mut db) = setup_database();
+        let project = create_project(&mut db, &harness.workspace_root);
+        for (index, target) in [
+            RecordTarget::Workspace,
+            RecordTarget::Project {
+                project_id: project.id,
+            },
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = format!("failed-{index}");
+            let session = db.voice_session_create(target, &id, &id, "Voice").unwrap();
+            db.voice_local_epoch(&session.session_id, 1, 0).unwrap();
+            let mut wrong_owner = session.clone();
+            wrong_owner.voice_record_id += 1;
+            assert!(!db
+                .voice_session_cancel_unstarted(&wrong_owner, "Voice")
+                .unwrap());
+            let (table, note_id) = session
+                .project_note_id
+                .map(|id| ("notes", id))
+                .unwrap_or_else(|| ("workspace_notes", session.workspace_note_id.unwrap()));
+            db.conn
+                .execute(
+                    &format!("UPDATE {table} SET content_markdown='keep' WHERE id=?1"),
+                    [note_id],
+                )
+                .unwrap();
+            assert!(!db
+                .voice_session_cancel_unstarted(&session, "Voice")
+                .unwrap());
+            db.conn
+                .execute(
+                    &format!("UPDATE {table} SET content_markdown='' WHERE id=?1"),
+                    [note_id],
+                )
+                .unwrap();
+            // An unrelated user note in the same table must survive both the
+            // rollback and successful cancellation paths.
+            if table == "notes" {
+                db.conn.execute("INSERT INTO notes(project_id,title,created_at,updated_at) VALUES(?1,'Unrelated','before','before')", [project.id]).unwrap();
+            } else {
+                db.conn.execute("INSERT INTO workspace_notes(title,created_at,updated_at) VALUES('Unrelated','before','before')", []).unwrap();
+            }
+            let unrelated: i64 = db
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            db.conn.execute_batch(&format!("CREATE TEMP TRIGGER reject_note_cancel BEFORE DELETE ON {table} BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;")).unwrap();
+            assert!(db
+                .voice_session_cancel_unstarted(&session, "Voice")
+                .is_err());
+            assert_eq!(
+                db.voice_session_get(&id).unwrap().unwrap().lifecycle,
+                "preparing"
+            );
+            assert_eq!(
+                db.conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM voice_cloud_epochs WHERE session_id=?1",
+                        [&id],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                1
+            );
+            db.conn
+                .execute_batch("DROP TRIGGER reject_note_cancel")
+                .unwrap();
+            assert!(db
+                .voice_session_cancel_unstarted(&session, "Voice")
+                .unwrap());
+            assert!(db.voice_session_by_request(&id).unwrap().is_none());
+            assert_eq!(
+                db.conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM voice_cloud_epochs WHERE session_id=?1",
+                        [&id],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                0
+            );
+            assert_eq!(
+                db.conn
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                unrelated - 1
+            );
+            assert_eq!(
+                db.conn
+                    .query_row(
+                        &format!("SELECT COUNT(*) FROM {table} WHERE title='Unrelated'"),
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                1
+            );
+        }
+        assert_eq!(
+            db.conn
+                .query_row(
+                    "SELECT COUNT(*) FROM projects WHERE id=?1",
+                    [project.id],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn idle_explicit_reenable_clears_suppression_atomically() {
+        let (_harness, db) = setup_database();
+        let mut settings = db.voice_settings_get().unwrap();
+        settings.live_transcription_enabled = false;
+        db.voice_settings_upsert(&settings).unwrap();
+        db.voice_live_transcription_suppress(true).unwrap();
+        settings.caption_lines = 6;
+        db.voice_settings_upsert_idle(&settings).unwrap();
+        assert!(db.voice_live_transcription_suppressed().unwrap());
+        settings.live_transcription_enabled = true;
+        db.conn.execute_batch("CREATE TEMP TRIGGER fail_suppression_clear BEFORE DELETE ON app_settings WHEN OLD.key='voice_live_transcription_suppressed' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
+        assert!(db.voice_settings_upsert_idle(&settings).is_err());
+        assert!(!db.voice_settings_get().unwrap().live_transcription_enabled);
+        assert!(db.voice_live_transcription_suppressed().unwrap());
+        db.conn
+            .execute_batch("DROP TRIGGER fail_suppression_clear")
+            .unwrap();
+        db.voice_settings_upsert_idle(&settings).unwrap();
+        assert!(!db.voice_live_transcription_suppressed().unwrap());
+        db.voice_live_transcription_suppress(true).unwrap();
+        db.voice_settings_upsert_idle(&settings).unwrap();
+        assert!(db.voice_live_transcription_suppressed().unwrap());
     }
 
     #[test]

@@ -31,6 +31,9 @@ pub struct TranscriptFinal {
 
 pub enum RecognitionUpdate {
     Final(TranscriptFinal),
+    // Sentence timestamps within one recognition result are display estimates.
+    // Only the entire group has an authoritative end on the audio timeline.
+    LocalBatch(Vec<TranscriptFinal>),
     Partial(String),
     CloudConnected { start_ms: u64 },
     CloudGap(String),
@@ -47,6 +50,15 @@ fn local_final(result: LocalAsrResult) -> TranscriptFinal {
         end_ms: result.end_sample * 1_000 / RATE,
         text: result.text,
     }
+}
+
+// The recovery cursor is in whole milliseconds. A callback consumed here
+// cannot be replayed by the live reader, including its fractional last ms.
+fn replay_through(frame: &AudioFrame) -> Option<u64> {
+    let frames = (frame.samples.len() as u128).checked_div(u128::from(frame.channels))?;
+    let duration_ns = (frames * 1_000_000_000).checked_div(u128::from(frame.sample_rate))?;
+    let end_ns = u128::from(frame.media_position_ns()) + duration_ns;
+    Some(end_ns.div_ceil(1_000_000) as u64 * (RATE / 1000))
 }
 
 pub struct LiveLocalHandle {
@@ -115,18 +127,17 @@ impl LiveLocalHandle {
                                 return Ok(());
                             };
                             let track = usize::from(frame.source == AudioSource::System);
-                            position[track] = frame.media_position_ns().saturating_mul(RATE)
-                                / 1_000_000_000
-                                + frame.samples.len() as u64 * RATE
-                                    / u64::from(frame.channels)
-                                    / u64::from(frame.sample_rate);
+                            position[track] = replay_through(&frame)
+                                .ok_or_else(|| anyhow!("invalid captured audio format"))?;
                         }
                     }
                     let mut pipeline = Pipeline::new(load()?, send.clone(), epoch_offset_ms)?;
                     pipeline.control = worker_control;
                     pipeline.send_gate = worker_send_gate;
                     pipeline.degraded = worker_degraded.clone();
-                    pipeline.mixer = Mixer::local_at(position[0].min(position[1]));
+                    // Audio already consumed on either track cannot be recreated
+                    // from the live queues. Replay through the later boundary.
+                    pipeline.mixer = Mixer::local_at(position[0].max(position[1]));
                     pipeline.consume(capture, &runtime)
                 })();
                 if let Err(error) = &result {
@@ -453,19 +464,35 @@ impl Mixer {
         mixer
     }
     pub(crate) fn finish(&mut self) -> Vec<f32> {
+        self.finish_tracks()
+            .iter()
+            .map(super::recognition::mix)
+            .collect()
+    }
+
+    fn finish_tracks(&mut self) -> Vec<[f32; 2]> {
         self.microphone.flush_local();
         self.system.flush_local();
         let count = self.microphone.samples.len().max(self.system.samples.len());
         (0..count)
             .map(|_| {
-                (self.microphone.samples.pop_front().unwrap_or(0.0)
-                    + self.system.samples.pop_front().unwrap_or(0.0))
-                .clamp(-1.0, 1.0)
+                [
+                    self.microphone.samples.pop_front().unwrap_or(0.0),
+                    self.system.samples.pop_front().unwrap_or(0.0),
+                ]
             })
             .collect()
     }
 
     pub(crate) fn push(&mut self, frame: AudioFrame) -> Result<Vec<(u64, Vec<f32>)>> {
+        self.push_with(frame, |pair| super::recognition::mix(&pair))
+    }
+
+    fn push_with<T>(
+        &mut self,
+        frame: AudioFrame,
+        convert: impl Fn([f32; 2]) -> T,
+    ) -> Result<Vec<(u64, Vec<T>)>> {
         match frame.source {
             AudioSource::Microphone => self.microphone.push(frame)?,
             AudioSource::System => self.system.push(frame)?,
@@ -481,7 +508,7 @@ impl Mixer {
             let mixed = mic
                 .into_iter()
                 .zip(system)
-                .map(|(a, b)| (a + b).clamp(-1.0, 1.0))
+                .map(|(a, b)| convert([a, b]))
                 .collect();
             ready.push((self.next_sample, mixed));
             self.next_sample += VAD_FRAME as u64;
@@ -508,6 +535,7 @@ struct Pipeline {
     in_flight: Option<Inference>,
     pending_finals: VecDeque<UtteranceSegment>,
     assembler: SentenceAssembler,
+    staged: Vec<LocalAsrResult>,
     results: mpsc::Sender<Result<RecognitionUpdate>>,
     epoch_offset_ms: u64,
 }
@@ -531,6 +559,7 @@ impl Pipeline {
             in_flight: None,
             pending_finals: VecDeque::new(),
             assembler: SentenceAssembler::new(),
+            staged: Vec::new(),
             results,
             epoch_offset_ms,
         })
@@ -555,10 +584,13 @@ impl Pipeline {
                 }
             };
             let Some(frame) = frame else { break };
-            let frame_start = frame.media_position_ns().saturating_mul(RATE) / 1_000_000_000;
+            let consumed = replay_through(&frame);
             if let Err(error) = self.feed(frame) {
                 self.degrade(error)?;
-                self.mixer = Mixer::local_at(frame_start.max(ends[0]).max(ends[1]));
+                // Track::push reports malformed PCM. Without a duration only
+                // the previous, valid track boundaries are known.
+                let end = consumed.unwrap_or_default().max(ends[0]).max(ends[1]);
+                self.mixer = Mixer::local_at(end.div_ceil(16) * 16);
             }
         }
         self.finish()
@@ -566,18 +598,22 @@ impl Pipeline {
 
     fn feed(&mut self, frame: AudioFrame) -> Result<()> {
         self.poll()?;
-        for (start_sample, samples) in self.mixer.push(frame)? {
+        for (start_sample, samples) in self.mixer.push_with(frame, |pair| pair)? {
             self.feed_mixed(start_sample, &samples)?;
         }
         Ok(())
     }
 
-    fn feed_mixed(&mut self, start_sample: u64, samples: &[f32]) -> Result<()> {
+    fn feed_mixed(&mut self, start_sample: u64, samples: &[[f32; 2]]) -> Result<()> {
         self.sync_control()?;
         if self.generation & 1 == 0 {
             return Ok(());
         }
         if self.connected_pending {
+            let _gate = self.send_gate.lock().unwrap_or_else(|e| e.into_inner());
+            if self.generation != self.control.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             self.results
                 .send(Ok(RecognitionUpdate::CloudConnected {
                     start_ms: self.epoch_offset_ms + start_sample * 1000 / RATE,
@@ -589,20 +625,31 @@ impl Pipeline {
             self.segmenter = Some(LocalSegmenter::new()?);
         }
         let detector = self.segmenter.as_mut().unwrap();
-        let segment = detector.push(start_sample, samples)?;
+        let segment = detector.push_tracks(start_sample, samples)?;
         let end_ms = self.epoch_offset_ms + detector.resume_at() / 16;
         if let Some(segment) = segment {
             self.submit(segment)?;
-        } else if self.control.load(Ordering::SeqCst) == self.generation
-            && self.in_flight.is_none()
-            && self.pending_finals.is_empty()
-            && self.assembler.pending_start().is_none()
-            && end_ms >= self.covered_ms + 1000
-        {
-            self.results
-                .send(Ok(RecognitionUpdate::Covered { end_ms }))
-                .ok();
-            self.covered_ms = end_ms;
+        } else if self.in_flight.is_none() && self.pending_finals.is_empty() {
+            let gate = self.send_gate.clone();
+            let _gate = gate.lock().unwrap_or_else(|e| e.into_inner());
+            if self.generation != self.control.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            // No subsequent segment can overlap the cut once its samples
+            // have left VAD lookback. Don't wait for another speaker to flush.
+            if self
+                .assembler
+                .pending_end()
+                .is_some_and(|cut| end_ms * 16 >= cut)
+            {
+                self.publish_complete()?;
+            }
+            if self.assembler.pending_start().is_none() && end_ms >= self.covered_ms + 1000 {
+                self.results
+                    .send(Ok(RecognitionUpdate::Covered { end_ms }))
+                    .ok();
+                self.covered_ms = end_ms;
+            }
         }
         Ok(())
     }
@@ -615,11 +662,7 @@ impl Pipeline {
             return Ok(());
         }
         if self.pending_finals.len() >= MAX_PENDING_FINALS {
-            self.degraded.store(true, Ordering::SeqCst);
-            self.control.fetch_and(!1, Ordering::SeqCst);
-            self.sync_control()?;
-            self.results.send(Ok(RecognitionUpdate::LiveDegraded)).ok();
-            return Ok(());
+            return self.disable_generation(None);
         }
         segment.start_sample += self.epoch_offset_ms * RATE / 1_000;
         self.pending_finals.push_back(segment);
@@ -645,6 +688,7 @@ impl Pipeline {
         let generation = self.control.load(Ordering::SeqCst);
         if generation != self.generation {
             self.assembler = SentenceAssembler::new();
+            self.staged.clear();
             self.segmenter = None;
             self.pending_finals.clear();
             self.generation = generation;
@@ -689,30 +733,53 @@ impl Pipeline {
     }
 
     fn degrade(&mut self, error: anyhow::Error) -> Result<()> {
-        self.degraded.store(true, Ordering::SeqCst);
-        self.control.fetch_and(!1, Ordering::SeqCst);
-        self.sync_control()?;
-        self.results
-            .send(Err(error))
-            .map_err(|_| anyhow!("Transcript receiver closed"))?;
-        self.results
-            .send(Ok(RecognitionUpdate::LiveDegraded))
-            .map_err(|_| anyhow!("Transcript receiver closed"))?;
-        Ok(())
+        self.disable_generation(Some(error))
+    }
+
+    fn disable_generation(&mut self, error: Option<anyhow::Error>) -> Result<()> {
+        {
+            // Serialize with manual toggles, including publication. Never hold
+            // this lock while stopping a helper or waiting on its pipe.
+            let _gate = self.send_gate.lock().unwrap_or_else(|e| e.into_inner());
+            if self.generation & 1 == 0 || self.control.load(Ordering::SeqCst) != self.generation {
+                return Ok(());
+            }
+            self.control.store(self.generation & !1, Ordering::SeqCst);
+            self.degraded.store(true, Ordering::SeqCst);
+            if let Some(error) = error {
+                self.results
+                    .send(Err(error))
+                    .map_err(|_| anyhow!("Transcript receiver closed"))?;
+            }
+            self.results
+                .send(Ok(RecognitionUpdate::LiveDegraded))
+                .map_err(|_| anyhow!("Transcript receiver closed"))?;
+        }
+        self.sync_control()
     }
 
     fn accept(&mut self, work: Inference, result: Result<LocalAsrResult>) -> Result<()> {
-        let gate = self.send_gate.clone();
-        let _gate = gate.lock().unwrap_or_else(|error| error.into_inner());
-        if work.generation != self.control.load(Ordering::SeqCst) {
+        if work.generation != self.generation {
             return Ok(());
         }
         match result {
             Ok(result) => {
-                for sentence in self.assembler.push(result) {
-                    self.results
-                        .send(Ok(RecognitionUpdate::Final(local_final(sentence))))
-                        .map_err(|_| anyhow!("Transcript receiver closed"))?;
+                let gate = self.send_gate.clone();
+                let _gate = gate.lock().unwrap_or_else(|error| error.into_inner());
+                if work.generation != self.control.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                let end = result.end_sample;
+                self.staged.extend(self.assembler.push(result));
+                // Do not acknowledge a character-proportional timestamp while
+                // the rest of the same audio is still in memory. A switch can
+                // safely discard this group and replay it from the saved WAV.
+                let bounded = self.staged.first().is_some_and(|first| {
+                    end.saturating_sub(first.start_sample)
+                        >= super::transcript_assembly::HARD_LIMIT_SAMPLES
+                });
+                if bounded || self.assembler.pending_start().is_none() {
+                    self.publish_complete()?;
                 }
             }
             Err(error) => self.degrade(error)?,
@@ -720,10 +787,22 @@ impl Pipeline {
         Ok(())
     }
 
+    fn publish_complete(&mut self) -> Result<()> {
+        self.staged.extend(self.assembler.finish());
+        let update = match self.staged.len() {
+            0 => return Ok(()),
+            1 => RecognitionUpdate::Final(local_final(self.staged.pop().unwrap())),
+            _ => RecognitionUpdate::LocalBatch(self.staged.drain(..).map(local_final).collect()),
+        };
+        self.results
+            .send(Ok(update))
+            .map_err(|_| anyhow!("Transcript receiver closed"))
+    }
+
     fn finish(mut self) -> Result<()> {
         let finalization: Result<()> = (|| {
             let tail_start = self.mixer.next_sample;
-            let tail = self.mixer.finish();
+            let tail = self.mixer.finish_tracks();
             for (index, samples) in tail.chunks(VAD_FRAME).enumerate() {
                 self.feed_mixed(tail_start + (index * VAD_FRAME) as u64, samples)?;
             }
@@ -761,10 +840,10 @@ impl Pipeline {
                     }
                 }
             }
-            if let Some(sentence) = self.assembler.finish() {
-                self.results
-                    .send(Ok(RecognitionUpdate::Final(local_final(sentence))))
-                    .map_err(|_| anyhow!("Transcript receiver closed"))?;
+            let gate = self.send_gate.clone();
+            let _gate = gate.lock().unwrap_or_else(|e| e.into_inner());
+            if self.generation == self.control.load(Ordering::SeqCst) {
+                self.publish_complete()?;
             }
             self.results
                 .send(Ok(RecognitionUpdate::Partial(String::new())))
@@ -810,6 +889,153 @@ mod tests {
                     / u64::from(frame.sample_rate)
         });
         frames
+    }
+
+    #[test]
+    fn confirmed_sentences_are_published_together_at_the_actual_end_of_speech() {
+        let mut result_texts = ["大家好。预算不要改。", "要改之前先开会。"].into_iter();
+        let worker = LocalAsrWorker::for_test(move |segment| {
+            Ok(LocalAsrResult {
+                start_sample: segment.start_sample,
+                end_sample: segment.end_sample(),
+                text: result_texts.next().unwrap().into(),
+                forced_split: segment.forced_split,
+            })
+        });
+        let (send, receive) = mpsc::channel();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
+        for (start, end, forced) in [(0, 198400, true), (192800, 256000, false)] {
+            pipeline
+                .submit(UtteranceSegment {
+                    start_sample: start,
+                    samples: vec![0.1; (end - start) as usize],
+                    forced_split: forced,
+                })
+                .unwrap();
+        }
+        pipeline.finish_accepted().unwrap();
+        let RecognitionUpdate::LocalBatch(rows) = receive.recv().unwrap().unwrap() else {
+            panic!("expected a single atomic group");
+        };
+        assert_eq!(
+            rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(),
+            ["大家好。", "预算不要改之前先开会。"]
+        );
+        assert_eq!((rows[0].start_ms, rows[1].end_ms), (0, 16000));
+        assert_eq!(rows[0].end_ms, rows[1].start_ms);
+    }
+
+    #[test]
+    fn first_enable_leaves_both_discarded_prefixes_to_replay() {
+        use super::super::capture::{bounded_audio_frames, AudioIngressError};
+        for first in [AudioSource::Microphone, AudioSource::System] {
+            let (mic, microphone) = bounded_audio_frames(1).unwrap();
+            let (sys, system) = bounded_audio_frames(1).unwrap();
+            let (ahead, behind, other) = if first == AudioSource::Microphone {
+                (mic, sys, AudioSource::System)
+            } else {
+                (sys, mic, AudioSource::Microphone)
+            };
+            let worker = LocalAsrWorker::for_test(|_| panic!("silent suffix"));
+            let live =
+                LiveLocalHandle::spawn_controlled(worker, microphone, system, 0, false).unwrap();
+            let mut a = SourceTimeline::new(first, 1, 0, 48000, 2).unwrap();
+            let mut b = SourceTimeline::new(other, 1, 0, 48000, 2).unwrap();
+            let send = |tx: &super::super::capture::AudioFrameSink, mut frame: AudioFrame| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                loop {
+                    match tx.try_push(frame) {
+                        Ok(()) => break,
+                        Err(AudioIngressError::Backpressure(item)) => {
+                            assert!(std::time::Instant::now() < deadline);
+                            frame = item;
+                            std::thread::yield_now();
+                        }
+                        Err(_) => panic!("ASR stopped"),
+                    }
+                }
+            };
+            // Capacity one proves the first callback has been consumed while off.
+            send(&ahead, a.stamp(0, vec![0.25; 96000]).unwrap());
+            send(&ahead, a.stamp(1_000_000_000, vec![0.; 960]).unwrap());
+            live.set_live_enabled(true);
+            send(&behind, b.stamp(0, vec![0.; 87360]).unwrap());
+            send(&behind, b.stamp(910_000_000, vec![0.; 19200]).unwrap());
+            send(&ahead, a.stamp(1_010_000_000, vec![0.; 9600]).unwrap());
+            drop((ahead, behind));
+            let boundaries = live
+                .finish()
+                .into_iter()
+                .map(Result::unwrap)
+                .filter_map(|u| match u {
+                    RecognitionUpdate::CloudConnected { start_ms } => Some(start_ms),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(boundaries.len(), 1);
+            assert!(
+                (1000..=1010).contains(&boundaries[0]),
+                "{first:?} {boundaries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_callback_cannot_panic_or_advance_recovery() {
+        let mut timeline = SourceTimeline::new(AudioSource::Microphone, 1, 0, 48_000, 2).unwrap();
+        let mut frame = timeline.stamp(0, vec![0.; 1024]).unwrap();
+        assert_eq!(replay_through(&frame), Some(11 * 16));
+        frame.sample_rate = 0;
+        assert_eq!(replay_through(&frame), None);
+        frame.sample_rate = 48_000;
+        frame.channels = 0;
+        assert_eq!(replay_through(&frame), None);
+    }
+
+    #[test]
+    fn stale_detector_timeout_cannot_disable_reenabled_transcription() {
+        let worker = LocalAsrWorker::for_test(|_| panic!("no speech"));
+        let (tx, rx) = mpsc::channel();
+        let mut pipeline = Pipeline::new(worker, tx, 0).unwrap();
+        pipeline.control.store(5, Ordering::SeqCst);
+        pipeline.degrade(anyhow!("old detector timeout")).unwrap();
+        assert_eq!(pipeline.control.load(Ordering::SeqCst), 5);
+        assert!(!pipeline.degraded.load(Ordering::SeqCst));
+        pipeline.feed_mixed(16000, &[[0., 0.]; VAD_FRAME]).unwrap();
+        assert!(rx
+            .try_iter()
+            .map(Result::unwrap)
+            .all(|u| !matches!(u, RecognitionUpdate::LiveDegraded)));
+    }
+
+    #[test]
+    fn live_switch_cannot_acknowledge_an_estimated_sentence_boundary() {
+        let worker = LocalAsrWorker::for_test(|_| panic!("injected result"));
+        let (tx, rx) = mpsc::channel();
+        let mut pipeline = Pipeline::new(worker, tx, 0).unwrap();
+        let (_, answer) = mpsc::channel();
+        pipeline
+            .accept(
+                Inference {
+                    answer,
+                    generation: 1,
+                },
+                Ok(LocalAsrResult {
+                    start_sample: 0,
+                    end_sample: 198400,
+                    text: "大家好。预算不要改。".into(),
+                    forced_split: true,
+                }),
+            )
+            .unwrap();
+        pipeline.control.store(2, Ordering::SeqCst);
+        pipeline.finish_accepted().unwrap();
+        assert!(rx.try_iter().map(Result::unwrap).all(|u| !matches!(
+            u,
+            RecognitionUpdate::Final(_)
+                | RecognitionUpdate::LocalBatch(_)
+                | RecognitionUpdate::Covered { .. }
+        )));
     }
 
     #[test]
@@ -886,7 +1112,7 @@ mod tests {
         let mut pipeline = Pipeline::new(worker, send, 2000).unwrap();
         pipeline.control.store(4, Ordering::SeqCst);
         pipeline.control.store(7, Ordering::SeqCst);
-        pipeline.feed_mixed(16000, &[0.0; VAD_FRAME]).unwrap();
+        pipeline.feed_mixed(16000, &[[0., 0.]; VAD_FRAME]).unwrap();
         let updates = receive.try_iter().map(Result::unwrap).collect::<Vec<_>>();
         assert!(matches!(
             updates.first(),
@@ -911,7 +1137,7 @@ mod tests {
         pipeline.control.store(0, Ordering::SeqCst);
         for index in 0..200 {
             pipeline
-                .feed_mixed(index * VAD_FRAME as u64, &[0.8; VAD_FRAME])
+                .feed_mixed(index * VAD_FRAME as u64, &[[0.8, 0.]; VAD_FRAME])
                 .unwrap();
         }
         pipeline.finish().unwrap();
@@ -1497,6 +1723,10 @@ mod tests {
                 .unwrap_or_else(|error| panic!("pipeline at {position} ms: {error}"));
             for result in results.try_iter() {
                 match result.unwrap() {
+                    RecognitionUpdate::LocalBatch(rows) => {
+                        final_count += rows.len();
+                        final_end_ms = final_end_ms.max(rows.last().unwrap().end_ms);
+                    }
                     RecognitionUpdate::Final(result) => {
                         final_count += 1;
                         final_end_ms = final_end_ms.max(result.end_ms);
@@ -1508,9 +1738,16 @@ mod tests {
         }
         pipeline.finish().unwrap();
         for result in results.try_iter() {
-            if let RecognitionUpdate::Final(result) = result.unwrap() {
-                final_count += 1;
-                final_end_ms = final_end_ms.max(result.end_ms);
+            match result.unwrap() {
+                RecognitionUpdate::LocalBatch(rows) => {
+                    final_count += rows.len();
+                    final_end_ms = final_end_ms.max(rows.last().unwrap().end_ms);
+                }
+                RecognitionUpdate::Final(row) => {
+                    final_count += 1;
+                    final_end_ms = final_end_ms.max(row.end_ms);
+                }
+                _ => {}
             }
         }
         eprintln!(
@@ -1525,8 +1762,17 @@ mod tests {
 
         // Both queues can be ready during final inference.
         // Exercise the product consumer rather than only ordered Pipeline::feed.
-        let (mic_send, microphone) = super::super::capture::bounded_audio_frames(4096).unwrap();
-        let (sys_send, system) = super::super::capture::bounded_audio_frames(4096).unwrap();
+        // This case preloads the entire recording before the reader starts.
+        // Size only the fixture queues by source, including inputs >40.96 s.
+        let mic_count = backlogged_frames
+            .iter()
+            .filter(|f| f.source == AudioSource::Microphone)
+            .count();
+        let (mic_send, microphone) =
+            super::super::capture::bounded_audio_frames(mic_count).unwrap();
+        let (sys_send, system) =
+            super::super::capture::bounded_audio_frames(backlogged_frames.len() - mic_count)
+                .unwrap();
         for frame in backlogged_frames {
             match frame.source {
                 AudioSource::Microphone => mic_send.try_push(frame).unwrap(),
@@ -1545,6 +1791,9 @@ mod tests {
         let mut live_final_end_ms = 0;
         for update in handle.finish() {
             match update.unwrap_or_else(|error| panic!("backlogged live handle: {error}")) {
+                RecognitionUpdate::LocalBatch(rows) => {
+                    live_final_end_ms = live_final_end_ms.max(rows.last().unwrap().end_ms)
+                }
                 RecognitionUpdate::Final(result) => {
                     live_final_end_ms = live_final_end_ms.max(result.end_ms)
                 }
@@ -1629,6 +1878,12 @@ mod tests {
             let mut texts = Vec::new();
             for update in results.try_iter().map(Result::unwrap) {
                 match update {
+                    RecognitionUpdate::LocalBatch(rows) => {
+                        for row in rows {
+                            assert!(row.end_ms <= input.len() as u64 / 16);
+                            texts.push(row.text);
+                        }
+                    }
                     RecognitionUpdate::Final(row) => {
                         assert!(row.end_ms <= input.len() as u64 / 16);
                         texts.push(row.text);
@@ -1698,7 +1953,9 @@ mod tests {
             .any(|v| matches!(v, Ok(RecognitionUpdate::LiveDegraded))));
         assert!(!updates.iter().any(|v| matches!(
             v,
-            Ok(RecognitionUpdate::Final(_) | RecognitionUpdate::Covered { .. })
+            Ok(RecognitionUpdate::Final(_)
+                | RecognitionUpdate::LocalBatch(_)
+                | RecognitionUpdate::Covered { .. })
         )));
     }
 

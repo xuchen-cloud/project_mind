@@ -23,6 +23,7 @@ pub(super) struct PacketClock {
     stream_offset: u64,
     mode: ClockMode,
     last_end: Option<u64>,
+    batch_position: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -50,6 +51,12 @@ pub(super) struct PacketTime {
 }
 
 impl PacketClock {
+    /// One arrival anchor for all packets drained together. Subtract the whole
+    /// batch before placing its first packet, never each packet independently.
+    pub(super) fn begin_batch(&mut self, started: u64, now: u64, frames: u64) {
+        self.batch_position = Some(samples(now.saturating_sub(started)).saturating_sub(frames));
+    }
+
     // Timing metadata can be unusable even when GetBuffer returned valid PCM.
     // A discontinuity after our first packet is a separate, real loss signal.
     pub(super) fn place(
@@ -88,7 +95,9 @@ impl PacketClock {
             // Anchor once per continuous run. Advancing by delivered frames keeps
             // buffered packets contiguous even when drained at the same instant.
             self.mode = ClockMode::Local;
-            if self.last_end.is_some() && !resume {
+            if let Some(position) = self.batch_position {
+                position.max(self.stream_offset)
+            } else if self.last_end.is_some() && !resume {
                 next_sample
             } else {
                 samples(packet.now.saturating_sub(packet.started))
@@ -101,6 +110,7 @@ impl PacketClock {
         } else {
             next_sample
         };
+        self.batch_position = self.batch_position.map(|position| position + frames);
         self.last_end = Some(start + frames);
         Ok(start)
     }

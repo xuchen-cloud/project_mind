@@ -2,6 +2,8 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(any(test, target_os = "windows"))]
+mod preflight;
+#[cfg(any(test, target_os = "windows"))]
 mod wasapi_clock;
 #[cfg(any(test, target_os = "windows"))]
 mod wasapi_process;
@@ -661,5 +663,40 @@ mod tests {
         .expect("valid planar stereo PCM");
 
         assert_eq!(samples, vec![0.1, -0.1, 0.2, -0.2]);
+    }
+}
+
+/// Detect a lost continuous PCM callback without interpreting audio amplitude.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default)]
+pub(crate) struct CallbackLiveness(std::sync::atomic::AtomicU64);
+#[cfg(any(test, target_os = "macos"))]
+impl CallbackLiveness {
+    pub(crate) fn received(&self, elapsed: std::time::Duration) {
+        self.0.store(
+            elapsed.as_millis() as u64,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    pub(crate) fn expired(&self, elapsed: std::time::Duration) -> bool {
+        elapsed.as_millis().saturating_sub(u128::from(
+            self.0.load(std::sync::atomic::Ordering::Acquire),
+        )) > 2_000
+    }
+}
+#[cfg(test)]
+mod callback_liveness_tests {
+    use super::*;
+    use std::time::Duration;
+    #[test]
+    fn missing_first_or_later_pcm_expires_but_silent_callbacks_stay_healthy() {
+        let health = CallbackLiveness::default();
+        assert!(!health.expired(Duration::from_secs(2)));
+        assert!(health.expired(Duration::from_millis(2001)));
+        for second in 1..10 {
+            health.received(Duration::from_secs(second));
+            assert!(!health.expired(Duration::from_millis(second * 1000 + 999)));
+        }
+        assert!(health.expired(Duration::from_secs(12)));
     }
 }

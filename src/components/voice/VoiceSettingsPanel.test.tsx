@@ -293,6 +293,22 @@ describe("VoiceSettingsPanel", () => {
     ));
   });
 
+  it.each(["paraformer", "sense_voice_onnx"])("persists an explicit idle off/save/on/save for %s", async kind => {
+    const settings = await mocks.settingsGet();
+    mocks.settingsGet.mockResolvedValue({ ...settings, speechProfile: kind === "paraformer" ? settings.speechProfile : { kind, modelPackageId: "sensevoice-small-int8-2024-07-17" } });
+    renderPanel();
+    const toggle = await screen.findByRole("checkbox", { name: /实时转写（/ });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(mocks.settingsUpsert).toHaveBeenLastCalledWith(expect.objectContaining({ liveTranscriptionEnabled: false })));
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled());
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(mocks.settingsUpsert).toHaveBeenLastCalledWith(expect.objectContaining({ liveTranscriptionEnabled: true })));
+    expect(toggle).toBeChecked();
+    expect(mocks.liveTranscriptionSet).not.toHaveBeenCalled();
+  });
+
   it("keeps ready local recognition management collapsed until requested", async () => {
     mocks.settingsGet.mockResolvedValue({
       speechProfile: { kind: "sense_voice_onnx", modelPackageId: "sensevoice-small-int8-2024-07-17" },
