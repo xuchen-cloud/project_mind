@@ -1,7 +1,7 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { isProjectDocument, PROJECT_DOCUMENT_FILTER } from "../../lib/project-document";
-import { fileRelativePath, matchesFileFilter } from "../home/file-view-state";
+import { fileRelativePath, fileParentPath, matchesFileFilter } from "../home/file-view-state";
 import type { FileBrowserScope } from "../../lib/file-types";
 import { projectFilePathMatches } from "../../lib/project-file-navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -665,6 +665,7 @@ export function ProjectSidebar({
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       clearPendingOpen();
+      if (fileSelection.onClick(selectionItem(document), event)) return;
       if (onOpenDocument) {
         if (!openPreview(document)) onOpenDocument(document);
       } else {
@@ -970,6 +971,9 @@ export function ProjectSidebar({
                 {filteredDocuments.length > 0 ? (
                   filteredDocuments.map((document) => {
                     const item = selectionItem(document);
+                    const duplicatePath = duplicateNames.has(document.name)
+                      ? fileRelativePath(document.managedPath, owner.rootPath)
+                      : undefined;
                     const isEditing = editingDocumentId === document.id;
                     const isContextOpen = contextMenu?.documentId === document.id;
                     const tags = effectiveDocumentTagsById.get(document.id) ?? document.tags;
@@ -999,6 +1003,7 @@ export function ProjectSidebar({
                         data-context-open={isContextOpen || undefined}
                         tabIndex={0}
                         aria-label={buildDocumentAriaLabel(document.baseName, tags, ownerId)}
+                        aria-description={duplicatePath}
                         onClick={(event) => handleDocumentClick(document, event)}
                         onMouseDownCapture={(event) => handleDocumentMouseDownCapture(document, event)}
                         onContextMenu={(event) => {
@@ -1011,7 +1016,7 @@ export function ProjectSidebar({
                           <FileIcon name={document.name} size={filesOnly ? 12 : 20} />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="project-sidebar__file-title-line flex min-w-0 items-center gap-1.5">
                             {isEditing ? (
                               <LayoutInput data-appearance="layout"
                                 data-document-interactive="true"
@@ -1038,7 +1043,6 @@ export function ProjectSidebar({
                                 >
                                   {document.baseName}
                                 </p>
-                                {duplicateNames.has(document.name) ? <span className="text-caption text-text-muted" title={fileRelativePath(document.managedPath, owner.rootPath)}>{fileRelativePath(document.managedPath, owner.rootPath)}</span> : null}
                                 {document.versionCount > 0 ? (
                                   <DocumentVersionDropdown
                                     document={document as DocumentRecord}
@@ -1055,6 +1059,10 @@ export function ProjectSidebar({
                               </StatusBadge>
                             ) : null}
                           </span>
+                          {duplicatePath && !isEditing ? <span className="project-sidebar__file-path min-w-0 truncate text-caption text-text-muted" title={duplicatePath}>
+                            <span className="file-path-full">{duplicatePath}</span>
+                            <span className="file-path-parent">{fileParentPath(duplicatePath)}</span>
+                          </span> : null}
                         </span>
                         {document.health === "normal" && !isEditing && document.currentVersionNumber > 0 ? <span data-file-drop-update>更新版本</span> : null}
                         {document.isStarred ? <ListPinIndicator label="标星" /> : null}

@@ -105,7 +105,7 @@ export default function RecordHistoryDialog({ binding, target, assetHandlers, on
         </ChromeButton>)}
         {page?.nextBefore != null ? <Button type="button" size="sm" disabled={busy} onClick={() => void loadOlder()}>加载更早版本</Button> : null}
       </HomeSidebarList></div>
-      <div className="record-history__preview"><HomeSidebarList label="版本正文预览">
+      <div className="record-history__preview"><HomeSidebarList label="版本正文预览" keyboardScroll>
         {previewError ? <p role="alert" className="text-ui text-danger">{previewError}</p> : null}
         {selectedId && !preview && !previewError ? <p role="status" className="text-ui text-text-soft">正在读取版本正文…</p> : null}
         {preview ? <>

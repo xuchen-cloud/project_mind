@@ -27,7 +27,7 @@ export function ToolbarButton({
       size="icon-xs"
       data-active={active || undefined}
       className={cn(
-        "inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-6)] border border-transparent bg-transparent text-text-muted hover:bg-bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-50",
+        "inline-flex h-[var(--control-sm,1.75rem)] w-[var(--control-sm,1.75rem)] items-center justify-center rounded-[var(--radius-6)] border border-transparent bg-transparent text-text-muted hover:bg-bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-50",
         pressableFeedbackClassName,
         active &&
           "border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-accent",

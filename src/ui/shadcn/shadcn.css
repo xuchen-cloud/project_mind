@@ -14,6 +14,7 @@
   --color-ring: var(--ring);
 }
 
+@custom-variant classic (&:where(:root:not(.mind-modern) *));
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @layer components {

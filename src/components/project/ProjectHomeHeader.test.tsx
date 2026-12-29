@@ -50,3 +50,18 @@ it('renders the optional history action beside the recent heading', () => {
   fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
   expect(open).toHaveBeenCalledOnce();
 });
+
+it('keeps recent records and files aligned and exposes the complete truncated name', () => {
+  const items = [
+    { kind: 'record' as const, id: 1, title: '  ', visitedAt: 1797890000000 },
+    { kind: 'file' as const, id: 2, title: '客户需求评审'.repeat(16) + '.docx', visitedAt: 1797890000000 },
+  ];
+  render(<ProjectHomeRecentList items={items} visited onOpen={vi.fn()} />);
+  const rows = screen.getAllByRole('button');
+  expect(rows[0]).toHaveAccessibleName(/未命名记录/);
+  for (const row of rows) {
+    expect(row.querySelector('.project-home-recent__icon')).toHaveAttribute('aria-hidden', 'true');
+    expect(row).toHaveAttribute('data-button-variant', 'layout');
+  }
+  expect(screen.getByTitle(items[1].title)).toHaveTextContent(items[1].title);
+});

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { File, MessageSquare, Search, SquarePen } from "lucide-react";
+import { File, MessageSquare, Mic, NotebookPen, Search, SquarePen } from "lucide-react";
 import { formatRecentTime } from "../../lib/formatters";
 import type { ContentObject } from "../../lib/project-content-layout";
 import { Button } from "../../ui/components";
@@ -45,13 +45,16 @@ export function ProjectHomeRecentList({ items, visited, updates = [], historyAct
     }).slice(0, 12 - primary.length)
     : [];
   const renderItem = (item: HomeRecentItem) => {
-    const Icon = item.kind === "session" ? MessageSquare : File;
-    return <Button key={`${item.kind}:${item.id}`} variant="ghost" className="project-home-recent" onClick={() => onOpen(item)}>
-      {item.kind !== "record" && <span className="project-home-recent__icon"><Icon size={16} /></span>}
+    const record = item.kind === "record";
+    const Icon = record ? (item.isVoice ? Mic : NotebookPen) : item.kind === "file" ? File : MessageSquare;
+    const kind = record ? (item.isVoice ? "语音记录" : "记录") : item.kind === "file" ? "文件" : "会话";
+    const title = item.title.trim() || `未命名${kind}`;
+    return <Button key={`${item.kind}:${item.id}`} variant="layout" size="layout" className="project-home-recent" onClick={() => onOpen(item)}>
+      <span className="project-home-recent__icon" aria-hidden="true"><Icon size={16} /></span>
       <span className="project-home-recent__content">
-        <span className="project-home-recent__title">{item.title || "未命名"}</span>
+        <span className="project-home-recent__title" title={title}>{title}</span>
       </span>
-      <span className="project-home-recent__kind">{item.kind === "record" ? "记录" : item.kind === "file" ? "文件" : "会话"}</span>
+      <span className="project-home-recent__kind">{kind}</span>
       <time dateTime={Number.isFinite(item.visitedAt) ? new Date(item.visitedAt).toISOString() : undefined}>{formatRecentTime(item.visitedAt)}</time>
     </Button>;
   };

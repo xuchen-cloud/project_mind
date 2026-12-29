@@ -27,6 +27,10 @@
   --color-text-soft: var(--color-text-tertiary);
   --color-accent: #235bcc;
   --color-violet: #6242bd;
+  --reference-note: var(--color-success);
+  --reference-todo: var(--color-accent);
+  --reference-document: var(--color-violet);
+  --mention-accent: var(--color-accent);
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Mind Noto Sans", sans-serif;
   --font-sans: var(--font-ui);
   --shadow-sm: 0 1px 4px #13294912;
@@ -135,6 +139,7 @@
   --home-cover-fade: color-mix(in srgb, var(--color-bg) 12%, transparent);
   --home-topbar: var(--color-bg-subtle);
   --text-caption: var(--type-caption-size);
+  --text-caption--line-height: var(--type-caption-line);
   --text-ui: var(--type-label-size);
   --text-ui--line-height: var(--type-label-line);
   --text-body: var(--type-body-size);

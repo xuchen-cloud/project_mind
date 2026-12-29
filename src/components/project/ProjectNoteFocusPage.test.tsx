@@ -1124,7 +1124,7 @@ describe("ProjectNoteFocusPage keyboard flow", () => {
     await user.type(titleInput, "新标题");
     await user.keyboard("{Tab}");
 
-    const tagInput = screen.getByRole("textbox", { name: "新增标签" });
+    const tagInput = screen.getByRole("combobox", { name: "新增标签" });
     await waitFor(() => expect(tagInput).toHaveFocus());
     expect(recordMocks.saveProjectRecord).toHaveBeenCalledWith(
       expect.objectContaining({ noteId: 7, title: "新标题" }),
@@ -1148,7 +1148,7 @@ describe("ProjectNoteFocusPage keyboard flow", () => {
     body.focus();
     await act(async () => finish({ ...currentNote, title: "新标题" }));
     expect(body).toHaveFocus();
-    expect(screen.getByRole("textbox", { name: "新增标签" })).not.toHaveFocus();
+    expect(screen.getByRole("combobox", { name: "新增标签" })).not.toHaveFocus();
   });
 
   it.each([false, true])("keeps the focus page height constrained without a local Todo rail (embedded=%s)", async (embedded) => {
@@ -1179,7 +1179,7 @@ describe("ProjectNoteFocusPage keyboard flow", () => {
     await user.type(titleInput, "回车标题");
     await user.keyboard("{Enter}");
 
-    const tagInput = screen.getByRole("textbox", { name: "新增标签" });
+    const tagInput = screen.getByRole("combobox", { name: "新增标签" });
     await waitFor(() => expect(tagInput).toHaveFocus());
     expect(recordMocks.saveProjectRecord).toHaveBeenCalledWith(
       expect.objectContaining({ noteId: 7, title: "回车标题" }),
@@ -1190,7 +1190,7 @@ describe("ProjectNoteFocusPage keyboard flow", () => {
     const user = userEvent.setup();
     render(<ProjectNoteFocusPage />);
 
-    const tagInput = await screen.findByRole("textbox", { name: "新增标签" });
+    const tagInput = await screen.findByRole("combobox", { name: "新增标签" });
     await user.type(tagInput, "紧急{Enter}");
 
     await waitFor(() => {
@@ -1212,7 +1212,7 @@ describe("ProjectNoteFocusPage keyboard flow", () => {
     await user.clear(titleInput);
     await user.type(titleInput, "直接加标签的标题");
 
-    const tagInput = screen.getByRole("textbox", { name: "新增标签" });
+    const tagInput = screen.getByRole("combobox", { name: "新增标签" });
     await user.click(tagInput);
     await user.type(tagInput, "紧急{Enter}");
 

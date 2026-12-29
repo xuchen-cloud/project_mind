@@ -518,3 +518,18 @@ function rect({
     toJSON: () => {},
   } as DOMRect;
 }
+
+it("returns keyboard focus to the invoking row on Escape", async () => {
+  const user = userEvent.setup();
+  const view = render(<button>记录</button>);
+  const row = screen.getByRole("button", { name: "记录" });
+  row.focus();
+  const close = vi.fn();
+  view.rerender(<><button>记录</button><ActionContextMenu x={20} y={30} onClose={close}
+    actions={[{ label: "重命名", onSelect: vi.fn() }]} /></>);
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem")).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(close).toHaveBeenCalledOnce();
+  expect(row).toHaveFocus();
+});

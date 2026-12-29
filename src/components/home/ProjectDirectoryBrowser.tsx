@@ -1,6 +1,6 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { isProjectDocument } from "../../lib/project-document";
-import { fileRelativePath, matchesFileFilter, fileViewPreferences } from "./file-view-state";
+import { fileRelativePath, fileParentPath, matchesFileFilter, fileViewPreferences } from "./file-view-state";
 import { directoryQueryRelativePath, matchesDirectoryQueryBinding, projectDirectoryQueryKey } from "../../lib/project-directory-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -158,6 +158,7 @@ function DirectoryBranch({ view, projectId, workspaceRoot, binding, rootPath, re
           documentId: dropDocument.id, projectId: dropDocument.projectId, managedPath: dropDocument.managedPath,
           expectedVersionNumber: dropDocument.currentVersionNumber }) : undefined}
         aria-label={entry.name}
+        aria-description={entry.kind === "file" && view.duplicates.has(entry.name) ? entry.relativePath : undefined}
         aria-current={entry.kind === "file" && entry.relativePath === activeRelativePath ? "true" : undefined}
         aria-expanded={entry.kind === "directory" ? expanded.has(entry.relativePath) : undefined}
         onMouseDown={event => selection.onMouseDown(item, event)}
@@ -177,7 +178,15 @@ function DirectoryBranch({ view, projectId, workspaceRoot, binding, rootPath, re
           setExpanded(previous => { const next = new Set(previous); if (next.has(entry.relativePath)) next.delete(entry.relativePath); else next.add(entry.relativePath); return next; });
         }}>
         {entry.kind === "directory" ? <ChevronRight size={12} strokeWidth={1.5} className="project-directory__chevron" aria-hidden="true" /> : <FileIcon name={entry.name} size={12} />}
-        <span className="project-directory__name" title={entry.relativePath}>{entry.name}{entry.kind === "file" && view.duplicates.has(entry.name) ? <small className="project-directory__relative-path">{entry.relativePath}</small> : null}</span>
+        <span className="project-directory__name" title={entry.relativePath}>
+          {entry.name}
+          {entry.kind === "file" && view.duplicates.has(entry.name) ? (
+            <small className="project-directory__relative-path">
+              <span className="file-path-full">{entry.relativePath}</span>
+              <span className="file-path-parent">{fileParentPath(entry.relativePath)}</span>
+            </small>
+          ) : null}
+        </span>
         {entry.kind === "directory" ? <><span data-file-drop-directory={entry.relativePath}>复制到此目录</span><span data-file-internal-target={entry.relativePath}>移动到此目录</span></> : null}
         {canUpdate ? <span data-file-drop-update>更新版本</span> : null}
         {starred ? <ListPinIndicator label="标星" /> : null}

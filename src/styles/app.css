@@ -135,12 +135,19 @@
   --radius-xl: var(--radius-12);
   --shadow-sm: var(--shadow-sm);
   --shadow-md: var(--shadow-md);
+}
+
+/* Keep utility sizes as references so the modern root can change the scale. */
+@theme {
   --text-caption: 0.6875rem;
   --text-caption--line-height: 1rem;
   --text-ui: 0.75rem;
   --text-ui--line-height: 1.125rem;
   --text-body: 0.875rem;
   --text-body--line-height: 1.375rem;
+}
+
+@theme inline {
   --text-title: 1rem;
   --text-title--line-height: 1.5rem;
   --text-headline: 1.25rem;
@@ -2328,19 +2335,19 @@ textarea {
 }
 
 .internal-reference-chip[data-ref-kind="note"] .internal-reference-chip__kind {
-  background: color-mix(in srgb, #0f766e 14%, var(--color-bg));
-  color: #0f766e;
+  background: color-mix(in srgb, var(--reference-note, #0f766e) 14%, var(--color-bg));
+  color: var(--reference-note, #0f766e);
 }
 
 
 .internal-reference-chip[data-ref-kind="todo"] .internal-reference-chip__kind {
-  background: color-mix(in srgb, #2563eb 14%, var(--color-bg));
-  color: #2563eb;
+  background: color-mix(in srgb, var(--reference-todo, #2563eb) 14%, var(--color-bg));
+  color: var(--reference-todo, #2563eb);
 }
 
 .internal-reference-chip[data-ref-kind="document"] .internal-reference-chip__kind {
-  background: color-mix(in srgb, #7c3aed 14%, var(--color-bg));
-  color: #7c3aed;
+  background: color-mix(in srgb, var(--reference-document, #7c3aed) 14%, var(--color-bg));
+  color: var(--reference-document, #7c3aed);
 }
 
 .internal-reference-chip.is-broken {
@@ -2356,10 +2363,10 @@ textarea {
   max-width: 100%;
   margin-inline: 0.08rem;
   padding: 0.04em 0.45em 0.07em;
-  border: 1px solid color-mix(in srgb, #2563eb 26%, var(--color-border));
+  border: 1px solid color-mix(in srgb, var(--mention-accent, #2563eb) 26%, var(--color-border));
   border-radius: 999px;
-  background: color-mix(in srgb, #2563eb 10%, var(--color-bg));
-  color: color-mix(in srgb, #1d4ed8 85%, var(--color-text));
+  background: color-mix(in srgb, var(--mention-accent, #2563eb) 10%, var(--color-bg));
+  color: var(--mention-accent, color-mix(in srgb, #1d4ed8 85%, var(--color-text)));
   font-size: 0.94em;
   line-height: 1.3;
   text-decoration: none;
@@ -2373,8 +2380,8 @@ textarea {
 }
 
 .contact-mention-chip:hover {
-  border-color: color-mix(in srgb, #2563eb 42%, var(--color-border));
-  background: color-mix(in srgb, #2563eb 16%, var(--color-bg));
+  border-color: color-mix(in srgb, var(--mention-accent, #2563eb) 42%, var(--color-border));
+  background: color-mix(in srgb, var(--mention-accent, #2563eb) 16%, var(--color-bg));
 }
 
 .contact-mention-chip:focus-visible {

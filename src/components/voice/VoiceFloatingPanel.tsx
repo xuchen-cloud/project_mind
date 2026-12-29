@@ -127,18 +127,18 @@ export function VoiceFloatingPanel({ onChanged, onOpenRecord }: VoiceFloatingPan
   return (
     <section
       aria-label="语音录制控制"
-      className="flex shrink-0 items-center justify-center gap-3 border-b border-border bg-bg px-4 py-1.5"
+      className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-b border-border bg-bg px-4 py-1.5"
     >
       <Button size="sm" variant="ghost" onClick={() => onOpenRecord(session)}>{ending ? "打开录音记录" : "打开正在录制的记录"}</Button>
       {ending && session.pauseReason ? <p role="status" className="text-caption text-text-muted">{session.pauseReason}</p> : null}
       {session.activityWarning ? <p role="status" className="text-caption text-text-muted">{session.activityWarning}</p> : null}
       {!ending && session.liveTranscriptionDegraded ? <p role="status" className="text-caption text-text-muted">{paused ? "已暂停，文字稍后补齐" : "录音正常，文字稍后补齐"}</p> : null}
       {paused && session.pauseReason && session.pauseReason !== "user" ? <p role="status" className="text-caption text-text-muted">暂停原因：{session.pauseReason}</p> : null}
-      <div className="flex items-center justify-center gap-2">
+      <div className="flex flex-wrap items-center justify-center gap-2">
       <Button size="sm" variant="secondary" aria-label="打开录音浮窗" leadingIcon={<ExternalLink size={13} />}
         onClick={() => void desktopApi.openVoiceCaptionWindow().catch((error) => pushToast({ tone: "error", title: "无法打开字幕浮窗", detail: String(error) }))}>浮窗</Button>
-      <span className="flex items-center gap-2 pr-1 text-ui font-medium text-text">
-        <span className={ending || paused ? "h-2 w-2 rounded-full bg-warning" : "h-2 w-2 animate-pulse rounded-full bg-danger motion-reduce:animate-none"} />
+      <span className="flex shrink-0 items-center gap-2 pr-1 text-ui font-medium text-text">
+        <span className={ending || paused ? "h-2 w-2 rounded-full bg-warning" : "h-2 w-2 animate-pulse rounded-full bg-danger motion-reduce:animate-none [.mind-modern_&]:animate-none"} />
         {ending ? "音频待保存" : paused ? "已暂停" : "录音中"}
         <span className="font-mono tabular-nums text-text-muted">{formatDuration(session.activeMs)}</span>
       </span>

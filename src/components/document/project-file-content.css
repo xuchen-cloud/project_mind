@@ -36,3 +36,24 @@
 .html-webview__stage { flex:1; min-height:0; min-width:0; display:flex; justify-content:center; overflow:hidden; background:var(--color-bg-muted); }
 .html-webview__host { max-width:100%; height:100%; flex:none; background:var(--color-bg); }
 .html-webview > .project-file-content__notice { flex:none; overflow-wrap:anywhere; }
+
+/* In split panes keep filename and actions reachable, including Office editing. */
+.mind-modern .project-file-content__toolbar {
+  flex-wrap: wrap;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.mind-modern .project-file-content__toolbar strong { flex-basis: 7em; }
+.mind-modern .project-file-content__toolbar .project-file-content__icon-button {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-6);
+}
+.mind-modern .project-file-content__office-actions {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.mind-modern .project-file-content__toolbar .project-file-content__icon-button[aria-pressed="true"] {
+  color: var(--color-accent);
+  background: var(--color-bg-active);
+}

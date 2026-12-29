@@ -244,13 +244,13 @@ export function VoiceCaptionWindow() {
           {session && !savedRecord && profileConfigured && !collapsed ? <IconButton size="sm" className="voice-caption-icon-button" disabled={busy || !!savedRecord || ending} aria-label={recognitionEnabled ? "关闭实时转写" : "开启实时转写"} aria-pressed={!!recognitionEnabled} title={recognitionEnabled ? "关闭实时转写" : "开启实时转写"} onClick={() => void changeSession(() => voiceApi.liveTranscriptionSet({ sessionId: session.sessionId, expectedRevision: session.revision, enabled: !recognitionEnabled }))}><Captions size={14} /></IconButton> : null}
           {profileConfigured ? (collapsed
             ? <IconButton size="sm" className="voice-caption-icon-button" aria-label="展开字幕" title="展开字幕" onClick={() => void toggleCollapsed()}><ChevronUp size={14} /></IconButton>
-            : <Button size="sm" variant="secondary" aria-label="折叠字幕" onClick={() => void toggleCollapsed()} leadingIcon={<ChevronDown size={13} />} />) : null}
-          {recognitionEnabled && !collapsed ? <Button size="sm" variant="secondary" aria-label="关闭浮窗" onClick={() => void toggleCollapsed()} leadingIcon={<X size={13} />} /> : null}
+            : <Button size="sm" variant="secondary" aria-label="折叠字幕" title="折叠字幕" onClick={() => void toggleCollapsed()} leadingIcon={<ChevronDown size={13} />} />) : null}
+          {recognitionEnabled && !collapsed ? <Button size="sm" variant="secondary" aria-label="关闭浮窗" title="关闭浮窗" onClick={() => void toggleCollapsed()} leadingIcon={<X size={13} />} /> : null}
         </div>
       </div>
       {!collapsed ? (
         <>
-          <div ref={scrollRef} onScroll={measureEdges} className="voice-caption-scroll" style={{ maskImage: `linear-gradient(to bottom, color-mix(in srgb, black ${(1 - edges.top) * 100}%, transparent), black min(24px, 35%), black max(calc(100% - 24px), 65%), color-mix(in srgb, black ${(1 - edges.bottom) * 100}%, transparent))` }}>
+          <div ref={scrollRef} tabIndex={0} role="region" aria-label="字幕内容" onScroll={measureEdges} className="voice-caption-scroll" style={{ maskImage: `linear-gradient(to bottom, color-mix(in srgb, black ${(1 - edges.top) * 100}%, transparent), black min(24px, 35%), black max(calc(100% - 24px), 65%), color-mix(in srgb, black ${(1 - edges.bottom) * 100}%, transparent))` }}>
             {captions.length || interim ? (
               <ol aria-label="实时字幕" aria-live="polite" className="voice-caption-lines">
                 {captions.map((caption) => <li className="voice-caption-line" key={caption.id}>{caption.text}</li>)}

@@ -16,7 +16,6 @@ useEffect,
 useMemo,
 useRef,
 useState,
-type MouseEvent as ReactMouseEvent,
 useId,
 } from "react";
 import { useNavigate,useParams,useSearchParams } from "react-router-dom";
@@ -201,7 +200,7 @@ export function ProjectOverviewPage({
   const updates = useMemo(() => {
     if (!modernLayout) return [];
     const notes = allRecords.map(record => ({
-      kind: "record" as const, id: record.id, title: record.title || "未命名记录",
+      kind: "record" as const, id: record.id, title: record.title?.trim() || "未命名记录", isVoice: record.isVoice,
       visitedAt: Date.parse(record.updatedAt),
     }));
     const files = (projectPage?.projectDocuments ?? []).map(file => ({
@@ -214,7 +213,7 @@ export function ProjectOverviewPage({
     return recentContent.flatMap(item => {
       if (item.kind !== "record") return [item];
       const record = recordsById.get(Number(item.id));
-      return record ? [{ ...item, title: record.title }] : [];
+      return record ? [{ ...item, title: record.title, isVoice: record.isVoice }] : [];
     });
   }, [recentContent, updates]);
   const recordSearchQuery = searchParams.get("recordQuery") ?? "";
@@ -493,10 +492,8 @@ export function ProjectOverviewPage({
     removeRecordFromProjectCache(note.id);
   }
 
-  function openRecordContextMenu(event: ReactMouseEvent, noteId: number) {
-    event.preventDefault();
-    event.stopPropagation();
-    setRecordContextMenu({ x: event.clientX, y: event.clientY, noteId });
+  function openRecordContextMenu(point: { x: number; y: number }, noteId: number) {
+    setRecordContextMenu({ ...point, noteId });
   }
 
   function clearRecordFocus() {
@@ -661,7 +658,7 @@ export function ProjectOverviewPage({
             items={recentItems.length ? recentItems : updates}
             updates={recentItems.length ? updates : undefined}
             onOpen={item => {
-              void openProjectContent({ workspaceRoot, projectId, object: { kind: item.kind, id: item.id, title: item.title } }).catch((error: unknown) =>
+              void openProjectContent({ workspaceRoot, projectId, object: { kind: item.kind, id: item.id, title: item.title, isVoice: item.isVoice } }).catch((error: unknown) =>
                 pushToast({ tone: "error", title: "打开内容失败", detail: String(error) }));
             }} /> : null}
           <div id={historyId} className="project-home-history" hidden={!showHistory}>

@@ -1,0 +1,55 @@
+/* Keep the title and its voice marker together in narrow modern record cards. */
+.mind-modern .home-page .project-history-record .project-history-record__title {
+  display:flex;
+  align-items:flex-start;
+  gap:var(--space-6);
+  min-width:0;
+}
+.mind-modern .home-page .project-history-record__title-text {
+  min-width:0;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+}
+.mind-modern .home-page .project-history-record__voice-icon {
+  flex:none;
+  margin-left:0;
+  margin-top:var(--space-2);
+}
+.project-history-record__open-error {
+  margin:0;
+  padding:0 var(--space-16) var(--space-12);
+  overflow-wrap:anywhere;
+}
+
+.mind-modern .home-page .project-history-record:not(.project-history-record--editing) {
+  background: var(--background);
+  border-radius: var(--radius-8);
+  box-shadow: none;
+  transition: background-color var(--duration-standard) var(--ease-soft);
+}
+.mind-modern .home-page .project-history-record:not(.project-history-record--editing):hover {
+  background: var(--color-bg-hover);
+  box-shadow: none;
+}
+.mind-modern .home-page .project-history-record__surface {
+  cursor: pointer;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mind-modern .home-page .project-history-record__surface[aria-busy="true"] { cursor: progress; }
+.mind-modern .home-page .project-history-record__surface:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.mind-modern .home-page .home-record-preview > p {
+  color: var(--color-text-secondary);
+  line-height: var(--type-body-line);
+  overflow-wrap: anywhere;
+}
+.mind-modern .home-record-footer .home-record-tags { min-width: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .mind-modern .home-page .project-history-record:not(.project-history-record--editing) { transition: none; }
+}

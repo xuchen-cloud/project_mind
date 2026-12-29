@@ -238,16 +238,17 @@ function ActionContextMenuLevel({
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [openSubmenuIndex, setOpenSubmenuIndex] = useState<number | null>(null);
   const [openSubmenuTop, setOpenSubmenuTop] = useState(0);
   const [openSubmenuSide, setOpenSubmenuSide] = useState<"left" | "right">("right");
 
   useEffect(() => {
-    if (autoFocus) {
-      menuRef.current?.focus();
-    }
-  }, [actions, autoFocus]);
+    if (!autoFocus || menuRef.current?.contains(document.activeElement)) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    menuRef.current?.focus();
+  }, [autoFocus]);
 
   const navigationItems = () => actions.some(action => action.type === "scroll-actions")
       ? Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(':scope > button[role="menuitem"], :scope > .context-menu__scroll-actions button[role="menuitem"]') ?? [])
@@ -328,6 +329,7 @@ function ActionContextMenuLevel({
           event.preventDefault();
           event.stopPropagation();
           onClose();
+          opener.current?.focus({ preventScroll: true });
           return;
         }
         const activeIndex = navigationItems().findIndex(item => item === document.activeElement);

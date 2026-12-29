@@ -8,7 +8,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { Pin, PinOff, Save, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -178,10 +177,8 @@ export function WorkspaceOverviewHistory({
     finally { creationActive.current = false; setCreatingRecord(false); }
   }
 
-  function openRecordContextMenu(event: ReactMouseEvent, noteId: number) {
-    event.preventDefault();
-    event.stopPropagation();
-    setRecordContextMenu({ x: event.clientX, y: event.clientY, noteId });
+  function openRecordContextMenu(point: { x: number; y: number }, noteId: number) {
+    setRecordContextMenu({ ...point, noteId });
   }
 
   return (

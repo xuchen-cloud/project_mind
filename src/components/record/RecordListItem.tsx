@@ -1,3 +1,4 @@
+import "./record-list-item.css";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { VoiceRecordIcon } from "../icons/ContentTypeIcon";
 import { HomeRecordPreview } from "../home/HomeRecordPreview";
@@ -92,7 +93,7 @@ interface RecordListItemProps<TRecord extends RecordListItemRecord> {
   contactMentionOptions: RichEditorContactMentionOptions;
   scrollParentSelector: string;
   onOpenFocusPage: (record: TRecord) => Promise<void> | void;
-  onOpenContextMenu: (event: ReactMouseEvent, recordId: number) => void;
+  onOpenContextMenu: (point: { x: number; y: number }, recordId: number) => void;
   onOpenInternalReference: (reference: InternalReferenceTarget) => Promise<boolean> | boolean;
   onCreatedTag?: (tag: ProjectTagRecord) => void;
   onOpenAiSettings: () => void;
@@ -118,6 +119,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
 }: RecordListItemProps<TRecord>) {
   const modern = useModernLayout();
   const [editing, setEditing] = useState(false);
+  const [openingFocusPage, setOpeningFocusPage] = useState(false);
   const [showTagEditor, setShowTagEditor] = useState(false);
   const [autoFocusEditor, setAutoFocusEditor] = useState(true);
   const [autoFocusPoint, setAutoFocusPoint] = useState<RichEditorAutoFocusPoint | null>(null);
@@ -401,13 +403,21 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
   }
 
   async function openFocusPage() {
-    cancelQuickNoteRecordMetadata(record.id, projectId ?? undefined);
-    if (editing) {
-      if (canonical.error && !editingReady && !coordinator.getLatestSnapshot(recordSaveKey)) exitEditing();
-      else if (!await saveAndExitEditing()) return;
+    if (focusPageOpeningRef.current) return;
+    focusPageOpeningRef.current = true;
+    setOpeningFocusPage(true);
+    setSaveError(null);
+    try {
+      cancelQuickNoteRecordMetadata(record.id, projectId ?? undefined);
+      if (editing) {
+        if (canonical.error && !editingReady && !coordinator.getLatestSnapshot(recordSaveKey)) exitEditing();
+        else if (!await saveAndExitEditing()) return;
+      }
+      await onOpenFocusPage(record);
+    } finally {
+      focusPageOpeningRef.current = false;
+      if (mounted.current) setOpeningFocusPage(false);
     }
-
-    await onOpenFocusPage(record);
   }
 
   function openFocusPageFromBrowseDoubleClick(event: ReactMouseEvent) {
@@ -433,14 +443,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
     event.stopPropagation();
     browseEditStartedAtRef.current = null;
 
-    if (focusPageOpeningRef.current) {
-      return;
-    }
-
-    focusPageOpeningRef.current = true;
-    void openFocusPage().catch(reportSaveError).finally(() => {
-      focusPageOpeningRef.current = false;
-    });
+    void openFocusPage().catch(reportSaveError);
   }
 
   function handleRecordMouseDownCapture(event: ReactMouseEvent) {
@@ -542,7 +545,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
               onBlur={() => void handleTitleBlur().catch(reportSaveError)}
             />
           ) : (
-            <p className="project-history-record__title">{titleDisplay}{record.isVoice ? <VoiceRecordIcon className="project-history-record__voice-icon" size={15} aria-label="语音记录" /> : null}</p>
+            <p className="project-history-record__title"><span className="project-history-record__title-text" title={titleDisplay}>{titleDisplay}</span>{record.isVoice ? <VoiceRecordIcon className="project-history-record__voice-icon" size={15} aria-label="语音记录" /> : null}</p>
           )}
         </div>
         <div className="project-history-record__header-actions">
@@ -636,7 +639,9 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
           return;
         }
 
-        onOpenContextMenu(event, record.id);
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenContextMenu({ x: event.clientX, y: event.clientY }, record.id);
       }}
       className={cn(
         "project-history-record",
@@ -712,6 +717,8 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
       ) : (
         <div
           role="button"
+          aria-label={homepage ? `打开${record.isVoice ? "语音记录" : "记录"} ${titleDisplay}` : undefined}
+          aria-busy={openingFocusPage || undefined}
           tabIndex={0}
           className="project-history-record__surface"
           onClick={homepage ? () => { void openFocusPage().catch(reportSaveError); } : undefined}
@@ -739,16 +746,22 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
             });
           }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") {
+            if (event.target !== event.currentTarget || event.repeat || event.nativeEvent.isComposing) return;
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              onOpenContextMenu({ x: rect.left + 12, y: rect.bottom + 6 }, record.id);
               return;
             }
-
+            if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
             if (homepage) void openFocusPage().catch(reportSaveError);
             else enterEditing();
           }}
         >
           {renderHeaderStack()}
+          {openingFocusPage ? <span role="status" className="sr-only">正在打开记录…</span> : null}
           {homepage ? <HomeRecordPreview html={record.contentHtml} markdown={record.contentMarkdown} active={active} /> : <CollapsibleRecordContent>
             <RichTextViewer
               html={record.contentHtml}
@@ -761,6 +774,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
           {homepage && recordTags.length > 0 ? <div className="home-record-footer"><div className="home-record-tags">{renderTagRow()}</div></div> : null}
         </div>
       )}
+      {!editing && saveError ? <p role="alert" className="project-history-record__open-error text-ui text-danger">{saveError}</p> : null}
     </article>
   );
 }

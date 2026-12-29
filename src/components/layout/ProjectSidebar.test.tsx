@@ -725,3 +725,17 @@ function createFileDrop(path: string): DataTransfer {
     getData: vi.fn(() => ""),
   } as unknown as DataTransfer;
 }
+
+it.each([1, null])("keeps flat File keyboard selection consistent with pointer selection (owner=%s)", owner => {
+  closeFilePreview();
+  const document = buildDocument({ projectId: owner });
+  renderWithProviders(<ProjectSidebar filesOnly fileScope={{ workspaceRoot: "/tmp/workspace", projectId: owner, name: "Files", rootPath: "/files" }} documents={[document]} onOpenProject={() => undefined} />);
+  const row = screen.getByRole("button", { name: /^brief.pdf/ });
+  fireEvent.keyDown(row, { key: " ", ctrlKey: true });
+  expect(row).toHaveAttribute("aria-pressed", "true");
+  expect(useFilePreviewStore.getState().request).toBeNull();
+  fireEvent.keyDown(row, { key: " ", ctrlKey: true });
+  expect(row).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(row, { key: "Enter" });
+  expect(row).toHaveAttribute("aria-pressed", "true");
+});

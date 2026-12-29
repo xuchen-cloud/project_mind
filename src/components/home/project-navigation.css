@@ -59,3 +59,23 @@
 }
 .project-sidebar__file-row.is-active .project-sidebar__file-name,
 .project-sidebar__file-row.is-active .project-sidebar__file-icon { color:inherit; }
+
+/* File rows share record navigation density; duplicate locations get a second line. */
+:root.mind-modern :is(.project-sidebar__file-row, .project-directory__entry) {
+  min-height: var(--control-directory-item);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+.mind-modern .project-sidebar__file-name { font-size: inherit; line-height: inherit; }
+.project-sidebar__file-path { display: block; }
+.file-path-parent { display: none; }
+.mind-modern .file-path-full { display: none; }
+.mind-modern .file-path-parent { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mind-modern :is(.project-sidebar__file-path, .project-directory__relative-path) {
+  max-width: 100%;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--color-text-tertiary);
+}
+.mind-modern :is(.project-sidebar__file-row, .project-directory__entry):has(.file-path-parent) { min-height: 46px; }
+.mind-modern .project-sidebar__file-title-line { gap: var(--space-4); }

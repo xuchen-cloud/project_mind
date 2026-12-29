@@ -379,6 +379,29 @@ describe("WorkspaceTopBar", () => {
     expect(onSearchSelect).toHaveBeenCalledWith(expect.objectContaining({ kind: "note", id: 8 }));
   });
 
+  it("keeps IME confirmation in the search field and scrolls keyboard selection into view", () => {
+    const onSearchSelect = vi.fn();
+    render(<WorkspaceTopBar projects={[]} activeProjectId={null} searchInput="记录"
+      onSearchInput={vi.fn()} searchResults={[{ kind: "workspace_note", id: 4, projectId: null,
+        title: "工作区记录", subtitle: "Workspace", matchedText: "工作区记录" }]}
+      searching={false} onOpenProject={vi.fn()} onOpenWorkspace={vi.fn()}
+      onSwitchWorkspace={vi.fn()} onOpenSettings={vi.fn()} onSearchSelect={onSearchSelect} />);
+    const input = screen.getByRole("combobox", { name: "全局搜索" });
+    fireEvent.focus(input);
+    expect(screen.getByRole("region", { name: "全局搜索结果滚动区域" })).toBeInTheDocument();
+    const result = screen.getByRole("option");
+    const scrollIntoView = vi.fn();
+    result.scrollIntoView = scrollIntoView;
+    fireEvent.keyDown(input, { key: "ArrowDown", isComposing: true });
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(onSearchSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSearchSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 4 }));
+  });
+
   it("shows localized result kinds and the matched context", () => {
     render(
       <WorkspaceTopBar

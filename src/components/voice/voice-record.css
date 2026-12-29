@@ -1,0 +1,58 @@
+.voice-playback {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.voice-playback-timeline {
+  display: contents;
+}
+
+.mind-modern .voice-playback-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.mind-modern .voice-playback-timeline {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.mind-modern .voice-playback-controls select { height: var(--control-sm); }
+
+.mind-modern .voice-record-panel {
+  padding: var(--space-12);
+  background: var(--background);
+  overflow-wrap: anywhere;
+}
+
+.mind-modern .voice-record-panel button {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.mind-modern .voice-record-panel button:not([data-variant="layout"]) {
+  height: auto;
+  min-height: var(--control-sm);
+}
+
+.mind-modern .voice-record-panel > section,
+.mind-modern .voice-record-panel > div:last-child {
+  border-color: color-mix(in srgb, var(--color-border) 65%, transparent);
+}
+
+@container (max-width: 420px) {
+  .mind-modern .voice-playback-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .mind-modern .voice-playback-controls > button {
+    justify-self: start;
+  }
+
+  .mind-modern .voice-playback-timeline {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

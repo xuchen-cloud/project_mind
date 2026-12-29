@@ -102,7 +102,13 @@ export function HomeProjectSidebar({
         <HomeSidebarList label="项目记录列表" searchKey={`${query}:${selectedTagId}`}>
           {visibleRecords.map(record => editing?.id === record.id ? <LayoutInput data-appearance="layout" key={record.id} className="home-side__rename" aria-label="重命名记录" autoFocus value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })}
             onBlur={() => { if (editing.title.trim() !== (records.find(record => record.id === editing.id)?.title ?? "").trim()) void onRenameRecord?.(editing.id, editing.title).catch(error => pushToast({ tone: "error", title: "重命名记录失败", detail: String(error) })); setEditing(null); }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") setEditing(null); }} /> :
-            <LayoutButton variant="layout" size="layout" key={record.id} type="button" className={`home-side__item ${record.id === activeRecordId ? "is-active" : ""}`} title={record.title?.trim() || "未命名记录"}
+            <LayoutButton variant="layout" size="layout" key={record.id} type="button" className={`home-side__item ${record.id === activeRecordId ? "is-active" : ""}`} title={record.title?.trim() || "未命名记录"} aria-current={record.id === activeRecordId ? "page" : undefined}
+              onKeyDown={event => {
+                if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                setMenu({ id: record.id, x: rect.left + 12, y: rect.bottom + 6 });
+              }}
               onContextMenu={event => { event.preventDefault(); setMenu({ id: record.id, x: event.clientX, y: event.clientY }); }}
               onClick={() => onOpenRecord(record.id)}>{!modern && <RecordIcon size={12} isVoice={record.isVoice} />}<span className="min-w-0 flex-1 truncate">{record.title?.trim() || "未命名记录"}</span>{modern && record.isVoice && <RecordIcon size={14} isVoice aria-label="语音记录" />}{isPinned(record.id) ? <ListPinIndicator /> : null}</LayoutButton>)}
           {!visibleRecords.length ? <p className="home-side__empty">{query.trim() || selectedTagId !== null ? "没有匹配的记录" : "暂无记录"}</p> : null}

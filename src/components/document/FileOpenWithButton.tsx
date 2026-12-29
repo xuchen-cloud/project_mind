@@ -1,3 +1,4 @@
+import { IconButton } from "../../ui/components/IconButton";
 import { Button as ChromeButton } from "../../ui/shadcn/button";
 import { fileOwnerScope } from "../../lib/file-types";
 import { useEffect, useId, useRef, useState } from "react";
@@ -89,15 +90,15 @@ export function FileOpenWithButton({ workspaceRoot, projectId, fileId, fileName,
   const disabled = opening || defaultOpening || !visible;
   return <>
     <span ref={control} className="file-open-with-control" role="group" aria-label="外部打开">
-      <ChromeButton variant="layout" size="layout" type="button" className="file-open-with-control__primary" aria-label="在外部应用打开当前原件"
+      <IconButton size="sm" type="button" className="file-open-with-control__primary" aria-label="在外部应用打开当前原件"
         title={title ?? (defaultApplication ? `使用${defaultApplication.name}打开当前原件` : "在外部应用打开当前原件")}
         disabled={disabled} onClick={() => { close(); onOpen(); }}>
         <span className="file-open-with-control__icon" aria-hidden="true">
           {defaultApplication?.icon ? <img src={defaultApplication.icon} alt="" width={20} height={20} /> : applicationsQuery.isPending ? null : <ExternalLink size={16} />}
         </span>
-      </ChromeButton>
-      <ChromeButton variant="layout" size="layout" ref={trigger} type="button" className="file-open-with-control__toggle" aria-label="选择其他应用打开当前原件" title="其他应用打开当前原件"
-        aria-haspopup="dialog" aria-expanded={position !== null} aria-controls={position ? id : undefined} disabled={disabled} onClick={show}><ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></ChromeButton>
+      </IconButton>
+      <IconButton size="sm" ref={trigger} type="button" className="file-open-with-control__toggle" aria-label="选择其他应用打开当前原件" title="其他应用打开当前原件"
+        aria-haspopup="dialog" aria-expanded={position !== null} aria-controls={position ? id : undefined} disabled={disabled} onClick={show}><ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></IconButton>
     </span>
     {position && visible ? createPortal(<PopoverPanel ref={panel} id={id} role="dialog" aria-label="其他应用打开" tabIndex={-1} className="file-open-with" style={{ ...position, maxHeight: `calc(100dvh - ${position.top + 12}px)` }} motion="trigger" motionOrigin="top right">
       <HomeSidebarList label="可用应用列表">

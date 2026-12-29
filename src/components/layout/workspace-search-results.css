@@ -1,0 +1,6 @@
+.workspace-search-results {
+  --home-sidebar: var(--color-bg);
+  max-width: calc(100vw - var(--space-24));
+}
+.workspace-search-results .home-side__list-frame { max-height: min(24rem, 60dvh); }
+.workspace-search-results .home-side__list > div { padding-right: 0; gap: 0; }

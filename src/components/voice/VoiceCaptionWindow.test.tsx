@@ -33,6 +33,8 @@ vi.mock("../../services/desktopApi", () => ({ desktopApi: { listenEvent: vi.fn(a
 } }));
 
 import { VoiceCaptionWindow } from "./VoiceCaptionWindow";
+import { VoiceCaptionApp } from "./VoiceCaptionApp";
+import { useLayoutMode } from "../../state/layout-mode";
 
 const liveFields = { liveTranscriptionEnabled: true, liveTranscriptionDegraded: false, activityWarning: null, projectId: null };
 beforeEach(() => {
@@ -54,6 +56,7 @@ it("controls the same recording and keeps provisional text separate from final c
   const view = render(<VoiceCaptionWindow />);
   expect(await screen.findByText("已确认。")).toBeInTheDocument();
   expect(screen.getByLabelText("临时字幕")).toHaveTextContent("讨论中");
+  expect(screen.getByRole("region", { name: "字幕内容" })).toHaveAttribute("tabindex", "0");
   fireEvent.click(screen.getByRole("button", { name: "暂停录音" }));
   await waitFor(() => expect(mocks.pause).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s1", expectedRevision: 3 })));
   view.unmount();
@@ -448,4 +451,35 @@ it("saved warning from A must not block recording B", async () => {
   expect(screen.queryByText(/录音可能不完整/)).not.toBeInTheDocument();
   expect(mocks.openRecord).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s1", pauseReason: "capture_fault: partial" }));
   view.unmount();
+});
+
+
+it("themes the standalone caption app for modern light, dark and system preferences and restores classic", async () => {
+  const initial = useLayoutMode.getState();
+  const root = document.documentElement;
+  const originalTheme = root.dataset.theme;
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  useLayoutMode.setState({ mode: "modern", theme: "light" });
+  const view = render(<VoiceCaptionApp />);
+  try {
+    expect(root).toHaveClass("mind-modern");
+    expect(root.dataset.theme).toBe("light");
+    const transcription = await screen.findByRole("button", { name: "关闭实时转写" });
+    expect(transcription).toHaveAttribute("title", "关闭实时转写");
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => useLayoutMode.setState({ theme: "dark" }));
+    expect(root.dataset.theme).toBe("dark");
+    act(() => useLayoutMode.setState({ theme: "system" }));
+    expect(root.dataset.theme).toBe("light");
+    act(() => { media.matches = true; media.dispatchEvent(new Event("change")); });
+    expect(root.dataset.theme).toBe("dark");
+    act(() => useLayoutMode.setState({ mode: "classic" }));
+    expect(root).not.toHaveClass("mind-modern");
+    expect(root.dataset.theme).toBe(originalTheme);
+  } finally {
+    view.unmount();
+    useLayoutMode.setState(initial);
+    vi.unstubAllGlobals();
+  }
 });

@@ -1,3 +1,4 @@
+import { IconButton } from "../../ui/components/IconButton";
 import { Button as ChromeButton } from "../../ui/shadcn/button";
 import {useFeedbackStore} from "../../state/feedback-store";
 import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
@@ -714,9 +715,9 @@ function FileContent({ workspaceRoot, projectId, fileId, fileName, versionNumber
         selectedVersion={selection} includeLatest latestLabel="当前内容" latestVersion={selection === undefined ? valid?.version : availableVersions.find(item => item.isCurrent)?.versionNumber}
         visible={visible} onSelect={choose}
         onArchive={selection === undefined && (valid?.working || valid?.currentContent) && sameBinding(registeredBinding, editorBinding) ? archiveNow : undefined} />
-      {valid?.kind === "html" ? <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</ChromeButton> : null}
+      {valid?.kind === "html" ? <IconButton size="sm" type="button" className="project-file-content__icon-button" aria-label={source ? "网页" : "源码 / 行定位"} title={source ? "返回网页" : "查看原始源码 / 行定位"} aria-pressed={source} onClick={() => { const next = !source; setSource(next); callbacks.current?.({ sourceMode: next }); }}>{source ? <Eye size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</IconButton> : null}
       {(valid?.kind === "office" || valid?.kind === "markdown") ? <span ref={setEditorToolbar} inert={!sameBinding(registeredBinding, editorBinding)} className="project-file-content__office-actions" /> : null}
-      <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></ChromeButton>
+      <IconButton size="sm" type="button" className="project-file-content__icon-button" aria-label="刷新" title="刷新当前查看版本" disabled={reading} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" /></IconButton>
       <FileOpenWithButton workspaceRoot={workspaceRoot} projectId={projectId} fileId={fileId} fileName={fileName} visible={visible} beforeOpen={flushEditor}
         onOpen={() => void openExternal()} opening={opening}
         title={selection !== undefined ? "在外部应用打开当前原件（不随固定版本切换）" : undefined} />

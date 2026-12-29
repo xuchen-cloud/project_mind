@@ -420,6 +420,16 @@ it("matches relative paths in flat view and distinguishes duplicate file names",
   const view = render(wrap()); expect(screen.getByText("generated/result.txt")).toBeVisible(); expect(screen.getByText("elsewhere/result.txt")).toBeVisible();
   view.rerender(wrap("elsewhere/")); expect(screen.queryByText("generated/result.txt")).toBeNull(); expect(screen.getByText("elsewhere/result.txt")).toBeVisible();
 });
+it("shows duplicate file parent folders separately while retaining complete paths", () => {
+  const client = new QueryClient();
+  const files = [{ ...documents[0], managedPath: "/project/result.txt" }, { ...documents[0], id: 50, managedPath: "/project/elsewhere/result.txt" }];
+  render(<QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: 7, rootPath: "/project", name: "Project" }} documents={files} /></QueryClientProvider>);
+  const rows = screen.getAllByRole("button", { name: /^result.txt/ });
+  expect(rows.map(row => row.getAttribute("aria-description"))).toEqual(expect.arrayContaining(["result.txt", "elsewhere/result.txt"]));
+  expect(screen.getByText("根目录")).toHaveClass("file-path-parent");
+  expect(screen.getByText("elsewhere")).toHaveClass("file-path-parent");
+  expect(screen.getByText("elsewhere/result.txt")).toHaveClass("file-path-full");
+});
 it("remembers each owner's view and expanded folders after changing presentation", async () => {
   vi.mocked(fileViewPreferences.read).mockRestore(); vi.mocked(fileViewPreferences.write).mockRestore();
   const client = new QueryClient(); const wrap = (id = 998) => <QueryClientProvider client={client}><HomeProjectFiles fileScope={{ projectId: id, rootPath: `/remember-${id}`, name: "Remember" }} documents={[]} /></QueryClientProvider>;

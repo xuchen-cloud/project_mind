@@ -155,3 +155,58 @@ it("keeps a pinned voice record marker last in the header outside title and acti
   expect(pin.parentElement?.lastElementChild).toBe(pin);
   expect(screen.getByRole("img", { name: "语音记录" }).parentElement).toHaveClass("project-history-record__title");
 });
+
+function showHomepage(onOpenFocusPage: () => Promise<void> | void, project = false, onOpenContextMenu = vi.fn()) {
+  const client = new QueryClient();
+  return render(<QueryClientProvider client={client}>
+    <RecordListItem homepage active record={{ ...record, isVoice: true }}
+      scope={project ? { kind: "project", projectId: 3, assetHandlers: {} } : { kind: "workspace" }}
+      focused={false} availableTags={[]} busy={false} aiSettings={null} contactMentionOptions={{}}
+      scrollParentSelector="body" onOpenFocusPage={onOpenFocusPage} onOpenContextMenu={onOpenContextMenu}
+      onOpenInternalReference={() => false} onOpenAiSettings={vi.fn()} />
+  </QueryClientProvider>);
+}
+
+it.each([false, true])("homepage record navigation reports failure and can be retried (project=%s)", async (project) => {
+  const onOpen = vi.fn().mockRejectedValueOnce(new Error("记录打开失败")).mockResolvedValue(undefined);
+  showHomepage(onOpen, project);
+  const surface = screen.getByRole("button", { name: "打开语音记录 Server title" });
+  fireEvent.keyDown(surface, { key: "Escape" });
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(surface, { key: "Enter" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("记录打开失败");
+  expect(screen.queryByRole("textbox", { name: "Inline body" })).not.toBeInTheDocument();
+  fireEvent.keyDown(surface, { key: " " });
+  await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("ignores repeated activation while a homepage record is opening", async () => {
+  let finish!: () => void;
+  const onOpen = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+  showHomepage(onOpen);
+  const surface = screen.getByRole("button", { name: "打开语音记录 Server title" });
+  fireEvent.keyDown(surface, { key: "Enter", repeat: true });
+  fireEvent.keyDown(surface, { key: "Enter", isComposing: true });
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(surface);
+  fireEvent.keyDown(surface, { key: "Enter" });
+  fireEvent.click(surface);
+  expect(onOpen).toHaveBeenCalledOnce();
+  expect(surface).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("status")).toHaveTextContent("正在打开记录");
+  await act(async () => { finish(); });
+  expect(surface).not.toHaveAttribute("aria-busy", "true");
+});
+
+it("opens the same record menu from the keyboard without navigating", () => {
+  const onOpen = vi.fn();
+  const onMenu = vi.fn();
+  showHomepage(onOpen, false, onMenu);
+  const row = screen.getByRole("button", { name: "打开语音记录 Server title" });
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  expect(onMenu).toHaveBeenCalledWith({ x: 12, y: 6 }, record.id);
+  fireEvent.contextMenu(row, { clientX: 43, clientY: 52 });
+  expect(onMenu).toHaveBeenLastCalledWith({ x: 43, y: 52 }, record.id);
+  expect(onOpen).not.toHaveBeenCalled();
+});
