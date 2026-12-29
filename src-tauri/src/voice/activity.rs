@@ -418,7 +418,6 @@ mod tests {
                     live_mic,
                     live_sys,
                     0,
-                    true,
                     live_enabled,
                 )
                 .unwrap(),

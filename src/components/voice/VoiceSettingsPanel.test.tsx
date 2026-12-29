@@ -274,19 +274,22 @@ describe("VoiceSettingsPanel", () => {
     await waitFor(() => expect(mocks.settingsUpsert).toHaveBeenCalledWith(expect.objectContaining({ textProfileId: 7 })));
   });
 
-  it("saves the local provisional caption switch separately from final recognition", async () => {
+  it.each([false, true])("shows only confirmed local segments while preserving the saved preview preference (%s)", async livePreviewEnabled => {
     mocks.settingsGet.mockResolvedValue({
       speechProfile: { kind: "sense_voice_onnx", modelPackageId: "sensevoice-small-int8-2024-07-17" },
-      liveTranscriptionEnabled: true, livePreviewEnabled: false,
+      liveTranscriptionEnabled: true, livePreviewEnabled,
       textProfileId: null, translationProfileId: null, contextEnabled: false, captionLines: 4,
     });
     renderPanel();
-    const toggle = await screen.findByRole("checkbox", { name: /实时临时字幕/ });
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
+    const transcription = await screen.findByRole("checkbox", { name: /实时转写（关闭后录音照常/ });
+    expect(transcription).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /实时临时字幕/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/增加本地模型推理开销/)).not.toBeInTheDocument();
+    expect(screen.getByText("本地识别在语段确认后显示字幕。")).toBeInTheDocument();
+    fireEvent.click(transcription);
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
     await waitFor(() => expect(mocks.settingsUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({ livePreviewEnabled: true }),
+      expect.objectContaining({ liveTranscriptionEnabled: false, livePreviewEnabled }),
     ));
   });
 

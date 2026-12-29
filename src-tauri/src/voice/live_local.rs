@@ -1,10 +1,9 @@
 //! Live local recognition consumes copies of the captured tracks. Raw writers
 //! retain their own queues and are never modified by mixing or VAD.
-use super::fsmn::FsmnSpeechDetector as SpeechDetector;
 use super::{
     capture::{AudioFrame, AudioFrameStream, AudioSource},
     local_asr::{LocalAsrResult, LocalAsrWorker},
-    recognition::{SegmenterConfig, UtteranceSegment, UtteranceSegmenter, VadFrame},
+    recognition::{LocalSegmenter, UtteranceSegment},
     transcript_assembly::SentenceAssembler,
 };
 use anyhow::{anyhow, Result};
@@ -57,7 +56,6 @@ pub struct LiveLocalHandle {
     control: Arc<AtomicU64>,
     results: mpsc::Receiver<Result<RecognitionUpdate>>,
     join: Option<thread::JoinHandle<Result<()>>>,
-    preview_enabled: Arc<AtomicBool>,
 }
 
 impl LiveLocalHandle {
@@ -66,16 +64,8 @@ impl LiveLocalHandle {
         microphone: AudioFrameStream,
         system: AudioFrameStream,
         epoch_offset_ms: u64,
-        preview_enabled: bool,
     ) -> Result<Self> {
-        Self::spawn_controlled(
-            worker,
-            microphone,
-            system,
-            epoch_offset_ms,
-            preview_enabled,
-            true,
-        )
+        Self::spawn_controlled(worker, microphone, system, epoch_offset_ms, true)
     }
 
     pub fn spawn_controlled(
@@ -83,7 +73,6 @@ impl LiveLocalHandle {
         microphone: AudioFrameStream,
         system: AudioFrameStream,
         epoch_offset_ms: u64,
-        preview_enabled: bool,
         live_enabled: bool,
     ) -> Result<Self> {
         Self::spawn_loading(
@@ -91,7 +80,6 @@ impl LiveLocalHandle {
             microphone,
             system,
             epoch_offset_ms,
-            preview_enabled,
             live_enabled,
         )
     }
@@ -101,12 +89,9 @@ impl LiveLocalHandle {
         microphone: AudioFrameStream,
         system: AudioFrameStream,
         epoch_offset_ms: u64,
-        preview_enabled: bool,
         live_enabled: bool,
     ) -> Result<Self> {
         let (send, results) = mpsc::channel();
-        let preview_enabled = Arc::new(AtomicBool::new(preview_enabled));
-        let worker_preview = Arc::clone(&preview_enabled);
         let control = Arc::new(AtomicU64::new(u64::from(live_enabled)));
         let worker_control = Arc::clone(&control);
         let send_gate = Arc::new(std::sync::Mutex::new(()));
@@ -137,13 +122,12 @@ impl LiveLocalHandle {
                                     / u64::from(frame.sample_rate);
                         }
                     }
-                    let mut pipeline =
-                        Pipeline::new(load()?, send.clone(), epoch_offset_ms, worker_preview)?;
+                    let mut pipeline = Pipeline::new(load()?, send.clone(), epoch_offset_ms)?;
                     pipeline.control = worker_control;
                     pipeline.send_gate = worker_send_gate;
                     pipeline.degraded = worker_degraded.clone();
-                    pipeline.mixer = Mixer::new_at(position[0].min(position[1]));
-                    runtime.block_on(pipeline.consume(capture))
+                    pipeline.mixer = Mixer::local_at(position[0].min(position[1]));
+                    pipeline.consume(capture, &runtime)
                 })();
                 if let Err(error) = &result {
                     worker_degraded.store(true, Ordering::SeqCst);
@@ -159,7 +143,6 @@ impl LiveLocalHandle {
             control,
             results,
             join: Some(join),
-            preview_enabled,
         })
     }
 
@@ -181,7 +164,7 @@ impl LiveLocalHandle {
         let send_gate = Arc::new(std::sync::Mutex::new(()));
         let worker_gate = send_gate.clone();
         let join = thread::spawn(move || {
-            let mut pipeline = Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(false)))?;
+            let mut pipeline = Pipeline::new(worker, send, 0)?;
             pipeline.control = worker_control;
             pipeline.send_gate = worker_gate;
             pipeline.submit(UtteranceSegment {
@@ -198,7 +181,6 @@ impl LiveLocalHandle {
             send_gate,
             retained: std::sync::Mutex::new(VecDeque::new()),
             degraded: Arc::new(AtomicBool::new(false)),
-            preview_enabled: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -215,7 +197,6 @@ impl LiveLocalHandle {
             send_gate: Arc::default(),
             retained: Default::default(),
             degraded: Arc::default(),
-            preview_enabled: Arc::default(),
         }
     }
 
@@ -259,10 +240,6 @@ impl LiveLocalHandle {
         }
         drop(self.join.take());
         results
-    }
-
-    pub fn set_preview_enabled(&self, enabled: bool) {
-        self.preview_enabled.store(enabled, Ordering::Relaxed);
     }
 
     pub fn try_result(&self) -> Option<Result<RecognitionUpdate>> {
@@ -336,10 +313,13 @@ impl CaptureReader {
     }
 }
 
+mod resampling;
+
 pub(crate) struct Track {
     base: u64,
     samples: VecDeque<f32>,
     seen: bool,
+    local: Option<resampling::LocalResampling>,
 }
 
 impl Track {
@@ -348,6 +328,7 @@ impl Track {
             base: 0,
             samples: VecDeque::new(),
             seen: false,
+            local: None,
         }
     }
     pub(crate) fn end(&self) -> u64 {
@@ -361,6 +342,18 @@ impl Track {
         let channels = usize::from(frame.channels);
         if !frame.samples.len().is_multiple_of(channels) {
             return Err(anyhow!("incomplete captured audio frame"));
+        }
+        if let Some(local) = &mut self.local {
+            let mono: Vec<f32> = frame
+                .samples
+                .chunks_exact(channels)
+                .map(|samples| samples.iter().sum::<f32>() / channels as f32)
+                .collect();
+            let (start, output) =
+                local.push(frame.sample_rate, frame.media_position_ns(), &mono)?;
+            self.append_local(start, output)?;
+            self.seen = true;
+            return Ok(());
         }
         let start = frame.media_position_ns().saturating_mul(RATE) / 1_000_000_000;
         let frames = frame.samples.len() / channels;
@@ -393,6 +386,29 @@ impl Track {
             ));
         }
         Ok(())
+    }
+
+    fn append_local(&mut self, start: u64, output: Vec<f32>) -> Result<()> {
+        let gap = start.saturating_sub(self.end());
+        let skip = self.end().saturating_sub(start).min(output.len() as u64) as usize;
+        if gap + self.samples.len() as u64 + (output.len() - skip) as u64 > MAX_TRACK_LAG as u64 {
+            return Err(anyhow!(
+                "local recognition cannot keep up with both capture tracks"
+            ));
+        }
+        self.samples.extend(std::iter::repeat_n(0.0, gap as usize));
+        self.samples.extend(output.into_iter().skip(skip));
+        Ok(())
+    }
+
+    fn flush_local(&mut self) {
+        if let Some(local) = &mut self.local {
+            let (start, output) = local.finish();
+            // Input push already enforces the queue budget. Only the bounded
+            // filter context remains here, and finish immediately drains it.
+            let skip = self.end().saturating_sub(start).min(output.len() as u64) as usize;
+            self.samples.extend(output.into_iter().skip(skip));
+        }
     }
 
     pub(crate) fn take_vad_frame(&mut self) -> Option<(u64, Vec<f32>)> {
@@ -430,7 +446,15 @@ impl Mixer {
         mixer.next_sample = start;
         mixer
     }
+    pub(crate) fn local_at(start: u64) -> Self {
+        let mut mixer = Self::new_at(start);
+        mixer.microphone.local = Some(resampling::LocalResampling::new());
+        mixer.system.local = Some(resampling::LocalResampling::new());
+        mixer
+    }
     pub(crate) fn finish(&mut self) -> Vec<f32> {
+        self.microphone.flush_local();
+        self.system.flush_local();
         let count = self.microphone.samples.len().max(self.system.samples.len());
         (0..count)
             .map(|_| {
@@ -466,22 +490,9 @@ impl Mixer {
     }
 }
 
-enum InferenceKind {
-    Final,
-    Preview { generation: u64, end_sample: u64 },
-}
-
 struct Inference {
     answer: mpsc::Receiver<Result<LocalAsrResult>>,
-    kind: InferenceKind,
-    started: std::time::Instant,
     generation: u64,
-}
-
-struct PreviewWork {
-    segment: UtteranceSegment,
-    generation: u64,
-    end_sample: u64,
 }
 
 struct Pipeline {
@@ -492,20 +503,13 @@ struct Pipeline {
     connected_pending: bool,
     covered_ms: u64,
     mixer: Mixer,
-    vad: SpeechDetector,
-    segmenter: UtteranceSegmenter,
+    segmenter: Option<LocalSegmenter>,
     worker: LocalAsrWorker,
     in_flight: Option<Inference>,
     pending_finals: VecDeque<UtteranceSegment>,
-    pending_preview: Option<PreviewWork>,
-    preview_generation: u64,
     assembler: SentenceAssembler,
     results: mpsc::Sender<Result<RecognitionUpdate>>,
     epoch_offset_ms: u64,
-    last_preview_sample: Option<u64>,
-    preview_text: String,
-    next_preview_at: std::time::Instant,
-    preview_enabled: Arc<AtomicBool>,
 }
 
 impl Pipeline {
@@ -513,7 +517,6 @@ impl Pipeline {
         worker: LocalAsrWorker,
         results: mpsc::Sender<Result<RecognitionUpdate>>,
         epoch_offset_ms: u64,
-        preview_enabled: Arc<AtomicBool>,
     ) -> Result<Self> {
         Ok(Self {
             send_gate: Arc::new(std::sync::Mutex::new(())),
@@ -522,32 +525,32 @@ impl Pipeline {
             generation: 1,
             connected_pending: true,
             covered_ms: 0,
-            mixer: Mixer::new(),
-            vad: SpeechDetector::new()?,
-            segmenter: UtteranceSegmenter::new(RATE as u32, SegmenterConfig::default())
-                .map_err(|error| anyhow!("invalid VAD segmenter: {error:?}"))?,
+            mixer: Mixer::local_at(0),
+            segmenter: None,
             worker,
             in_flight: None,
             pending_finals: VecDeque::new(),
-            pending_preview: None,
-            preview_generation: 0,
             assembler: SentenceAssembler::new(),
             results,
             epoch_offset_ms,
-            last_preview_sample: None,
-            preview_text: String::new(),
-            next_preview_at: std::time::Instant::now(),
-            preview_enabled,
         })
     }
 
-    async fn consume(mut self, mut capture: CaptureReader) -> Result<()> {
+    fn consume(
+        mut self,
+        mut capture: CaptureReader,
+        runtime: &tokio::runtime::Runtime,
+    ) -> Result<()> {
         loop {
             let ends = [self.mixer.microphone.end(), self.mixer.system.end()];
-            let frame = tokio::select! {
-                frame = capture.next(ends) => frame,
-                _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {
-                    if let Err(error) = self.poll() { self.degrade(error)?; }
+            let frame = match runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_millis(20), capture.next(ends)).await
+            }) {
+                Ok(frame) => frame,
+                Err(_) => {
+                    if let Err(error) = self.poll() {
+                        self.degrade(error)?;
+                    }
                     continue;
                 }
             };
@@ -555,7 +558,7 @@ impl Pipeline {
             let frame_start = frame.media_position_ns().saturating_mul(RATE) / 1_000_000_000;
             if let Err(error) = self.feed(frame) {
                 self.degrade(error)?;
-                self.mixer = Mixer::new_at(frame_start.max(ends[0]).max(ends[1]));
+                self.mixer = Mixer::local_at(frame_start.max(ends[0]).max(ends[1]));
             }
         }
         self.finish()
@@ -582,21 +585,15 @@ impl Pipeline {
                 .ok();
             self.connected_pending = false;
         }
-        let speech = self.vad.is_speech(&samples)?;
-        let segments = self
-            .segmenter
-            .push(VadFrame {
-                start_sample,
-                samples,
-                speech,
-            })
-            .map_err(|error| anyhow!("local segmentation failed: {error:?}"))?;
-        for segment in segments {
-            self.submit(segment)?;
+        if self.segmenter.is_none() {
+            self.segmenter = Some(LocalSegmenter::new()?);
         }
-        let end_ms = self.epoch_offset_ms + (start_sample + samples.len() as u64) * 1000 / RATE;
-        if !speech
-            && self.segmenter.pending_start().is_none()
+        let detector = self.segmenter.as_mut().unwrap();
+        let segment = detector.push(start_sample, samples)?;
+        let end_ms = self.epoch_offset_ms + detector.resume_at() / 16;
+        if let Some(segment) = segment {
+            self.submit(segment)?;
+        } else if self.control.load(Ordering::SeqCst) == self.generation
             && self.in_flight.is_none()
             && self.pending_finals.is_empty()
             && self.assembler.pending_start().is_none()
@@ -607,26 +604,16 @@ impl Pipeline {
                 .ok();
             self.covered_ms = end_ms;
         }
-        if self.preview_enabled.load(Ordering::Relaxed)
-            && std::time::Instant::now() >= self.next_preview_at
-        {
-            if let Some(preview) = self.segmenter.preview_since(self.last_preview_sample) {
-                self.preview(preview)?;
-                self.next_preview_at =
-                    std::time::Instant::now() + std::time::Duration::from_secs(2);
-            }
-        }
         Ok(())
     }
 
     fn submit(&mut self, mut segment: UtteranceSegment) -> Result<()> {
-        self.sync_control()?;
-        if self.generation & 1 == 0 {
+        // A control change during VAD I/O must not relabel an old segment.
+        let generation = self.generation;
+        self.poll()?;
+        if self.generation != generation || self.generation & 1 == 0 {
             return Ok(());
         }
-        self.preview_generation += 1;
-        self.pending_preview = None;
-        self.poll()?;
         if self.pending_finals.len() >= MAX_PENDING_FINALS {
             self.degraded.store(true, Ordering::SeqCst);
             self.control.fetch_and(!1, Ordering::SeqCst);
@@ -634,27 +621,8 @@ impl Pipeline {
             self.results.send(Ok(RecognitionUpdate::LiveDegraded)).ok();
             return Ok(());
         }
-        if self.pending_finals.len() >= 2 {
-            self.pending_preview = None;
-            self.next_preview_at = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        }
-        self.preview_text.clear();
-        self.last_preview_sample = None;
         segment.start_sample += self.epoch_offset_ms * RATE / 1_000;
         self.pending_finals.push_back(segment);
-        self.dispatch()
-    }
-
-    fn preview(&mut self, mut segment: UtteranceSegment) -> Result<()> {
-        let end_sample = segment.end_sample();
-        segment.start_sample += self.epoch_offset_ms * RATE / 1_000;
-        // Keep only the newest preview. Its watermark is based on the last
-        // accepted result, so replacing queued work does not skip unheard audio.
-        self.pending_preview = Some(PreviewWork {
-            segment,
-            generation: self.preview_generation,
-            end_sample,
-        });
         self.dispatch()
     }
 
@@ -662,33 +630,11 @@ impl Pipeline {
         if self.in_flight.is_some() {
             return Ok(());
         }
-        let work = if let Some(segment) = self.pending_finals.pop_front() {
-            Some((segment, InferenceKind::Final))
-        } else if self.preview_enabled.load(Ordering::Relaxed)
-            && std::time::Instant::now() >= self.next_preview_at
-        {
-            self.pending_preview.take().map(|preview| {
-                (
-                    preview.segment,
-                    InferenceKind::Preview {
-                        generation: preview.generation,
-                        end_sample: preview.end_sample,
-                    },
-                )
-            })
-        } else {
-            if !self.preview_enabled.load(Ordering::Relaxed) {
-                self.pending_preview = None;
-            }
-            None
-        };
-        if let Some((segment, kind)) = work {
+        if let Some(segment) = self.pending_finals.pop_front() {
             self.in_flight = Some(Inference {
                 answer: self
                     .worker
                     .submit_controlled(segment, Some((self.control.clone(), self.generation)))?,
-                kind,
-                started: std::time::Instant::now(),
                 generation: self.generation,
             });
         }
@@ -699,17 +645,8 @@ impl Pipeline {
         let generation = self.control.load(Ordering::SeqCst);
         if generation != self.generation {
             self.assembler = SentenceAssembler::new();
-            self.segmenter = UtteranceSegmenter::new(RATE as u32, SegmenterConfig::default())
-                .map_err(|error| anyhow!("invalid VAD segmenter: {error:?}"))?;
-            // Avoid opening a native detector under the publication lock on failure.
-            if generation & 1 == 1 {
-                self.vad = SpeechDetector::new()?;
-            }
+            self.segmenter = None;
             self.pending_finals.clear();
-            self.pending_preview = None;
-            self.preview_generation += 1;
-            self.preview_text.clear();
-            self.last_preview_sample = None;
             self.generation = generation;
             self.connected_pending = generation & 1 == 1;
             self.results.send(Ok(RecognitionUpdate::LiveSwitch)).ok();
@@ -770,84 +707,29 @@ impl Pipeline {
         if work.generation != self.control.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let result: Result<LocalAsrResult> = match result {
-            Ok(result) => Ok(result),
-            Err(error) => {
-                self.degrade(error)?;
-                return Ok(());
-            }
-        };
-        match work.kind {
-            InferenceKind::Final => match result {
-                Ok(result) => {
-                    for sentence in self.assembler.push(result) {
-                        self.results
-                            .send(Ok(RecognitionUpdate::Final(local_final(sentence))))
-                            .map_err(|_| anyhow!("Transcript receiver closed"))?;
-                    }
-                    if self.preview_enabled.load(Ordering::Relaxed) {
-                        self.results
-                            .send(Ok(RecognitionUpdate::Partial(
-                                self.assembler.preview_text(""),
-                            )))
-                            .map_err(|_| anyhow!("Transcript receiver closed"))?;
-                    }
-                }
-                Err(error) => self
-                    .results
-                    .send(Err(error))
-                    .map_err(|_| anyhow!("Transcript receiver closed"))?,
-            },
-            InferenceKind::Preview {
-                generation,
-                end_sample,
-            } => {
-                self.next_preview_at = self
-                    .next_preview_at
-                    .max(std::time::Instant::now() + work.started.elapsed().saturating_mul(3));
-                // A finalized utterance invalidates its provisional text.
-                if generation == self.preview_generation
-                    && self.preview_enabled.load(Ordering::Relaxed)
-                {
-                    let result = result?;
-                    self.last_preview_sample = Some(end_sample);
-                    // Queued candidates were cut from the old watermark. A
-                    // subsequent audio frame recomputes them from this result.
-                    self.pending_preview = None;
-                    self.preview_text = super::transcript_assembly::merge_preview_text(
-                        &self.preview_text,
-                        &result.text,
-                    );
+        match result {
+            Ok(result) => {
+                for sentence in self.assembler.push(result) {
                     self.results
-                        .send(Ok(RecognitionUpdate::Partial(
-                            self.assembler.preview_text(&self.preview_text),
-                        )))
-                        .map_err(|_| anyhow!("Transcript receiver closed"))?;
-                } else if let Err(error) = result {
-                    // Invalidating captions does not hide an inference failure.
-                    self.results
-                        .send(Err(error))
+                        .send(Ok(RecognitionUpdate::Final(local_final(sentence))))
                         .map_err(|_| anyhow!("Transcript receiver closed"))?;
                 }
             }
+            Err(error) => self.degrade(error)?,
         }
         Ok(())
     }
 
     fn finish(mut self) -> Result<()> {
-        self.preview_enabled.store(false, Ordering::Relaxed);
-        self.pending_preview = None;
-        self.preview_generation += 1;
         let finalization: Result<()> = (|| {
             let tail_start = self.mixer.next_sample;
             let tail = self.mixer.finish();
             for (index, samples) in tail.chunks(VAD_FRAME).enumerate() {
-                let mut padded = samples.to_vec();
-                padded.resize(VAD_FRAME, 0.0);
-                self.feed_mixed(tail_start + (index * VAD_FRAME) as u64, &padded)?;
+                self.feed_mixed(tail_start + (index * VAD_FRAME) as u64, samples)?;
             }
-            if self.control.load(Ordering::SeqCst) & 1 == 1 {
-                if let Some(segment) = self.segmenter.flush() {
+            self.sync_control()?;
+            if let Some(mut detector) = self.segmenter.take() {
+                if let Some(segment) = detector.flush()? {
                     self.submit(segment)?;
                 }
             }
@@ -863,8 +745,6 @@ impl Pipeline {
     }
 
     fn finish_accepted(mut self) -> Result<()> {
-        self.preview_generation += 1;
-        self.pending_preview = None;
         let outcome = (|| -> Result<()> {
             while self.in_flight.is_some() || !self.pending_finals.is_empty() {
                 self.sync_control()?;
@@ -941,7 +821,6 @@ mod tests {
             microphone,
             system,
             0,
-            true,
             false,
         )
         .unwrap();
@@ -966,8 +845,7 @@ mod tests {
             Err(anyhow!("real inference failure"))
         });
         let (send, results) = mpsc::channel();
-        let mut pipeline =
-            Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
         pipeline
             .submit(UtteranceSegment {
                 start_sample: 0,
@@ -1005,8 +883,7 @@ mod tests {
     fn rapid_off_on_records_gap_before_resuming_and_discards_old_work() {
         let worker = LocalAsrWorker::for_test(|_| panic!("disabled work must not run"));
         let (send, receive) = mpsc::channel();
-        let mut pipeline =
-            Pipeline::new(worker, send, 2000, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut pipeline = Pipeline::new(worker, send, 2000).unwrap();
         pipeline.control.store(4, Ordering::SeqCst);
         pipeline.control.store(7, Ordering::SeqCst);
         pipeline.feed_mixed(16000, &[0.0; VAD_FRAME]).unwrap();
@@ -1030,7 +907,7 @@ mod tests {
             unreachable!()
         });
         let (send, _receive) = mpsc::channel();
-        let mut pipeline = Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(true))).unwrap();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
         pipeline.control.store(0, Ordering::SeqCst);
         for index in 0..200 {
             pipeline
@@ -1053,8 +930,7 @@ mod tests {
             })
         });
         let (send, results) = mpsc::channel();
-        let mut pipeline =
-            Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
         let started = std::time::Instant::now();
         pipeline
             .submit(UtteranceSegment {
@@ -1094,7 +970,7 @@ mod tests {
         });
         let (mic_send, microphone) = super::super::capture::bounded_audio_frames(256).unwrap();
         let (sys_send, system) = super::super::capture::bounded_audio_frames(256).unwrap();
-        let handle = LiveLocalHandle::spawn(worker, microphone, system, 0, true).unwrap();
+        let handle = LiveLocalHandle::spawn(worker, microphone, system, 0).unwrap();
         let mut mic = SourceTimeline::new(AudioSource::Microphone, 0, 0, rate, channels).unwrap();
         let mut sys = SourceTimeline::new(AudioSource::System, 0, 0, rate, channels).unwrap();
         let mut capture_error = None;
@@ -1111,13 +987,10 @@ mod tests {
             while let Some(update) = handle.try_result() {
                 live_updates.push(update);
             }
-            // The first utterance can end before its six-second preview
-            // finishes. Keep recording through the adaptive cooldown, until
-            // a later utterance can publish captions; never weaken that check.
             if index >= 1_200
                 && live_updates.iter().any(|update| {
                     matches!(update,
-                Ok(RecognitionUpdate::Partial(text)) if !text.is_empty())
+                Ok(RecognitionUpdate::Final(result)) if !result.text.is_empty())
                 })
             {
                 break;
@@ -1135,13 +1008,13 @@ mod tests {
         }
         drop((mic_send, sys_send));
         let had_live_caption = live_updates.iter().any(
-            |update| matches!(update, Ok(RecognitionUpdate::Partial(text)) if !text.is_empty()),
+            |update| matches!(update, Ok(RecognitionUpdate::Final(result)) if !result.text.is_empty()),
         );
         live_updates.extend(handle.finish());
         let updates = live_updates;
         assert!(
             had_live_caption,
-            "slow preview must remain visible while recording is open"
+            "confirmed captions must remain visible while recording is open"
         );
         assert!(
             started_receive.try_recv().is_ok(),
@@ -1187,7 +1060,7 @@ mod tests {
             })
         });
         let (send, results) = mpsc::channel();
-        let mut pipeline = Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(true))).unwrap();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
         pipeline
             .submit(UtteranceSegment {
                 start_sample: 0,
@@ -1224,72 +1097,8 @@ mod tests {
     }
 
     #[test]
-    fn finals_preempt_queued_previews_and_stale_preview_text_is_not_published() {
-        let (release, wait) = mpsc::channel();
-        let (started, starts) = mpsc::channel();
-        let mut first = true;
-        let worker = LocalAsrWorker::for_test(move |segment| {
-            started.send(segment.start_sample).unwrap();
-            if first {
-                first = false;
-                wait.recv().unwrap();
-            }
-            Ok(LocalAsrResult {
-                start_sample: segment.start_sample,
-                end_sample: segment.end_sample(),
-                text: if segment.start_sample == 0 {
-                    "过期字幕。".into()
-                } else {
-                    "最终转写。".into()
-                },
-                forced_split: false,
-            })
-        });
-        let (send, results) = mpsc::channel();
-        let mut pipeline = Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(true))).unwrap();
-        pipeline
-            .preview(UtteranceSegment {
-                start_sample: 0,
-                samples: vec![0.0; 160],
-                forced_split: false,
-            })
-            .unwrap();
-        assert_eq!(starts.recv().unwrap(), 0);
-        pipeline
-            .preview(UtteranceSegment {
-                start_sample: 160,
-                samples: vec![0.0; 160],
-                forced_split: false,
-            })
-            .unwrap();
-        pipeline
-            .submit(UtteranceSegment {
-                start_sample: RATE,
-                samples: vec![0.0; 160],
-                forced_split: false,
-            })
-            .unwrap();
-        release.send(()).unwrap();
-        pipeline.finish().unwrap();
-        assert_eq!(starts.try_iter().collect::<Vec<_>>(), [RATE]);
-        let updates = results.try_iter().map(Result::unwrap).collect::<Vec<_>>();
-        assert!(!updates.iter().any(
-            |update| matches!(update, RecognitionUpdate::Partial(text) if text.contains("过期"))
-        ));
-        assert!(updates.iter().any(|update| matches!(update, RecognitionUpdate::Final(result) if result.text == "最终转写。")));
-    }
-
-    #[test]
-    fn slow_preview_cooldown_keeps_only_the_latest_pending_preview() {
-        let (release, wait) = mpsc::channel();
-        let (started, starts) = mpsc::channel();
-        let mut first = true;
-        let worker = LocalAsrWorker::for_test(move |segment| {
-            started.send(segment.start_sample).unwrap();
-            if first {
-                first = false;
-                wait.recv().unwrap();
-            }
+    fn confirmed_segments_are_decoded_once_in_order_without_partial_text() {
+        let worker = LocalAsrWorker::for_test(|segment| {
             Ok(LocalAsrResult {
                 start_sample: segment.start_sample,
                 end_sample: segment.end_sample(),
@@ -1297,56 +1106,27 @@ mod tests {
                 forced_split: false,
             })
         });
-        let (send, results) = mpsc::channel();
-        let mut pipeline = Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(true))).unwrap();
-        for start_sample in [0, 160, 320] {
+        let (send, receive) = mpsc::channel();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
+        for start_sample in [0, 16000] {
             pipeline
-                .preview(UtteranceSegment {
+                .submit(UtteranceSegment {
                     start_sample,
-                    samples: vec![0.0; 160],
+                    samples: vec![0.1; 16000],
                     forced_split: false,
                 })
                 .unwrap();
         }
-        assert_eq!(starts.recv().unwrap(), 0);
-        thread::sleep(std::time::Duration::from_millis(40));
-        release.send(()).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while pipeline.in_flight.is_some() {
-            pipeline.poll().unwrap();
-            assert!(std::time::Instant::now() < deadline);
-            thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(
-            starts.try_recv().is_err(),
-            "queued preview must respect inference cooldown"
-        );
-        assert!(results.try_iter().any(|update| matches!(update.unwrap(), RecognitionUpdate::Partial(text) if text == "字幕0。")), "a slower preview must remain publishable within its utterance");
-        for start_sample in [480, 640] {
-            pipeline
-                .preview(UtteranceSegment {
-                    start_sample,
-                    samples: vec![0.0; 160],
-                    forced_split: false,
-                })
-                .unwrap();
-        }
-        while starts.try_recv().is_err() {
-            pipeline.poll().unwrap();
-            assert!(std::time::Instant::now() < deadline);
-            thread::sleep(std::time::Duration::from_millis(1));
-        }
-        while pipeline.in_flight.is_some() {
-            pipeline.poll().unwrap();
-            assert!(std::time::Instant::now() < deadline);
-            thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(results.try_iter().any(|update| matches!(update.unwrap(), RecognitionUpdate::Partial(text) if text.contains("字幕640。") && !text.contains("字幕480。"))));
-        assert!(
-            starts.try_recv().is_err(),
-            "intermediate preview must be replaced"
-        );
         pipeline.finish().unwrap();
+        let mut texts = vec![];
+        for update in receive.try_iter() {
+            match update.unwrap() {
+                RecognitionUpdate::Final(val) => texts.push(val.text),
+                RecognitionUpdate::Partial(text) => assert!(text.is_empty()),
+                _ => (),
+            }
+        }
+        assert_eq!(texts, ["字幕0。", "字幕16000。"]);
     }
 
     fn private_speech_fixture(seconds: usize) -> (u32, u16, Vec<f32>) {
@@ -1383,7 +1163,7 @@ mod tests {
         });
         let (mic_send, microphone) = super::super::capture::bounded_audio_frames(4096).unwrap();
         let (sys_send, system) = super::super::capture::bounded_audio_frames(4096).unwrap();
-        let handle = LiveLocalHandle::spawn(worker, microphone, system, 0, true).unwrap();
+        let handle = LiveLocalHandle::spawn(worker, microphone, system, 0).unwrap();
         let mut mic = SourceTimeline::new(AudioSource::Microphone, 0, 0, rate, channels).unwrap();
         let mut sys = SourceTimeline::new(AudioSource::System, 0, 0, rate, channels).unwrap();
         for (index, chunk) in samples
@@ -1705,7 +1485,7 @@ mod tests {
         .unwrap();
         let worker = LocalAsrWorker::start(cache.path()).unwrap();
         let (send, results) = mpsc::channel();
-        let mut pipeline = Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(true))).unwrap();
+        let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
         let mut final_count = 0;
         let mut final_end_ms = 0;
         let mut partial_count = 0;
@@ -1743,7 +1523,7 @@ mod tests {
         );
         assert!(final_end_ms > 20_000, "recognition stopped before sustained recorded speech ended: final end {final_end_ms} ms");
 
-        // Both queues can be ready while synchronous preview inference runs.
+        // Both queues can be ready during final inference.
         // Exercise the product consumer rather than only ordered Pipeline::feed.
         let (mic_send, microphone) = super::super::capture::bounded_audio_frames(4096).unwrap();
         let (sys_send, system) = super::super::capture::bounded_audio_frames(4096).unwrap();
@@ -1760,7 +1540,6 @@ mod tests {
             microphone,
             system,
             0,
-            true,
         )
         .unwrap();
         let mut live_final_end_ms = 0;
@@ -1781,9 +1560,7 @@ mod tests {
     #[test]
     fn quiet_clicks_do_not_reach_preview_or_transcription() {
         for (spacing, offset) in [(7, 0), (20, 0), (40, 0), (7, 100), (7, 430)] {
-            let mut detector = SpeechDetector::new().unwrap();
-            let mut segmenter =
-                UtteranceSegmenter::new(RATE as u32, SegmenterConfig::default()).unwrap();
+            let mut segmenter = LocalSegmenter::new().unwrap();
             let mut seed = 17_u32;
             for frame in 0..400 {
                 let samples = (0..VAD_FRAME)
@@ -1800,81 +1577,129 @@ mod tests {
                         noise * (0.00005 + click)
                     })
                     .collect::<Vec<_>>();
-                let speech = detector.is_speech(&samples).unwrap();
-                let segments = segmenter
-                    .push(VadFrame {
-                        start_sample: (frame * VAD_FRAME) as u64,
-                        samples: &samples,
-                        speech,
-                    })
-                    .unwrap();
                 assert!(
-                    segments.is_empty(),
+                    segmenter
+                        .push((frame * VAD_FRAME) as u64, &samples)
+                        .unwrap()
+                        .is_none(),
                     "click spacing {spacing}, frame {frame}"
                 );
-                assert!(
-                    segmenter.preview().is_none(),
-                    "click preview at frame {frame}"
-                );
             }
-            assert!(segmenter.flush().is_none());
+            assert!(segmenter.flush().unwrap().is_none());
         }
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
-    #[ignore = "requires verified external SenseVoice package and zh.wav; set PROJECT_MIND_TEST_MODEL_DIR"]
+    #[ignore = "requires verified external SenseVoice package and zh.wav; set PROJECT_MIND_TEST_MODEL_DIR and PROJECT_MIND_TEST_ASR_HELPER_BIN"]
     fn live_mixed_capture_generates_chinese_transcript() {
-        use sherpa_onnx::Wave;
         let source =
             std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());
         let cache = tempfile::tempdir().unwrap();
-        let models = cache.path().join("voice-models");
-        std::fs::create_dir(&models).unwrap();
-        std::os::unix::fs::symlink(
-            &source,
-            models.join(super::super::model_package::PACKAGE_ID),
-        )
-        .unwrap();
-        let wave = Wave::read(source.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
-        // Include quiet speech so noise suppression cannot pass by muting input.
-        for (preview_enabled, gain) in [(true, 1.0), (false, 1.0), (true, 0.05)] {
+        super::super::model_package::import_sense_voice(&source, cache.path()).unwrap();
+        let wave =
+            sherpa_onnx::Wave::read(source.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
+        let mut pair = wave.samples().to_vec();
+        pair.extend(vec![0.; 16000]);
+        pair.extend_from_slice(wave.samples());
+        let long = wave.samples()[16000..80000].repeat(6);
+        for (input, gain, count) in [
+            (wave.samples(), 1., 1),
+            (wave.samples(), 0.05, 1),
+            (&pair, 1., 2),
+            (&pair, 0.1, 2),
+            (&long, 1., 6),
+        ] {
             let worker = LocalAsrWorker::start(cache.path()).unwrap();
             let (send, results) = mpsc::channel();
-            let mut pipeline =
-                Pipeline::new(worker, send, 0, Arc::new(AtomicBool::new(preview_enabled))).unwrap();
-            let mut mic = SourceTimeline::new(AudioSource::Microphone, 0, 0, 16_000, 1).unwrap();
-            let mut system = SourceTimeline::new(AudioSource::System, 0, 0, 16_000, 1).unwrap();
-            for chunk in wave.samples().chunks(VAD_FRAME) {
-                let microphone = mic
-                    .stamp(0, chunk.iter().map(|sample| sample * gain).collect())
+            let mut pipeline = Pipeline::new(worker, send, 0).unwrap();
+            let mut mic = SourceTimeline::new(AudioSource::Microphone, 0, 0, 16000, 1).unwrap();
+            let mut system = SourceTimeline::new(AudioSource::System, 0, 0, 16000, 1).unwrap();
+            for chunk in input.chunks(VAD_FRAME) {
+                pipeline
+                    .feed(
+                        mic.stamp(0, chunk.iter().map(|v| v * gain).collect())
+                            .unwrap(),
+                    )
                     .unwrap();
-                let speaker = system.stamp(0, vec![0.0; chunk.len()]).unwrap();
-                pipeline.feed(microphone).unwrap();
-                pipeline.feed(speaker).unwrap();
+                pipeline
+                    .feed(system.stamp(0, vec![0.; chunk.len()]).unwrap())
+                    .unwrap();
             }
             pipeline.finish().unwrap();
-            let updates = results.try_iter().map(Result::unwrap).collect::<Vec<_>>();
-            // Offline replay can reach EOF before provisional inference
-            // completes. Disabled captions must still remain disabled.
-            if !preview_enabled {
-                assert!(!updates.iter().any(
-                    |update| matches!(update, RecognitionUpdate::Partial(text) if !text.is_empty())
-                ));
+            let mut texts = Vec::new();
+            for update in results.try_iter().map(Result::unwrap) {
+                match update {
+                    RecognitionUpdate::Final(row) => {
+                        assert!(row.end_ms <= input.len() as u64 / 16);
+                        texts.push(row.text);
+                    }
+                    RecognitionUpdate::Partial(text) => assert!(text.is_empty()),
+                    RecognitionUpdate::LiveDegraded => panic!("local transcription degraded"),
+                    _ => (),
+                }
             }
-            let transcript = updates
-                .into_iter()
-                .filter_map(|result| match result {
-                    RecognitionUpdate::Final(result) => Some(result.text),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("");
-            assert!(
-                transcript.contains("时间") && transcript.contains("早上9点至下午5点"),
-                "gain {gain}: {transcript}"
+            eprintln!("zh.wav {} samples gain {gain}: {texts:?}", input.len());
+            if count <= 2 {
+                assert_eq!(texts.len(), count);
+                assert!(
+                    texts.iter().all(|text| text.starts_with("开放时间")),
+                    "{texts:?}"
+                );
+            }
+            let normalized = texts
+                .concat()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>();
+            assert_eq!(
+                normalized.matches("时间早上9点至下午5点").count(),
+                count,
+                "{texts:?}"
             );
         }
+    }
+
+    #[test]
+    fn vad_failure_disables_transcription_without_closing_the_capture_queues() {
+        let worker = LocalAsrWorker::for_test(|_| panic!("invalid audio must not reach ASR"));
+        let (mic_send, microphone) = super::super::capture::bounded_audio_frames(32).unwrap();
+        let (sys_send, system) = super::super::capture::bounded_audio_frames(32).unwrap();
+        let handle = LiveLocalHandle::spawn(worker, microphone, system, 0).unwrap();
+        let mut mic = SourceTimeline::new(AudioSource::Microphone, 0, 0, 48000, 2).unwrap();
+        let mut sys = SourceTimeline::new(AudioSource::System, 0, 0, 48000, 2).unwrap();
+        for i in 0..8 {
+            mic_send
+                .try_push(mic.stamp(i * 10_000_000, vec![f32::NAN; 960]).unwrap())
+                .unwrap();
+            sys_send
+                .try_push(sys.stamp(i * 10_000_000, vec![0.; 960]).unwrap())
+                .unwrap();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !handle.degraded() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for i in 8..16 {
+            mic_send
+                .try_push(mic.stamp(i * 10_000_000, vec![0.1; 960]).unwrap())
+                .unwrap();
+            sys_send
+                .try_push(sys.stamp(i * 10_000_000, vec![0.; 960]).unwrap())
+                .unwrap();
+        }
+        drop((mic_send, sys_send));
+        let updates = handle.finish();
+        assert!(updates.iter().any(|v| v
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("non-finite Silero input"))));
+        assert!(updates
+            .iter()
+            .any(|v| matches!(v, Ok(RecognitionUpdate::LiveDegraded))));
+        assert!(!updates.iter().any(|v| matches!(
+            v,
+            Ok(RecognitionUpdate::Final(_) | RecognitionUpdate::Covered { .. })
+        )));
     }
 
     #[test]

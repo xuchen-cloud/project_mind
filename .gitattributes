@@ -12,3 +12,5 @@ scripts/vendor-licenses/** -text
 # Preserve upstream license bytes and whitespace inside generated JS strings.
 packages/markdown-editor/vendor/gpt-mermaid/LICENSES/packages/iconv-lite-0.6.3.txt whitespace=-blank-at-eof
 packages/markdown-editor/vendor/gpt-mermaid/gpt-mermaid.runtime.min.mjs whitespace=-blank-at-eol
+
+src-tauri/resources/silero/silero_vad.onnx binary

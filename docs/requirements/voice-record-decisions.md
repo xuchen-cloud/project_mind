@@ -73,13 +73,13 @@ Voice Record 是现有 Record 的一种类型，不是独立于 Record 的会议
 ### D-05A 语音活动检测与 Utterance Segment
 
 1. Voice Activity Detection（VAD）是独立于 ASR、翻译和润色的共享音频层能力。
-2. VAD 同时服务于五分钟无语音自动暂停、语音起止判断和本地识别的 Utterance Segment 切分。
+2. 五分钟无语音自动暂停沿用双轨独立 FSMN-VAD。SenseVoice 在识别副本上单独使用 Silero VAD，分段失败不得改变原音或触发静音暂停。
 3. 原始 Voice Source Track 始终完整保存；VAD 只控制哪些音频进入识别，不删除录音中的静音部分。
 4. 云端真正流式 ASR 持续接收音频，并以供应商返回的临时结果、最终结果和句尾事件为主；本地 VAD 作为自动暂停与一致性辅助，不应为了切段而破坏云端模型的连续上下文。
 5. SenseVoice-Small ONNX 按 VAD 结束点对已完成的 Utterance Segment 推理，是接近实时的分段识别，不承诺逐 token 中间结果。
 6. SenseVoice-Small 的单个输入片段不得超过其运行限制；连续讲话长期没有静音时，应在安全最大时长处分段，并保留少量前后文重叠以避免切掉词首词尾。
 7. 每个 Utterance Segment 保留相对 Recording Session 的起止时间，识别结果按该时间轴合并到 Transcript。
-8. 首选本地切分模型为 FSMN-VAD 的 ONNX 运行路径；模型、阈值、前置缓冲、尾部保留和最大分段时长必须通过真实会议音频验证。
+8. [#404](https://github.com/xuchen-cloud/project_mind/issues/404) 起，本地实时转写和补转写使用 sherpa-onnx 重采样和 Silero 分段。常规句尾等待 800 ms，长时间连续发言会提前寻找停顿并在必要时强制切段。见[对照结果和 Windows 验收范围](../technical/voice-sherpa-segments.md)。
 
 ### D-06 桌面浮窗
 
@@ -210,7 +210,7 @@ Voice Record 是现有 Record 的一种类型，不是独立于 Record 的会议
 2. macOS 与 Windows 同时采集麦克风和全部系统输出、设备切换检测、回声控制及权限恢复的可行 API 与能力差异。
 3. 实时协议中断后的音频补传能力；若协议不允许，应确定后台补转写所用模型和任务格式。
 4. 长时双音轨的编码格式、滚动分片大小、时间轴同步和崩溃恢复边界。
-5. SenseVoice-Small 与 FSMN-VAD 的 ONNX 模型版本、量化精度、运行时算子兼容性、模型许可、校验和与更新策略。
+5. SenseVoice-Small、Silero VAD 与 FSMN-VAD 的 ONNX 模型版本、量化精度、运行时算子兼容性、模型许可、校验和与更新策略。
 6. SenseVoice-Small ONNX 在 macOS Apple Silicon、macOS Intel 与 Windows x64 的 CPU 实时率、内存占用、首次加载时间和字幕端到端延迟。
 7. 本地模型是随应用安装还是按需下载，以及下载失败、磁盘空间不足、模型损坏和版本升级时的恢复流程。
 8. VAD 在会议远场、键盘声、音乐、多人重叠发言和长时间连续讲话下的阈值、前置缓冲、尾部保留及最大分段时长。
