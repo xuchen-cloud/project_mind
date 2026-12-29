@@ -7,6 +7,7 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { AgentObjectRef, AgentWorkspaceBinding } from "../../lib/agent-types";
 import { fileApplicationOptions } from "../../hooks/useFileApplications";
+import { useModernLayout } from "../../state/layout-mode";
 import { getErrorMessage } from "../../lib/errors";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { projectFileApi } from "../../services/projectFileApi";
@@ -19,6 +20,7 @@ interface Props { workspaceRoot: string; projectId: number | null; fileId: numbe
 /** Application choice always targets the current original, independent of the viewed version. */
 export function FileOpenWithButton({ workspaceRoot, projectId, fileId, fileName, visible, beforeOpen, onOpen, opening: defaultOpening = false, title }: Props) {
   const id = useId();
+  const menuWidth = useModernLayout() ? 224 : 128;
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const control = useRef<HTMLSpanElement>(null);
@@ -65,7 +67,7 @@ export function FileOpenWithButton({ workspaceRoot, projectId, fileId, fileName,
     if (position) { close(true); return; }
     const rect = control.current!.getBoundingClientRect();
     const space = Math.max(12, window.innerHeight - 180);
-    setPosition({ top: Math.min(rect.bottom + 6, space), right: Math.max(12, Math.min(window.innerWidth - rect.right, window.innerWidth - 140)) });
+    setPosition({ top: Math.min(rect.bottom + 6, space), right: Math.max(12, Math.min(window.innerWidth - rect.right, window.innerWidth - menuWidth - 12)) });
     setError(undefined);
     request.current = new AbortController();
   }
@@ -100,7 +102,7 @@ export function FileOpenWithButton({ workspaceRoot, projectId, fileId, fileName,
       <IconButton size="sm" ref={trigger} type="button" className="file-open-with-control__toggle" aria-label="选择其他应用打开当前原件" title="其他应用打开当前原件"
         aria-haspopup="dialog" aria-expanded={position !== null} aria-controls={position ? id : undefined} disabled={disabled} onClick={show}><ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" /></IconButton>
     </span>
-    {position && visible ? createPortal(<PopoverPanel ref={panel} id={id} role="dialog" aria-label="其他应用打开" tabIndex={-1} className="file-open-with" style={{ ...position, maxHeight: `calc(100dvh - ${position.top + 12}px)` }} motion="trigger" motionOrigin="top right">
+    {position && visible ? createPortal(<PopoverPanel ref={panel} id={id} role="dialog" aria-label="其他应用打开" tabIndex={-1} className="file-open-with" style={{ ...position, width: menuWidth, maxHeight: `calc(100dvh - ${position.top + 12}px)` }} motion="trigger" motionOrigin="top right">
       <HomeSidebarList label="可用应用列表">
         {applications?.map(application => <ChromeButton variant="layout" size="layout" key={application.id} type="button" className="file-open-with__application" disabled={opening} onClick={() => void choose(application.id)}>
           <span className="file-open-with__icon" aria-hidden="true" title={application.icon ? undefined : "系统应用图标不可用"}>

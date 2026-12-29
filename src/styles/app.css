@@ -51,7 +51,7 @@
   --color-file-tag-orange: #dd6b20;
   --color-file-tag-red: #d44c47;
   --color-file-tag-rose: #c85c8e;
-  --color-overlay: color-mix(in srgb, var(--color-text) 28%, transparent);
+  --color-overlay: transparent;
   --scrollbar-size: 8px;
   --scrollbar-track: color-mix(in srgb, var(--color-bg-muted) 36%, transparent);
   --scrollbar-thumb: color-mix(in srgb, var(--color-text-soft) 22%, transparent);
@@ -108,6 +108,7 @@
   --color-bg-subtle: var(--color-bg-subtle);
   --color-bg-muted: var(--color-bg-muted);
   --color-canvas: var(--color-canvas);
+  --color-overlay: var(--color-overlay);
   --color-bg-disabled: var(--color-bg-disabled);
   --color-bg-hover: var(--color-bg-hover);
   --color-bg-active: var(--color-bg-active);
@@ -4530,6 +4531,21 @@ textarea {
 .context-menu__item[data-featured="true"] { background: var(--color-bg-muted); }
 .context-menu__item[data-tone="danger"] { color: var(--color-danger); }
 .context-menu__item:disabled { color: var(--color-text-disabled); cursor: not-allowed; }
+
+.mind-modern :is(.context-menu__panel, .context-menu__submenu-panel) {
+  border-color: var(--color-border);
+}
+.mind-modern .context-menu__item {
+  min-height: var(--control-md);
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-6);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+/* The shadcn disabled state already reduces opacity. */
+:root.mind-modern .context-menu__item:is(:disabled, [aria-disabled="true"]) {
+  color: var(--foreground);
+}
 
 .context-menu__panel {
   opacity: 1;

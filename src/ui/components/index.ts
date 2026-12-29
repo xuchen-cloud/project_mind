@@ -11,6 +11,7 @@ export { ListPinIndicator } from "./ListPinIndicator";
 export { PageLoadingSkeleton } from "./PageLoadingSkeleton";
 export { PopoverPanel } from "./PopoverPanel";
 export { ProjectStarButton } from "./ProjectStarButton";
+export { RangeInput } from "./RangeInput";
 export { ResizeHandle } from "./ResizeHandle";
 export { SingleChoice } from "./SingleChoice";
 export { SearchField } from "./SearchField";

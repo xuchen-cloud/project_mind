@@ -783,6 +783,7 @@ describe("VoiceRecordPanel", () => {
     expect(progress).toHaveAttribute("aria-valuetext", "0:00 / 1:00");
     fireEvent.change(progress, { target: { value: "30000" } });
     expect(progress).toHaveAttribute("aria-valuetext", "0:30 / 1:00");
+    expect(progress.style.getPropertyValue("--range-progress")).toBe("50%");
     const toggles = screen.getAllByRole("button", { name: "转写" });
     expect(toggles[0].getAttribute("aria-controls")).not.toBe(toggles[1].getAttribute("aria-controls"));
     fireEvent.click(toggles[0]);

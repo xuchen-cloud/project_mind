@@ -1,0 +1,31 @@
+.quick-note-append-picker {
+  --home-sidebar:var(--color-bg);
+  display:flex;
+  min-height:0;
+  flex-direction:column;
+  gap:var(--space-8, 8px);
+}
+.quick-note-append-picker .home-side__list-frame { min-height:0; }
+.quick-note-append-picker .home-side__list {
+  max-height:min(240px, 40dvh);
+}
+.quick-note-append-picker__target {
+  display:block;
+  width:100%;
+  min-height:32px;
+  padding:6px 8px;
+  border-radius:6px;
+  text-align:left;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.mind-modern .quick-note-append-picker .quick-note-append-picker__target {
+  min-height:var(--control-md);
+  padding:var(--space-6) var(--space-8);
+  border-radius:var(--radius-6);
+  color:var(--color-text-secondary);
+  font-size:var(--type-label-size);
+  line-height:var(--type-label-line);
+}
+.quick-note-append-picker__target:hover { background:var(--color-bg-hover); }

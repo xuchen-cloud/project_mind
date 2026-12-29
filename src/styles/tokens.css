@@ -34,6 +34,7 @@
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Mind Noto Sans", sans-serif;
   --font-sans: var(--font-ui);
   --shadow-sm: 0 1px 4px #13294912;
+  --shadow-md: 0 4px 12px #13294912, 0 2px 4px #1329490a;
   --shadow-finder: 0 1px 3px #13294912, 0 4px 15px #1329490b;
   --space-18: 18px;
   --control-search: 52px;
@@ -77,6 +78,7 @@
   --space-6: 6px;
   --space-7: 7px;
   --color-search-backdrop: #17243b36;
+  --color-overlay: #18181b4d;
   --color-search-surface: #fcfdffdc;
   --shadow-search-panel: 0 24px 80px #14213940, 0 8px 24px #13294912;
   --color-brand-blue: var(--color-accent);
@@ -195,7 +197,9 @@
     --home-floating: #18181bed;
     --color-search-surface: #18181bed;
     --color-search-backdrop: #070a104f;
+    --color-overlay: #05060799;
     --shadow-sm: 0 1px 4px #05060740;
+    --shadow-md: 0 4px 12px #05060752, 0 2px 4px #05060733;
     --shadow-finder: 0 1px 3px #05060730;
     --shadow-search-panel: 0 18px 64px #05060770;
   }

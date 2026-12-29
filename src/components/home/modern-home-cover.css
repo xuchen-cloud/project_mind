@@ -134,3 +134,42 @@
 .mind-modern .home-record-filters__tag:hover { background: var(--color-bg-hover); }
 .mind-modern .home-record-filters__tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mind-modern .home-record-filters__tag > svg { flex-shrink: 0; }
+
+.mind-modern .home-cover-dialog-backdrop { background: var(--color-overlay); }
+.mind-modern .home-cover-dialog {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-12);
+  box-shadow: var(--shadow-md);
+}
+.mind-modern .home-cover-dialog__top strong {
+  font-size: var(--type-dialog-title-size);
+  font-weight: var(--weight-semibold);
+  line-height: var(--type-title-line);
+}
+.mind-modern .home-cover-dialog__choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: var(--space-8);
+}
+@media (max-width: 540px) {
+  .mind-modern .home-cover-dialog__choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mind-modern .home-cover-dialog__preview { height: min(22dvh, 180px); }
+}
+.mind-modern .home-cover-dialog__choices button {
+  width: 100%;
+  height: auto;
+  min-height: var(--control-md);
+  border-radius: var(--radius-6);
+}
+.mind-modern .home-cover-dialog__choices .home-cover-dialog__upload {
+  border: 1px dashed var(--input);
+  padding: var(--space-6);
+}
+.mind-modern .home-cover-dialog__foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--background);
+  gap: var(--space-8);
+}
+.mind-modern .home-cover-dialog__save { padding: 0 var(--space-12); border-radius: var(--radius-6); }

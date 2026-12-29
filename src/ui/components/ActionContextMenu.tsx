@@ -711,7 +711,7 @@ function ActionContextMenuLevel({
                   <ChevronRight size={MENU_ICON_SIZE} />
                 </span>
               ) : action.shortcut ? (
-                <span className="text-[10px] uppercase tracking-[0.06em] text-text-soft">
+                <span className="text-caption classic:text-[10px] classic:leading-[inherit] classic:uppercase classic:tracking-[0.06em] text-text-soft">
                   {action.shortcut}
                 </span>
               ) : null}

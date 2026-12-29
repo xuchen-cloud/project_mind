@@ -164,3 +164,45 @@ it("tracks live empty content before autosave and restores scroll collapse", () 
   expect(panel).not.toHaveClass("is-empty-expanded");
   expect(screen.getByRole("button", { name: "保存为记录" })).toBeEnabled();
 });
+
+it("uses the shared scroll region when choosing an append target and preserves the transfer target", async () => {
+  const draft = { html: "<p>追加草稿</p>", markdown: "追加草稿", text: "追加草稿" };
+  const commit = vi.fn(async () => ({ id: 24 }));
+  render(<HomeQuickNote identity="append-menu" initialValue={draft} records={Array.from({ length: 30 }, (_, index) => ({ id: index + 1, title: `记录 ${index + 1}` }))}
+    persist={async () => draft} commit={commit} onClear={vi.fn()}
+    renderEditor={({ controllerRef }) => {
+      controllerRef.current = { getCommittedValue: () => draft, replaceCommittedContent: vi.fn(), setEditable: vi.fn() } as unknown as RichEditorController;
+      return <p>追加草稿</p>;
+    }} />);
+  fireEvent.click(screen.getByRole("button", { name: "追加到记录" }));
+  const list = screen.getByRole("region", { name: "可追加的记录" });
+  expect(list).toHaveClass("home-side__list");
+  fireEvent.change(screen.getByRole("textbox", { name: "搜索当前范围的记录" }), { target: { value: "记录 24" } });
+  fireEvent.click(screen.getByRole("button", { name: "记录 24" }));
+  await waitFor(() => expect(commit).toHaveBeenCalledWith(draft, { kind: "append", recordId: 24 }, { requestId: expect.any(String) }));
+});
+
+it("keeps expanded QuickNote open when dismissing append selection and resets its next search", async () => {
+  const draft = { html: "<p>草稿</p>", markdown: "草稿", text: "草稿" };
+  render(<HomeQuickNote identity="expanded-append" initialValue={draft} records={[{ id: 1, title: "项目记录" }]}
+    persist={async () => draft} commit={vi.fn()} onClear={vi.fn()} renderEditor={() => <textarea aria-label="展开草稿" />} />);
+  fireEvent.click(screen.getByRole("button", { name: "展开 QuickNote" }));
+  fireEvent.click(screen.getByRole("button", { name: "追加到记录" }));
+  const input = screen.getByRole("textbox", { name: "搜索当前范围的记录" });
+  await waitFor(() => expect(input).toHaveFocus());
+  fireEvent.change(input, { target: { value: "不存在" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "追加到记录" })).not.toBeInTheDocument());
+  expect(screen.getByRole("dialog", { name: "展开 QuickNote" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "追加到记录" }));
+  expect(screen.getByRole("textbox", { name: "搜索当前范围的记录" })).toHaveValue("");
+  expect(screen.getByRole("button", { name: "项目记录" })).toBeInTheDocument();
+});
+
+it("disables append along with publishing for an empty draft", () => {
+  const draft = { html: "<p></p>", markdown: "", text: "" };
+  render(<HomeQuickNote identity="empty-append" initialValue={draft} records={[]} persist={async () => draft}
+    commit={vi.fn()} onClear={vi.fn()} renderEditor={() => <p>空草稿</p>} />);
+  expect(screen.getByRole("button", { name: "保存为记录" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "追加到记录" })).toBeDisabled();
+});

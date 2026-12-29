@@ -1,6 +1,6 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { Input } from "../../ui/shadcn/input";
-import { Button, IconButton } from "../../ui/components";
+import { Button, IconButton, RangeInput } from "../../ui/components";
 import { useModernLayout } from "../../state/layout-mode";
 import "./modern-home-cover.css";
 import { useHomeModal } from "./useHomeModal";
@@ -125,8 +125,8 @@ export function HomeCover({
                 .finally(() => { setUploading(false); input.value = ""; });
             }} />
           </div>
-          {draftImage ? <><label>水平位置 <input type="range" min="0" max="100" value={draft.positionX} onChange={(event) => setDraft({ ...draft, positionX: Number(event.target.value) })} /></label>
-          <label>垂直位置 <input type="range" min="0" max="100" value={draft.positionY} onChange={(event) => setDraft({ ...draft, positionY: Number(event.target.value) })} /></label></> : null}</> : null}
+          {draftImage ? <><label>水平位置 <RangeInput min={0} max={100} value={draft.positionX} onChange={(event) => setDraft({ ...draft, positionX: Number(event.target.value) })} /></label>
+          <label>垂直位置 <RangeInput min={0} max={100} value={draft.positionY} onChange={(event) => setDraft({ ...draft, positionY: Number(event.target.value) })} /></label></> : null}</> : null}
           {canEditIcon ? <HomeIconPicker value={draft.icon} onChange={(icon) => setDraft({ ...draft, icon })} /> : null}
         </div><div className="home-cover-dialog__foot"><Button variant="ghost" size="sm" type="button" onClick={() => setEditing(false)}>取消</Button><Button variant="primary" size="sm" type="button" className="home-cover-dialog__save" disabled={saving || uploading} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</Button></div>
       </div>

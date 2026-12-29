@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { VoicePlayer } from '../../lib/voice-player';
 import type { VoicePlaybackChunk } from '../../lib/voice-types';
 import { desktopApi } from '../../services/desktopApi';
-import { Button } from '../../ui/components';
+import { Button, RangeInput } from '../../ui/components';
 import './voice-record.css';
 
 export interface VoicePlaybackHandle { seek(milliseconds: number): void }
@@ -163,7 +163,7 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
         </Button>
         <div className="voice-playback-timeline">
           <span className="min-w-10 shrink-0 text-right font-mono text-caption tabular-nums text-text-muted">{formatTime(positionMs)}</span>
-          <input className="min-w-0 basis-24 flex-1 accent-[var(--color-accent)]" type="range" min={0} max={Math.max(1, durationMs)} step={100}
+          <RangeInput className="min-w-0 basis-24 flex-1 accent-[var(--color-accent)]" min={0} max={Math.max(1, durationMs)} step={100}
             value={Math.min(positionMs, durationMs)} aria-label="录音进度" aria-valuetext={`${formatTime(Math.min(positionMs, durationMs))} / ${formatTime(durationMs)}`} onChange={event => seek(Number(event.target.value))} />
           <span className="min-w-10 shrink-0 font-mono text-caption tabular-nums text-text-muted">{formatTime(durationMs)}</span>
         </div>

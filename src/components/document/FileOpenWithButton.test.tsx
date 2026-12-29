@@ -5,6 +5,7 @@ import { fileApplicationOptions } from "../../hooks/useFileApplications";
 import { beforeEach, expect, it, vi } from "vitest";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { projectFileApi } from "../../services/projectFileApi";
+import { useLayoutMode } from "../../state/layout-mode";
 import { FileOpenWithButton } from "./FileOpenWithButton";
 
 vi.mock("../../services/recordDocumentApi", () => ({ recordDocumentApi: { bindingGet: vi.fn() } }));
@@ -41,6 +42,22 @@ it("uses only system application artwork and opens the selected handler with the
   fireEvent.click(viewer);
   await waitFor(() => expect(projectFileApi.openWith).toHaveBeenCalledWith(binding, object, applications[0].id));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it.each([["modern", 224], ["classic", 128]] as const)("keeps the %s application menu inside the left viewport edge", async (mode, width) => {
+  const previous = useLayoutMode.getState().mode;
+  useLayoutMode.setState({ mode });
+  const view = render(<FileOpenWithButton {...props} />);
+  try {
+    const control = screen.getByRole("group", { name: "外部打开" });
+    vi.spyOn(control, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 40, 60, 28));
+    fireEvent.click(screen.getByRole("button", { name: "选择其他应用打开当前原件" }));
+    const menu = await screen.findByRole("dialog", { name: "其他应用打开" });
+    expect(menu).toHaveStyle({ width: `${width}px`, right: `${window.innerWidth - width - 12}px` });
+  } finally {
+    view.unmount();
+    useLayoutMode.setState({ mode: previous });
+  }
 });
 
 it("reports query and opening failures and permits an explicit retry", async () => {
