@@ -403,3 +403,49 @@ it.each(["capture_fault: device lost", "storage_fault: disk full"])("opens a par
   expect(screen.queryByText("录音已保存")).not.toBeInTheDocument();
   view.unmount();
 });
+
+it("pause audio-only, configure ASR and resume while caption webview is retained", async () => {
+  const state = { ...liveFields, sessionId: "test-review", revision: 1, phase: "recording", activeMs: 1234, liveTranscriptionEnabled: false };
+  mocks.settingsGet.mockResolvedValue({ liveTranscriptionEnabled: true, captionLines: 4, speechProfile: null });
+  mocks.snapshotGet.mockResolvedValue(state);
+  const view = render(<VoiceCaptionWindow />);
+  await screen.findByRole("button", { name: "暂停录音" });
+  await waitFor(() => expect(mocks.setSize).toHaveBeenCalledWith(160, 48));
+  const publish = async (next: typeof state) => {
+    mocks.snapshotGet.mockResolvedValue(next);
+    await act(async () => {
+      mocks.onLivePacket?.({ origin: "settings", type: "changed", packet: { session: next, captions: null } });
+    });
+  };
+  await publish({ ...state, phase: "paused", revision: 2 });
+  expect(screen.getByRole("button", { name: "开始录音" })).toBeInTheDocument();
+  mocks.settingsGet.mockResolvedValue({
+    liveTranscriptionEnabled: true, captionLines: 4,
+    speechProfile: { kind: "sense_voice_onnx", modelPackageId: "sensevoice-small-int8-2024-07-17" },
+  });
+  await publish({ ...state, phase: "paused", revision: 2, liveTranscriptionEnabled: true });
+  await publish({ ...state, phase: "recording", revision: 3, liveTranscriptionEnabled: true });
+  expect(screen.getByRole("button", { name: "暂停录音" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "展开字幕" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "展开字幕" }));
+  expect(await screen.findByText("已确认。")).toBeInTheDocument();
+  expect(mocks.transcriptTail).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "test-review" }));
+  view.unmount();
+});
+
+it("saved warning from A must not block recording B", async () => {
+  mocks.end.mockResolvedValue({ ...liveFields, sessionId: "s1", revision: 4, phase: "ended", activeMs: 1234, pauseReason: "capture_fault: partial" });
+  const view = render(<VoiceCaptionWindow />);
+  fireEvent.click(await screen.findByRole("button", { name: "结束录音" }));
+  await waitFor(() => expect(mocks.openRecord).toHaveBeenCalled());
+  expect(await screen.findByText(/录音可能不完整/)).toHaveTextContent("capture_fault: partial");
+  const next = { ...liveFields, sessionId: "s2", revision: 1, phase: "recording", activeMs: 3000 };
+  mocks.snapshotGet.mockResolvedValue(next);
+  await act(async () => mocks.onLivePacket?.({
+    origin: "main", type: "state", packet: { session: next, captions: [{ id: "2", text: "第二场" }] },
+  }));
+  expect(screen.queryByText("第二场")).toBeInTheDocument();
+  expect(screen.queryByText(/录音可能不完整/)).not.toBeInTheDocument();
+  expect(mocks.openRecord).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s1", pauseReason: "capture_fault: partial" }));
+  view.unmount();
+});

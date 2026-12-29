@@ -44,13 +44,13 @@ struct ActiveSession {
 }
 
 enum PreparedRecognition {
+    Unavailable(String),
     Local {
         live_enabled: bool,
     },
     Paraformer {
         endpoint: String,
         api_key: Result<String>,
-        credential_profile_id: Option<i64>,
         preview_enabled: bool,
         live_enabled: bool,
     },
@@ -158,7 +158,7 @@ impl VoiceRuntime {
             };
             self.set_live_transcription_settings(db, &input, Some(settings.clone()))?;
         } else {
-            db.voice_settings_upsert(settings)?;
+            db.voice_settings_upsert_idle(settings)?;
         }
         Ok(())
     }
@@ -258,23 +258,52 @@ impl VoiceRuntime {
         }
         preflight_storage(workspace_root)?;
         preflight_capture()?;
-        let recognition = prepare_recognition(db)?;
+        self.start_with_capture(db, workspace_root, target, request_id, start_capture_run)
+    }
+
+    fn start_with_capture(
+        &mut self,
+        db: &mut Database,
+        workspace_root: &Path,
+        target: &RecordTarget,
+        request_id: &str,
+        capture: impl FnOnce(&Path, &str, u64, u64, Option<PreparedRecognition>) -> Result<CaptureRun>,
+    ) -> Result<VoiceSessionSnapshot> {
         let session_id = new_session_id();
         let title = format!("语音记录 · {}", Local::now().format("%Y-%m-%d %H:%M"));
         let persisted = db.voice_session_create(target, request_id, &session_id, &title)?;
         if persisted.lifecycle != "preparing" {
             return snapshot(db, &persisted, None, None);
         }
-        register_cloud_epoch(db, &persisted, recognition.as_ref())?;
-        let run = match start_capture_run(
+        let run = match capture(
             workspace_root,
             &persisted.session_id,
             persisted.capture_epoch,
             persisted.active_ms,
-            recognition,
+            prepare_recognition(db, &persisted),
         ) {
             Ok(run) => run,
             Err(error) => {
+                // This path has not installed writers. Keep admission durable
+                // during native startup, then undo only our untouched new row.
+                let assets = workspace_root
+                    .join(super::storage::VOICE_ASSET_DIR)
+                    .join(&persisted.session_id);
+                let cancellation = (|| -> Result<bool> {
+                    if persisted.session_id != session_id || assets.try_exists()? {
+                        return Ok(false);
+                    }
+                    db.voice_session_cancel_unstarted(&persisted, &title)
+                })();
+                let error = match cancellation {
+                    Ok(true) => return Err(error),
+                    Ok(false) => error,
+                    Err(cleanup) => error.context(format!(
+                        "could not cancel failed capture reservation: {cleanup:#}"
+                    )),
+                };
+                // A rejected cancellation must still leave a resumable paused
+                // session, rather than an ownerless preparing reservation.
                 let persisted = db.voice_session_transition(
                     &persisted.session_id,
                     persisted.revision,
@@ -366,15 +395,6 @@ impl VoiceRuntime {
         }
         preflight_storage(workspace_root)?;
         preflight_capture()?;
-        let mut recognition = prepare_recognition(db)?;
-        if active.live_degraded {
-            if let Some(prepared) = recognition.as_mut() {
-                match prepared {
-                    PreparedRecognition::Local { live_enabled, .. }
-                    | PreparedRecognition::Paraformer { live_enabled, .. } => *live_enabled = false,
-                }
-            }
-        }
         let epoch = active
             .persisted
             .capture_epoch
@@ -389,14 +409,35 @@ impl VoiceRuntime {
             active.persisted.active_ms,
             epoch,
         )?;
-        register_cloud_epoch(db, &active.persisted, recognition.as_ref())?;
-        let run = start_capture_run(
+        let mut recognition = prepare_recognition(db, &active.persisted);
+        if active.live_degraded {
+            if let Some(prepared) = recognition.as_mut() {
+                match prepared {
+                    PreparedRecognition::Unavailable(_) => {}
+                    PreparedRecognition::Local { live_enabled, .. }
+                    | PreparedRecognition::Paraformer { live_enabled, .. } => *live_enabled = false,
+                }
+            }
+        }
+        let run = match start_capture_run(
             workspace_root,
             session_id,
             epoch,
             active.persisted.active_ms,
             recognition,
-        )?;
+        ) {
+            Ok(run) => run,
+            Err(error) => {
+                // A failed resume has no writers. Release the reserved credential
+                // and seal the empty interval while retaining earlier recordings.
+                if let Err(cleanup) = db.voice_cloud_finish_epochs(session_id) {
+                    return Err(
+                        error.context(format!("could not finalize failed resume: {cleanup:#}"))
+                    );
+                }
+                return Err(error);
+            }
+        };
         active.recording_since = Some(Instant::now());
         active.run = Some(run);
         active.interim_text = None;
@@ -788,18 +829,52 @@ fn persist_manifests(
     Ok(())
 }
 
-fn prepare_recognition(db: &Database) -> Result<Option<PreparedRecognition>> {
+fn prepare_recognition(
+    db: &Database,
+    session: &PersistedVoiceSession,
+) -> Option<PreparedRecognition> {
+    // Never start a recognizer without a durable epoch. Its failure must
+    // remain visible without preventing the native writers from starting.
+    try_prepare_recognition(db, session).unwrap_or_else(|error| {
+        Some(PreparedRecognition::Unavailable(format!(
+            "转写初始化失败。{error:#}"
+        )))
+    })
+}
+
+fn try_prepare_recognition(
+    db: &Database,
+    session: &PersistedVoiceSession,
+) -> Result<Option<PreparedRecognition>> {
     let settings = db.voice_settings_get()?;
     match settings.speech_profile {
-        Some(SpeechProfile::SenseVoiceOnnx { .. }) => Ok(Some(PreparedRecognition::Local {
-            live_enabled: settings.live_transcription_enabled
-                && !db.voice_live_transcription_suppressed()?,
-        })),
+        Some(SpeechProfile::SenseVoiceOnnx { .. }) => {
+            db.voice_local_epoch(
+                &session.session_id,
+                session.capture_epoch,
+                session.active_ms,
+            )?;
+            Ok(Some(PreparedRecognition::Local {
+                live_enabled: settings.live_transcription_enabled
+                    && !db.voice_live_transcription_suppressed()?,
+            }))
+        }
         Some(SpeechProfile::Paraformer {
             endpoint,
             model,
             credential_profile_id,
         }) => {
+            // Reserve the credential before decrypting it. A concurrent delete
+            // then either wins before the read (no key) or sees an active epoch.
+            if let Some(id) = credential_profile_id {
+                db.voice_cloud_epoch(
+                    &session.session_id,
+                    session.capture_epoch,
+                    session.active_ms,
+                    &endpoint,
+                    id,
+                )?;
+            }
             let api_key = (|| {
                 if model != "paraformer-realtime-v2" {
                     return Err(anyhow!("unsupported Paraformer model"));
@@ -813,7 +888,6 @@ fn prepare_recognition(db: &Database) -> Result<Option<PreparedRecognition>> {
             Ok(Some(PreparedRecognition::Paraformer {
                 endpoint,
                 api_key,
-                credential_profile_id,
                 preview_enabled: settings.live_preview_enabled,
                 live_enabled: settings.live_transcription_enabled
                     && !db.voice_live_transcription_suppressed()?,
@@ -860,35 +934,6 @@ fn persist_transcripts(
     first_error.map_or(Ok(()), Err)
 }
 
-fn register_cloud_epoch(
-    db: &Database,
-    session: &PersistedVoiceSession,
-    recognition: Option<&PreparedRecognition>,
-) -> Result<()> {
-    if matches!(recognition, Some(PreparedRecognition::Local { .. })) {
-        db.voice_local_epoch(
-            &session.session_id,
-            session.capture_epoch,
-            session.active_ms,
-        )?;
-    }
-    if let Some(PreparedRecognition::Paraformer {
-        endpoint,
-        credential_profile_id: Some(credential_profile_id),
-        ..
-    }) = recognition
-    {
-        db.voice_cloud_epoch(
-            &session.session_id,
-            session.capture_epoch,
-            session.active_ms,
-            endpoint,
-            *credential_profile_id,
-        )?;
-    }
-    Ok(())
-}
-
 fn persist_recognition_update(
     db: &Database,
     session: &str,
@@ -897,7 +942,10 @@ fn persist_recognition_update(
 ) -> Result<()> {
     match update {
         RecognitionUpdate::Final(result) if !result.text.trim().is_empty() => {
-            db.voice_live_final(session, epoch, result)?;
+            db.voice_live_finals(session, epoch, std::slice::from_ref(result))?;
+        }
+        RecognitionUpdate::LocalBatch(rows) => {
+            db.voice_live_finals(session, epoch, rows)?;
         }
         RecognitionUpdate::LiveSwitch => db.voice_control_gap(session, epoch)?,
         RecognitionUpdate::Covered { end_ms } => {
@@ -981,9 +1029,12 @@ fn start_capture_run(
     epoch_offset_ms: u64,
     recognition: Option<PreparedRecognition>,
 ) -> Result<CaptureRun> {
-    let (capture, outputs) =
-        NativeCaptureSession::start(epoch, AUDIO_QUEUE_CAPACITY, recognition.is_some())
-            .map_err(|error| anyhow!(error))?;
+    let needs_frames = matches!(
+        recognition,
+        Some(PreparedRecognition::Local { .. } | PreparedRecognition::Paraformer { .. })
+    );
+    let (capture, outputs) = NativeCaptureSession::start(epoch, AUDIO_QUEUE_CAPACITY, needs_frames)
+        .map_err(|error| anyhow!(error))?;
     build_capture_run(
         workspace_root,
         session_id,
@@ -1024,37 +1075,48 @@ fn build_capture_run(
     );
     let recognition = recognition.map(|prepared| {
         let start = || -> Result<ActiveRecognition> {
-            let microphone = outputs
-                .recognition_microphone
-                .ok_or_else(|| anyhow!("missing recognition microphone"))?;
-            let system = outputs
-                .recognition_system
-                .ok_or_else(|| anyhow!("missing recognition system audio"))?;
+            let frames = || -> Result<_> {
+                let microphone = outputs
+                    .recognition_microphone
+                    .ok_or_else(|| anyhow!("missing recognition microphone"))?;
+                let system = outputs
+                    .recognition_system
+                    .ok_or_else(|| anyhow!("missing recognition system audio"))?;
+                Ok((microphone, system))
+            };
             match prepared {
-                PreparedRecognition::Local { live_enabled } => LiveLocalHandle::spawn_loading(
-                    || LocalAsrWorker::start(&crate::default_app_data_dir()?),
-                    microphone,
-                    system,
-                    epoch_offset_ms,
-                    live_enabled,
-                )
-                .map(ActiveRecognition::Local),
+                PreparedRecognition::Unavailable(error) => {
+                    Ok(ActiveRecognition::Unavailable(error))
+                }
+                PreparedRecognition::Local { live_enabled } => {
+                    let (microphone, system) = frames()?;
+                    LiveLocalHandle::spawn_loading(
+                        || LocalAsrWorker::start(&crate::default_app_data_dir()?),
+                        microphone,
+                        system,
+                        epoch_offset_ms,
+                        live_enabled,
+                    )
+                    .map(ActiveRecognition::Local)
+                }
                 PreparedRecognition::Paraformer {
                     endpoint,
                     api_key,
                     preview_enabled,
                     live_enabled,
-                    ..
-                } => LiveParaformerHandle::spawn_controlled(
-                    endpoint,
-                    api_key?,
-                    microphone,
-                    system,
-                    epoch_offset_ms,
-                    preview_enabled,
-                    live_enabled,
-                )
-                .map(ActiveRecognition::Paraformer),
+                } => {
+                    let (microphone, system) = frames()?;
+                    LiveParaformerHandle::spawn_controlled(
+                        endpoint,
+                        api_key?,
+                        microphone,
+                        system,
+                        epoch_offset_ms,
+                        preview_enabled,
+                        live_enabled,
+                    )
+                    .map(ActiveRecognition::Paraformer)
+                }
             }
         };
         start().unwrap_or_else(|error| ActiveRecognition::Unavailable(format!("{error:#}")))
@@ -1160,7 +1222,14 @@ fn capture_run_fault(run: &mut CaptureRun) -> Option<String> {
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn take_native_capture_fault(run: &mut CaptureRun) -> Option<String> {
-    let fault = run.faults.try_recv().ok()?;
+    let fault = run.faults.try_recv().ok();
+    #[cfg(target_os = "macos")]
+    let fault = fault.or_else(|| {
+        run.capture
+            .as_ref()
+            .and_then(NativeCaptureSession::health_fault)
+    });
+    let fault = fault?;
     #[cfg(target_os = "macos")]
     let detail = format!("{fault:?}");
     #[cfg(target_os = "windows")]
@@ -1173,9 +1242,63 @@ fn take_native_capture_fault(_run: &mut CaptureRun) -> Option<String> {
     None
 }
 
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod dual_track_e2e;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_second_source_start_releases_new_session_admission_and_request() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("voice.sqlite"), root.path(), None).unwrap();
+        let mut runtime = VoiceRuntime::default();
+        let failed = runtime.start_with_capture(
+            &mut db,
+            root.path(),
+            &RecordTarget::Workspace,
+            "retry",
+            |_, _, _, _, _| Err(anyhow!("injected system source startup failure")),
+        );
+        assert!(failed.unwrap_err().to_string().contains("injected system"));
+        assert!(runtime.active.is_none());
+        assert!(db.voice_current_session().unwrap().is_none());
+        assert!(db.voice_session_by_request("retry").unwrap().is_none());
+        // The same request can reserve again after an attempt that never started.
+        db.voice_session_create(&RecordTarget::Workspace, "retry", "next-attempt", "Voice")
+            .unwrap();
+    }
+
+    #[test]
+    fn failed_start_cleanup_error_retains_a_paused_recoverable_session() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("voice.sqlite");
+        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch("CREATE TRIGGER reject_cancel BEFORE DELETE ON recording_sessions BEGIN SELECT RAISE(ABORT, 'injected cancellation failure'); END;").unwrap();
+        let mut runtime = VoiceRuntime::default();
+        let failed = runtime.start_with_capture(
+            &mut db,
+            root.path(),
+            &RecordTarget::Workspace,
+            "cleanup-failure",
+            |_, _, _, _, _| Err(anyhow!("injected system source startup failure")),
+        );
+        let detail = format!("{:#}", failed.unwrap_err());
+        assert!(detail.contains("injected system"));
+        assert!(detail.contains("injected cancellation"));
+        let session = db.voice_current_session().unwrap().unwrap();
+        assert_eq!(session.lifecycle, "paused");
+        assert_eq!(
+            session.pause_reason.as_deref(),
+            Some("capture_start_failed")
+        );
+        assert_eq!(
+            runtime.active.as_ref().unwrap().persisted.session_id,
+            session.session_id
+        );
+    }
 
     #[test]
     fn shutdown_lease_rejects_start_during_await_and_failed_exit_restores_start() {
@@ -1524,12 +1647,12 @@ mod tests {
             let cloud = (failure == "cloud").then(|| PreparedRecognition::Paraformer {
                 endpoint: "wss://dashscope.aliyuncs.com/api-ws/v1/inference".into(),
                 api_key: Err(anyhow!("credential missing")),
-                credential_profile_id: Some(999),
                 preview_enabled: true,
                 live_enabled: true,
             });
-            if cloud.is_some() {
-                register_cloud_epoch(&db, &session, cloud.as_ref()).unwrap();
+            if let Some(PreparedRecognition::Paraformer { endpoint, .. }) = cloud.as_ref() {
+                db.voice_cloud_epoch("audio", epoch, 0, endpoint, 999)
+                    .unwrap();
             } else {
                 db.voice_local_epoch("audio", epoch, 0).unwrap();
             }
@@ -2103,10 +2226,93 @@ mod tests {
         assert_eq!(snapshot.active_ms, 60_300);
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn rejected_recognition_epoch_still_starts_and_saves_both_raw_tracks() {
+        use crate::voice::capture::{bounded_audio_frames, SourceTimeline};
+        for cloud in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("db.sqlite");
+            let mut db = Database::open(&path, root.path(), None).unwrap();
+            let mut settings = db.voice_settings_get().unwrap();
+            settings.speech_profile = Some(if cloud {
+                SpeechProfile::Paraformer {
+                    endpoint: "wss://dashscope.aliyuncs.com/api-ws/v1/inference".into(),
+                    model: "paraformer-realtime-v2".into(),
+                    credential_profile_id: Some(98765),
+                }
+            } else {
+                SpeechProfile::SenseVoiceOnnx {
+                    model_package_id: crate::voice::model_package::PACKAGE_ID.into(),
+                }
+            });
+            db.voice_settings_upsert(&settings).unwrap();
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER reject_asr BEFORE INSERT ON voice_cloud_epochs
+                 BEGIN SELECT RAISE(FAIL,'ASR registration failed'); END;",
+                )
+                .unwrap();
+            let mut runtime = VoiceRuntime::default();
+            let queue = || bounded_audio_frames(4).unwrap();
+            let (mic, microphone) = queue();
+            let (sys, system) = queue();
+            let (_fault, faults) = tokio::sync::mpsc::channel(1);
+            let snapshot = runtime
+                .start_with_capture(
+                    &mut db,
+                    root.path(),
+                    &RecordTarget::Workspace,
+                    "register",
+                    |root, id, epoch, offset, recognition| {
+                        build_capture_run(
+                            root,
+                            id,
+                            epoch,
+                            offset,
+                            recognition,
+                            None,
+                            NativeCaptureOutputs {
+                                microphone,
+                                system,
+                                faults,
+                                activity_microphone: queue().1,
+                                activity_system: queue().1,
+                                recognition_microphone: None,
+                                recognition_system: None,
+                            },
+                        )
+                    },
+                )
+                .unwrap();
+            assert_eq!(snapshot.phase, "recording");
+            assert!(!snapshot.live_transcription_enabled);
+            assert!(snapshot
+                .recognition_error
+                .unwrap()
+                .contains("ASR registration failed"));
+            for (source, sink) in [(AudioSource::Microphone, mic), (AudioSource::System, sys)] {
+                let mut timeline = SourceTimeline::new(source, 1, 0, 48000, 2).unwrap();
+                sink.try_push(timeline.stamp(0, vec![0.25; 960]).unwrap())
+                    .unwrap();
+            }
+            let saved = runtime
+                .end(&mut db, &snapshot.session_id, snapshot.revision)
+                .unwrap();
+            assert_eq!(saved.phase, "ended");
+            let tracks = recover_partial_tracks(root.path(), &snapshot.session_id).unwrap();
+            assert_eq!(tracks.len(), 2);
+            assert!(tracks
+                .iter()
+                .all(|m| m.sample_count == 480 && m.channels == 2));
+        }
+    }
+
     #[test]
     fn missing_cloud_credentials_cannot_abort_recording_preparation() {
         let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+        let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
         let mut settings = db.voice_settings_get().unwrap();
         settings.speech_profile = Some(SpeechProfile::Paraformer {
             endpoint: "wss://dashscope.aliyuncs.com/api-ws/v1/inference".into(),
@@ -2114,8 +2320,11 @@ mod tests {
             credential_profile_id: Some(98765),
         });
         db.voice_settings_upsert(&settings).unwrap();
+        let session = db
+            .voice_session_create(&RecordTarget::Workspace, "init", "init", "Voice")
+            .unwrap();
         let Some(PreparedRecognition::Paraformer { api_key, .. }) =
-            prepare_recognition(&db).unwrap()
+            prepare_recognition(&db, &session)
         else {
             panic!("expected Paraformer");
         };
@@ -2150,13 +2359,16 @@ mod tests {
     #[test]
     fn no_speech_profile_allows_audio_capture_without_recognition() {
         let root = tempfile::tempdir().unwrap();
-        let db = Database::open(
+        let mut db = Database::open(
             &root.path().join("app.sqlite3"),
             root.path(),
             Some("test-secret".to_string()),
         )
         .unwrap();
-        assert!(prepare_recognition(&db).unwrap().is_none());
+        let session = db
+            .voice_session_create(&RecordTarget::Workspace, "init", "init", "Voice")
+            .unwrap();
+        assert!(prepare_recognition(&db, &session).is_none());
     }
 
     #[test]

@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   playbackGet: vi.fn(),
   recoveryGet: vi.fn(),
   recoveryRetry: vi.fn(),
+  settingsGet: vi.fn(),
+  confirmRecovery: vi.fn(),
   diarizationGet: vi.fn(),
   diarizationStart: vi.fn(),
   diarizationModelStatusGet: vi.fn(),
@@ -28,13 +30,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../services/voiceApi", () => ({
-  voiceApi: { diarizationGet: mocks.diarizationGet, diarizationStart: mocks.diarizationStart, diarizationModelStatusGet: mocks.diarizationModelStatusGet, speakerRename: mocks.speakerRename, speakerLinkContact: mocks.speakerLinkContact, recoveryGet: mocks.recoveryGet, recoveryRetry: mocks.recoveryRetry, playbackGet: mocks.playbackGet, transcriptList: mocks.transcriptList, minutesGet: mocks.minutesGet, minutesGenerate: mocks.minutesGenerate },
+  voiceApi: { settingsGet: mocks.settingsGet, diarizationGet: mocks.diarizationGet, diarizationStart: mocks.diarizationStart, diarizationModelStatusGet: mocks.diarizationModelStatusGet, speakerRename: mocks.speakerRename, speakerLinkContact: mocks.speakerLinkContact, recoveryGet: mocks.recoveryGet, recoveryRetry: mocks.recoveryRetry, playbackGet: mocks.playbackGet, transcriptList: mocks.transcriptList, minutesGet: mocks.minutesGet, minutesGenerate: mocks.minutesGenerate },
 }));
 
 vi.mock("../../services/projectMindApi", () => ({ projectMindApi: { contactSearch: mocks.contactSearch } }));
 
 vi.mock("../../services/desktopApi", () => ({
-  desktopApi: { toFileUrl: mocks.toFileUrl },
+  desktopApi: { toFileUrl: mocks.toFileUrl, confirm: mocks.confirmRecovery },
 }));
 
 vi.mock("../../lib/voice-player", () => ({
@@ -86,6 +88,8 @@ describe("VoiceRecordPanel", () => {
     mocks.playbackGet.mockReset();
     mocks.recoveryGet.mockReset().mockResolvedValue([]);
     mocks.recoveryRetry.mockReset().mockResolvedValue(undefined);
+    mocks.settingsGet.mockReset().mockResolvedValue({ speechProfile: { kind: "paraformer", credentialProfileId: 42 } });
+    mocks.confirmRecovery.mockReset().mockResolvedValue(true);
     mocks.transcriptList.mockReset();
     mocks.minutesGet.mockReset().mockResolvedValue({ sessionId: "session-one", version: 1, content: "## 摘要\n讨论了发布计划。", status: "ready", error: null });
     mocks.minutesGenerate.mockReset().mockResolvedValue({ sessionId: "session-one", version: 1, content: "## 摘要\n讨论了发布计划。", status: "pending", error: null });
@@ -911,11 +915,51 @@ describe("VoiceRecordPanel", () => {
     expect(await screen.findByText("没有匹配的联系人。")).toBeInTheDocument();
   });
 
+  it("incrementally refreshes an expanded recording without reloading earlier transcript pages", async () => {
+    const saved = await mocks.playbackGet();
+    mocks.playbackGet.mockResolvedValue({ ...saved, phase: "recording", chunks: [] });
+    const first = { id: "first", startMs: 0, endMs: 500, text: "录制中的转写", language: "zh" };
+    const next = { id: "next", startMs: 600, endMs: 1050, text: "新一句已落库", language: "zh" };
+    mocks.transcriptList.mockImplementation(async ({ after }) => ({ segments: after?.id === "next" ? [] : after ? [next] : [first], nextCursor: null }));
+    const { view, client } = renderPollingPanel();
+    await advancePolling(10);
+    fireEvent.click(screen.getByRole("button", { name: "转写" }));
+    await advancePolling(10);
+    expect(screen.getByText("录制中的转写")).toBeInTheDocument();
+    await advancePolling(1100);
+    expect(screen.getByText("新一句已落库")).toBeInTheDocument();
+    expect(screen.getByText("录制中的转写")).toBeInTheDocument();
+    expect(mocks.transcriptList).toHaveBeenCalledWith(expect.objectContaining({ after: { startMs: 0, id: "first" } }));
+    expect(mocks.transcriptList.mock.calls.filter(([input]) => input.after === null)).toHaveLength(1);
+    view.unmount(); client.clear();
+  });
+
+  it("keeps live transcript pages bounded and pauses incremental reads while hidden", async () => {
+    mocks.playbackGet.mockResolvedValue({ sessionId: "session-one", phase: "recording", chunks: [] });
+    const segment = (id: number) => ({ id: String(id), startMs: id * 1000, endMs: id * 1000 + 500, text: `语句${id}`, language: "zh" });
+    mocks.transcriptList.mockImplementation(async ({ after }) => ({
+      segments: !after ? Array.from({ length: 99 }, (_, id) => segment(id)) : after.id === "98" ? [segment(99), segment(100)] : [], nextCursor: null,
+    }));
+    const polling = renderPollingPanel();
+    await advancePolling(10);
+    fireEvent.click(screen.getByRole("button", { name: "转写" }));
+    await advancePolling(1100);
+    expect(screen.getByText("语句100")).toBeInTheDocument();
+    const data = polling.client.getQueryData<any>(["voice-transcript", polling.target]);
+    expect(data.pages.map((page: any) => page.segments.length)).toEqual([100, 1]);
+    expect(data.pageParams).toEqual([null, { startMs: 99000, id: "99" }]);
+    polling.view.rerender(polling.panel(false));
+    const calls = mocks.transcriptList.mock.calls.length;
+    await advancePolling(10000);
+    expect(mocks.transcriptList).toHaveBeenCalledTimes(calls);
+    polling.close();
+  });
+
   it.each(["recording", "paused"])("refreshes a visible %s recording after another window ends it, then stops polling", async (phase) => {
     vi.useFakeTimers();
     const saved = await mocks.playbackGet();
     mocks.playbackGet.mockClear().mockResolvedValue({ ...saved, phase, chunks: [] });
-    mocks.transcriptList.mockResolvedValue({ segments: [{ id: "first", startMs: 0, endMs: 500, text: "录制中的转写", language: "zh" }], nextCursor: null });
+    mocks.transcriptList.mockImplementation(async ({ after }) => ({ segments: after ? [] : [{ id: "first", startMs: 0, endMs: 500, text: "录制中的转写", language: "zh" }], nextCursor: null }));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = render(<QueryClientProvider client={queryClient}>
       <VoiceRecordPanel target={{ scope: "workspace", recordId: 7 }} />
@@ -1101,6 +1145,35 @@ describe("VoiceRecordPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试补转写" }));
     await waitFor(() => expect(mocks.recoveryRetry).toHaveBeenCalledWith({ scope: "workspace", recordId: 7 }));
     view.unmount();
+  });
+
+  it.each([true, false])("requires explicit consent before rebinding a deleted recovery credential (%s)", async confirmed => {
+    mocks.confirmRecovery.mockResolvedValue(confirmed);
+    mocks.recoveryGet.mockResolvedValue([
+      { id: 3, startMs: 1000, endMs: 6000, cursorMs: 1000, status: "failed", credentialMissing: true, error: "原凭据已删除" },
+      { id: 4, startMs: 7000, endMs: 9000, cursorMs: 7000, status: "failed", error: "网络中断" },
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><VoiceRecordPanel target={{ scope: "workspace", recordId: 7 }} /></QueryClientProvider>);
+    const button = await screen.findByRole("button", { name: "使用当前所选 Paraformer 凭据重试" });
+    expect(screen.queryByRole("button", { name: "重试补转写" })).not.toBeInTheDocument();
+    expect(mocks.recoveryRetry).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.confirmRecovery).toHaveBeenCalled());
+    if (confirmed) await waitFor(() => expect(mocks.recoveryRetry).toHaveBeenCalledWith({ scope: "workspace", recordId: 7 }, 42));
+    else expect(mocks.recoveryRetry).not.toHaveBeenCalled();
+    view.unmount(); client.clear();
+  });
+
+  it("asks for a Paraformer credential when a deleted credential cannot yet be replaced", async () => {
+    mocks.settingsGet.mockResolvedValue({ speechProfile: null });
+    mocks.recoveryGet.mockResolvedValue([{ id: 3, startMs: 1000, endMs: 6000, cursorMs: 1000, status: "failed", credentialMissing: true, error: "原凭据已删除" }]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><VoiceRecordPanel target={{ scope: "workspace", recordId: 7 }} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "使用当前所选 Paraformer 凭据重试" }));
+    expect(await screen.findByText("请先在语音设置中选择 Paraformer 引擎和凭据，再重试补转写。")).toBeInTheDocument();
+    expect(mocks.recoveryRetry).not.toHaveBeenCalled();
+    view.unmount(); client.clear();
   });
 
   it("pages Transcript by stable cursor and seeks the shared player", async () => {

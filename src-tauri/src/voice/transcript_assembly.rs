@@ -1,14 +1,21 @@
 use super::local_asr::LocalAsrResult;
 
+const MAX_BOUNDARY_CHARS: usize = 16;
 const SAMPLE_RATE: u64 = 16_000;
 const SOFT_LIMIT_SAMPLES: u64 = 12 * SAMPLE_RATE;
-const HARD_LIMIT_SAMPLES: u64 = 30 * SAMPLE_RATE;
+pub(super) const HARD_LIMIT_SAMPLES: u64 = 30 * SAMPLE_RATE;
 
 /// Holds unfinished text across an audio safety split. SenseVoice often adds
 /// terminal punctuation at the end of a forced chunk even when speech continues.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct SentenceAssembler {
     pending: String,
+    #[serde(default)]
+    terminal: String,
+    // A bounded flush can end in the middle of continuous speech. Only
+    // compare this suffix when the next window contains the same audio.
+    #[serde(default)]
+    flushed_suffix: String,
     start_sample: Option<u64>,
     end_sample: u64,
 }
@@ -26,29 +33,48 @@ impl SentenceAssembler {
         self.start_sample
     }
 
+    pub(super) fn pending_end(&self) -> Option<u64> {
+        self.start_sample.map(|_| self.end_sample)
+    }
+
     pub fn new() -> Self {
         Self {
             pending: String::new(),
+            terminal: String::new(),
+            flushed_suffix: String::new(),
             start_sample: None,
             end_sample: 0,
         }
     }
 
     pub fn push(&mut self, result: LocalAsrResult) -> Vec<LocalAsrResult> {
-        let mut incoming = result.text.trim().to_string();
-        if result.forced_split {
-            incoming = incoming
-                .trim_end_matches(|ch: char| ch.is_whitespace() || is_terminal(ch))
-                .to_string();
+        let mut completed = Vec::new();
+        let overlaps = result.start_sample < self.end_sample;
+        if !overlaps {
+            completed.extend(self.finish());
         }
+        let text = result.text.trim();
+        let incoming = if result.forced_split {
+            text.trim_end_matches(|ch: char| ch.is_whitespace() || is_terminal(ch))
+        } else {
+            text
+        };
         if incoming.is_empty() {
-            return Vec::new();
+            return completed;
         }
-        if self.start_sample.is_none() {
-            self.start_sample = Some(result.start_sample);
-        }
+        // Restore punctuation if a pause proves this was a complete sentence.
+        self.terminal = text[incoming.len()..].to_owned();
+        let overlap = if !overlaps {
+            0
+        } else if self.pending.is_empty() {
+            common_boundary_chars(&self.flushed_suffix, incoming)
+        } else {
+            common_boundary_chars(&self.pending, incoming)
+        };
+        self.flushed_suffix.clear();
+        self.start_sample
+            .get_or_insert(result.start_sample.max(self.end_sample));
         self.end_sample = result.end_sample;
-        let overlap = common_boundary_chars(&self.pending, &incoming);
         let incoming = incoming.chars().skip(overlap).collect::<String>();
         if self
             .pending
@@ -64,7 +90,6 @@ impl SentenceAssembler {
         }
         self.pending.push_str(&incoming);
 
-        let mut completed = Vec::new();
         while let Some(boundary) = sentence_boundary(&self.pending) {
             completed.push(self.drain_through(boundary));
         }
@@ -98,6 +123,15 @@ impl SentenceAssembler {
             self.start_sample = None;
             return None;
         }
+        let tail = self
+            .pending
+            .char_indices()
+            .rev()
+            .nth(MAX_BOUNDARY_CHARS - 1)
+            .map_or(0, |(i, _)| i);
+        self.flushed_suffix = self.pending[tail..].to_owned();
+        self.pending.push_str(&self.terminal);
+        self.terminal.clear();
         let text = std::mem::take(&mut self.pending).trim().to_string();
         let start_sample = self.start_sample.take().unwrap_or(self.end_sample);
         Some(LocalAsrResult {
@@ -154,8 +188,12 @@ fn clause_boundary(text: &str) -> Option<usize> {
 }
 
 fn common_boundary_chars(previous: &str, next: &str) -> usize {
-    let tail = previous.chars().rev().take(16).collect::<Vec<_>>();
-    let head = next.chars().take(16).collect::<Vec<_>>();
+    let tail = previous
+        .chars()
+        .rev()
+        .take(MAX_BOUNDARY_CHARS)
+        .collect::<Vec<_>>();
+    let head = next.chars().take(MAX_BOUNDARY_CHARS).collect::<Vec<_>>();
     (2..=tail.len().min(head.len()))
         .rev()
         .find(|&size| {
@@ -171,6 +209,53 @@ fn common_boundary_chars(previous: &str, next: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn real_overlap_after_a_bounded_flush_is_deduplicated_even_after_restart() {
+        let mut assembler = SentenceAssembler::new();
+        let first = assembler.push(LocalAsrResult {
+            start_sample: 0,
+            end_sample: HARD_LIMIT_SAMPLES,
+            text: "请确认预算。".into(),
+            forced_split: true,
+        });
+        assert_eq!(first.len(), 1);
+        let mut restored: SentenceAssembler =
+            serde_json::from_str(&serde_json::to_string(&assembler).unwrap()).unwrap();
+        let next = restored.push(LocalAsrResult {
+            start_sample: HARD_LIMIT_SAMPLES - 5600,
+            end_sample: HARD_LIMIT_SAMPLES + 32000,
+            text: "预算是否调整。".into(),
+            forced_split: false,
+        });
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].text, "是否调整。");
+        assert_eq!(next[0].start_sample, HARD_LIMIT_SAMPLES);
+    }
+
+    #[test]
+    fn repeated_words_after_a_pause_are_two_distinct_utterances() {
+        let mut assembler = SentenceAssembler::new();
+        assert!(assembler
+            .push(LocalAsrResult {
+                start_sample: 0,
+                end_sample: 198400,
+                text: "请确认预算。".into(),
+                forced_split: true
+            })
+            .is_empty());
+        let rows = assembler.push(LocalAsrResult {
+            start_sample: 320000,
+            end_sample: 352000,
+            text: "预算不变。".into(),
+            forced_split: false,
+        });
+        assert_eq!(
+            rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["请确认预算。", "预算不变。"]
+        );
+        assert_eq!((rows[0].end_sample, rows[1].start_sample), (198400, 320000));
+    }
 
     #[test]
     fn joins_forced_chunks_then_emits_at_sentence_boundary() {

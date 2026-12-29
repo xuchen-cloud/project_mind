@@ -487,24 +487,29 @@ mod tests {
         let mut boundaries = Vec::new();
         let mut private_finals = Vec::new();
         for update in live.map(LiveLocalHandle::finish).unwrap_or_default() {
-            match update {
-                Ok(RecognitionUpdate::Final(value)) => {
-                    final_count += 1;
-                    final_end = final_end.max(value.end_ms);
-                    boundaries.push((value.start_ms, value.end_ms));
-                    let record = serde_json::json!({
-                        "provider_key": value.provider_key,
-                        "start_ms": value.start_ms,
-                        "end_ms": value.end_ms,
-                        "text": value.text,
-                    });
-                    let encoded = serde_json::to_vec(&record).unwrap();
-                    transcript_hasher.update((encoded.len() as u64).to_le_bytes());
-                    transcript_hasher.update(encoded);
-                    private_finals.push(record);
+            let rows = match update {
+                Ok(RecognitionUpdate::Final(value)) => vec![value],
+                Ok(RecognitionUpdate::LocalBatch(rows)) => rows,
+                Err(error) => {
+                    live_errors.push(error.to_string());
+                    continue;
                 }
-                Err(error) => live_errors.push(error.to_string()),
-                _ => (),
+                _ => continue,
+            };
+            for value in rows {
+                final_count += 1;
+                final_end = final_end.max(value.end_ms);
+                boundaries.push((value.start_ms, value.end_ms));
+                let record = serde_json::json!({
+                    "provider_key": value.provider_key,
+                    "start_ms": value.start_ms,
+                    "end_ms": value.end_ms,
+                    "text": value.text,
+                });
+                let encoded = serde_json::to_vec(&record).unwrap();
+                transcript_hasher.update((encoded.len() as u64).to_le_bytes());
+                transcript_hasher.update(encoded);
+                private_finals.push(record);
             }
         }
         if let Some(path) = std::env::var_os("PROJECT_MIND_TEST_FINALS_JSON") {

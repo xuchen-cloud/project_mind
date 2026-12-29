@@ -6,7 +6,7 @@ use sherpa_onnx::{VadModelConfig, VoiceActivityDetector};
 use std::collections::VecDeque;
 
 mod level;
-pub(crate) use level::{AdaptiveLevel, HISTORY_MS};
+pub(crate) use level::{TrackLevels, HISTORY_MS};
 
 #[derive(Debug)]
 pub struct TranscriptSegment {
@@ -150,14 +150,18 @@ impl Silero {
     }
 }
 
+pub(super) fn mix(pair: &[f32; 2]) -> f32 {
+    (pair[0] + pair[1]).clamp(-1., 1.)
+}
+
 pub(crate) struct LocalSegmenter {
     process: Process,
     runtime: tokio::runtime::Runtime,
     origin: Option<u64>,
     end: u64,
-    buffered: VecDeque<f32>,
+    buffered: VecDeque<[f32; 2]>,
     continuation: Option<u64>,
-    pub(super) levels: AdaptiveLevel,
+    pub(super) levels: TrackLevels,
 }
 
 impl LocalSegmenter {
@@ -173,7 +177,7 @@ impl LocalSegmenter {
             end: 0,
             buffered: VecDeque::new(),
             continuation: None,
-            levels: AdaptiveLevel::default(),
+            levels: TrackLevels::default(),
         })
     }
 
@@ -182,7 +186,16 @@ impl LocalSegmenter {
         self.end - self.buffered.len() as u64
     }
 
+    #[cfg(test)]
     pub fn push(&mut self, start: u64, pcm: &[f32]) -> Result<Option<UtteranceSegment>> {
+        self.push_tracks(start, &pcm.iter().map(|s| [*s, 0.]).collect::<Vec<_>>())
+    }
+
+    pub fn push_tracks(
+        &mut self,
+        start: u64,
+        pcm: &[[f32; 2]],
+    ) -> Result<Option<UtteranceSegment>> {
         ensure!(
             !pcm.is_empty() && pcm.len() <= 480,
             "invalid local ASR frame"
@@ -196,7 +209,7 @@ impl LocalSegmenter {
             .checked_add(pcm.len() as u64)
             .ok_or_else(|| anyhow!("ASR position overflow"))?;
         self.buffered.extend(pcm);
-        self.update(pcm)
+        self.update(&pcm.iter().map(mix).collect::<Vec<_>>())
     }
 
     pub fn flush(&mut self) -> Result<Option<UtteranceSegment>> {
@@ -250,7 +263,7 @@ impl LocalSegmenter {
             let samples = self
                 .buffered
                 .range((start - base) as usize..(end - base) as usize)
-                .copied()
+                .map(mix)
                 .collect();
             let keep = if detection.forced {
                 self.origin = Some(end);

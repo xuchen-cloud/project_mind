@@ -71,6 +71,7 @@ vi.mock("./services/desktopApi", () => ({
     confirm: vi.fn(),
     pickDirectory: vi.fn(),
     listenEvent: vi.fn(async () => () => undefined),
+    emitEvent: vi.fn(async () => undefined),
     command: vi.fn(async (name: string) => {
       if (name === "voice_availability_get") return { implemented: false, reason: "test" };
       if (name === "voice_settings_get") return { speechProfile: null, textProfileId: null, translationProfileId: null, contextEnabled: false, captionLines: 4 };
@@ -1275,7 +1276,7 @@ describe("WorkspaceLayout", () => {
     expect(screen.queryByRole("tablist", { name: "Projects" })).not.toBeInTheDocument();
   });
 
-  it.each(["success", "start failure", "window failure"])("creates a project voice record from the sidebar (%s)", async (outcome) => {
+  it.each(["success", "start failure", "window failure", "event failure"])("creates a project voice record from the sidebar (%s)", async (outcome) => {
     const project = { id: 1, name: "Alpha", kind: "normal" as const, status: "active", rootPath: "/tmp/project-1", quickNote: "", isArchived: false, createdAt: "", updatedAt: "", openTodoCount: 0 };
     const page = { project, records: [], projectDocuments: [], unfinishedTodos: [], finishedTodos: [] };
     vi.mocked(projectMindApi.projectsList).mockResolvedValue([project]);
@@ -1297,13 +1298,13 @@ describe("WorkspaceLayout", () => {
       { path: "projects/:projectId/records/:noteId", element: <div>voice record body</div> },
     ] }], { initialEntries: ["/projects/1"] });
     render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
-    const sidebar = await screen.findByLabelText("项目导航侧边栏");
-    const mic = within(sidebar).getByRole("button", { name: "新增语音记录" });
+    const mic = await screen.findByRole("button", { name: "新增语音记录" });
     fireEvent.click(mic);
     expect(mic).toBeDisabled();
     fireEvent.click(mic);
     expect(start).toHaveBeenCalledTimes(1);
     expect(start).toHaveBeenCalledWith({ target: { scope: "project", projectId: 1 }, requestId: expect.any(String) });
+    if (outcome === "event failure") vi.mocked(desktopApi.emitEvent).mockRejectedValueOnce(new Error("状态广播失败"));
     await act(async () => completeStart());
     if (outcome === "start failure") {
       expect(await screen.findByText("新增语音记录失败")).toBeInTheDocument();
@@ -1316,7 +1317,15 @@ describe("WorkspaceLayout", () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.projectPage(1) });
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ["voice-playback"] });
       expect(desktopApi.openVoiceCaptionWindow).toHaveBeenCalledTimes(1);
+      expect(desktopApi.emitEvent).toHaveBeenCalledWith("voice:live-state", expect.objectContaining({
+        type: "changed", packet: { session: expect.objectContaining({ sessionId: "voice-1" }), captions: null },
+      }));
+      expect(vi.mocked(desktopApi.emitEvent).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(desktopApi.openVoiceCaptionWindow).mock.invocationCallOrder[0]);
       if (outcome === "window failure") expect(await screen.findByText("无法打开录音浮窗")).toBeInTheDocument();
+      if (outcome === "event failure") {
+        expect(screen.queryByText("新增语音记录失败")).not.toBeInTheDocument();
+        expect(await screen.findByText("录音已开始，浮窗状态同步失败")).toBeInTheDocument();
+      }
     }
     expect(recordMocks.create).not.toHaveBeenCalled();
   });

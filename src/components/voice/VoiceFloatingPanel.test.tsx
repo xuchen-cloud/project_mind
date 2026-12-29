@@ -133,3 +133,11 @@ it('retains the banner while audio save is pending and disables capture commands
   expect(screen.queryByText('录音中')).not.toBeInTheDocument();
   view.unmount();
 });
+
+it('describes paused degraded recognition without claiming recording is active', async () => {
+  mocks.snapshotGet.mockReset().mockResolvedValue({ sessionId: 'session-one', revision: 2, phase: 'paused', activeMs: 2000, liveTranscriptionDegraded: true });
+  const view = render(<VoiceFloatingPanel target={{ scope: 'workspace' }} targetLabel="Workspace" onChanged={vi.fn()} onOpenRecord={vi.fn()} />);
+  expect(await screen.findByText('已暂停，文字稍后补齐')).toBeInTheDocument();
+  expect(screen.queryByText('录音正常，文字稍后补齐')).not.toBeInTheDocument();
+  view.unmount();
+});

@@ -17,6 +17,7 @@ pub(crate) struct CloudGap {
     pub cursor_ms: u64,
     pub status: String,
     pub error: Option<String>,
+    pub credential_missing: bool,
     #[serde(skip)]
     pub endpoint: String,
     #[serde(skip)]
@@ -131,8 +132,11 @@ impl Database {
         endpoint: &str,
         credential: i64,
     ) -> Result<()> {
-        self.conn.execute("INSERT INTO voice_cloud_epochs(session_id, epoch, offset_ms, endpoint, credential_profile_id, acknowledged_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?3) ON CONFLICT DO NOTHING",
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("INSERT INTO voice_cloud_epochs(session_id, epoch, offset_ms, endpoint, credential_profile_id, acknowledged_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?3) ON CONFLICT DO NOTHING",
             params![session, i64::try_from(epoch)?, i64::try_from(offset_ms)?, endpoint, credential])?;
+        self.open_voice_gap(session, epoch, None)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -243,22 +247,27 @@ impl Database {
     }
 
     /// Final text and its acknowledged audio prefix must survive or roll back together.
-    pub(crate) fn voice_live_final(
+    pub(crate) fn voice_live_finals(
         &self,
         session: &str,
         epoch: u64,
-        result: &crate::voice::live_local::TranscriptFinal,
+        results: &[crate::voice::live_local::TranscriptFinal],
     ) -> Result<()> {
+        let Some(last) = results.last() else {
+            return Ok(());
+        };
         let transaction = self.conn.unchecked_transaction()?;
-        self.voice_transcript_append_final_in_transaction(
-            session,
-            &result.provider_key,
-            result.start_ms,
-            result.end_ms,
-            &result.text,
-            None,
-        )?;
-        self.voice_cloud_acknowledge_in_transaction(session, epoch, result.end_ms)?;
+        for result in results {
+            self.voice_transcript_append_final_in_transaction(
+                session,
+                &result.provider_key,
+                result.start_ms,
+                result.end_ms,
+                &result.text,
+                None,
+            )?;
+        }
+        self.voice_cloud_acknowledge_in_transaction(session, epoch, last.end_ms)?;
         transaction.commit()?;
         Ok(())
     }
@@ -437,11 +446,55 @@ impl Database {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn voice_cloud_retry(&self, target: &VoiceRecordLookup) -> Result<()> {
+        self.voice_cloud_retry_authorized(target, None)
+    }
+
+    pub(crate) fn voice_cloud_retry_authorized(
+        &self,
+        target: &VoiceRecordLookup,
+        replacement_credential_profile_id: Option<i64>,
+    ) -> Result<()> {
+        let transaction = self.conn.unchecked_transaction()?;
         let Some((session, _)) = self.voice_session_for_target(target)? else {
             return Err(anyhow!("Voice Record not found"));
         };
-        self.conn.execute("UPDATE voice_cloud_gaps SET status='pending',attempt=0,next_retry_ms=0,error=NULL WHERE session_id=?1 AND status='failed'", [session])?;
+        let missing: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM voice_cloud_epochs e JOIN voice_cloud_gaps g ON g.session_id=e.session_id AND g.epoch=e.epoch WHERE e.session_id=?1 AND e.backend='paraformer' AND g.status='failed' AND NOT EXISTS(SELECT 1 FROM ai_provider_profiles p WHERE p.id=e.credential_profile_id))",
+            [&session], |row| row.get(0),
+        )?;
+        if missing {
+            let id = replacement_credential_profile_id.ok_or_else(|| {
+                anyhow!("原补转写凭据已删除，请明确选择使用当前 Paraformer 凭据重试")
+            })?;
+            let Some(SpeechProfile::Paraformer {
+                endpoint,
+                credential_profile_id: Some(current),
+                ..
+            }) = self.voice_settings_get()?.speech_profile
+            else {
+                return Err(anyhow!("请先在语音设置中选择 Paraformer 凭据"));
+            };
+            if current != id {
+                return Err(anyhow!("Paraformer 凭据选择已变更，请刷新后重新确认"));
+            }
+            crate::voice::paraformer::validate_endpoint(&endpoint)?;
+            self.voice_credential_from_ai_profile(id)?;
+            let uploading: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM voice_cloud_epochs e WHERE e.session_id=?1 AND e.backend='paraformer' AND NOT EXISTS(SELECT 1 FROM ai_provider_profiles p WHERE p.id=e.credential_profile_id) AND (e.finalized=0 OR EXISTS(SELECT 1 FROM voice_cloud_gaps g WHERE g.session_id=e.session_id AND g.epoch=e.epoch AND g.status='running')))",
+                [&session], |row| row.get(0),
+            )?;
+            if uploading {
+                return Err(anyhow!("原凭据仍有语音任务运行，请等待结束后重试"));
+            }
+            transaction.execute(
+                "UPDATE voice_cloud_epochs SET credential_profile_id=?2,endpoint=?3 WHERE session_id=?1 AND backend='paraformer' AND NOT EXISTS(SELECT 1 FROM ai_provider_profiles p WHERE p.id=voice_cloud_epochs.credential_profile_id) AND EXISTS(SELECT 1 FROM voice_cloud_gaps g WHERE g.session_id=voice_cloud_epochs.session_id AND g.epoch=voice_cloud_epochs.epoch AND g.status='failed')",
+                params![session, id, endpoint],
+            )?;
+        }
+        transaction.execute("UPDATE voice_cloud_gaps SET status='pending',attempt=0,next_retry_ms=0,error=NULL WHERE session_id=?1 AND status='failed'", [&session])?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -453,7 +506,7 @@ impl Database {
     }
 
     pub(crate) fn voice_cloud_gaps(&self, session: &str) -> Result<Vec<CloudGap>> {
-        let mut statement = self.conn.prepare("SELECT g.id,g.session_id,g.epoch,g.start_ms,g.end_ms,g.cursor_ms,g.status,g.error,e.endpoint,e.credential_profile_id,e.offset_ms,e.backend,g.lease,g.local_state FROM voice_cloud_gaps g JOIN voice_cloud_epochs e ON e.session_id=g.session_id AND e.epoch=g.epoch WHERE g.session_id=?1 ORDER BY g.start_ms,g.id")?;
+        let mut statement = self.conn.prepare("SELECT g.id,g.session_id,g.epoch,g.start_ms,g.end_ms,g.cursor_ms,g.status,g.error,e.endpoint,e.credential_profile_id,e.offset_ms,e.backend,g.lease,g.local_state,(e.backend='paraformer' AND NOT EXISTS(SELECT 1 FROM ai_provider_profiles p WHERE p.id=e.credential_profile_id)) FROM voice_cloud_gaps g JOIN voice_cloud_epochs e ON e.session_id=g.session_id AND e.epoch=g.epoch WHERE g.session_id=?1 ORDER BY g.start_ms,g.id")?;
         let rows = statement
             .query_map([session], |row| {
                 Ok(CloudGap {
@@ -485,6 +538,7 @@ impl Database {
                     },
                     lease: row.get(12)?,
                     local_state: row.get(13)?,
+                    credential_missing: row.get(14)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -496,6 +550,127 @@ impl Database {
 mod tests {
     use super::*;
     #[test]
+    fn deleted_cloud_credential_requires_explicit_current_selection_and_rebinds_atomically() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(
+            &root.path().join("db.sqlite"),
+            root.path(),
+            Some("test-password".into()),
+        )
+        .unwrap();
+        let profile = db
+            .ai_profile_upsert(AiProviderProfileUpsertInput {
+                id: None,
+                name: "replacement".into(),
+                provider_family: "openai_compatible".into(),
+                base_url: "https://example.com/v1".into(),
+                api_key: Some("replacement-key".into()),
+                default_model: "test-model".into(),
+                supports_text: true,
+                supports_image: false,
+                supports_file: false,
+                enabled: true,
+            })
+            .unwrap();
+        let existing = db
+            .ai_profile_upsert(AiProviderProfileUpsertInput {
+                id: None,
+                name: "existing-account".into(),
+                provider_family: "openai_compatible".into(),
+                base_url: "https://example.org/v1".into(),
+                api_key: Some("existing-key".into()),
+                default_model: "other-model".into(),
+                supports_text: true,
+                supports_image: false,
+                supports_file: false,
+                enabled: true,
+            })
+            .unwrap();
+        let endpoint = "wss://dashscope.aliyuncs.com/api-ws/v1/inference";
+        let mut settings = db.voice_settings_get().unwrap();
+        settings.speech_profile = Some(SpeechProfile::Paraformer {
+            endpoint: endpoint.into(),
+            model: "paraformer-realtime-v2".into(),
+            credential_profile_id: Some(profile.id),
+        });
+        db.voice_settings_upsert(&settings).unwrap();
+        let session = db
+            .voice_session_create(
+                &RecordTarget::Workspace,
+                "missing-key",
+                "missing-key",
+                "Voice",
+            )
+            .unwrap();
+        let target = VoiceRecordLookup::Workspace {
+            record_id: session.workspace_note_id.unwrap(),
+        };
+        // Keep one existing profile epoch beside one historical deleted profile.
+        for (epoch, credential) in [(1, 99), (2, existing.id)] {
+            db.voice_cloud_epoch("missing-key", epoch, 0, endpoint, credential)
+                .unwrap();
+            db.voice_cloud_connected("missing-key", epoch, 1000)
+                .unwrap();
+        }
+        db.voice_cloud_finish_epochs("missing-key").unwrap();
+        db.conn
+            .execute("UPDATE voice_cloud_gaps SET status='failed'", [])
+            .unwrap();
+        assert!(db.voice_cloud_gaps("missing-key").unwrap()[0].credential_missing);
+        assert!(db
+            .voice_cloud_retry(&target)
+            .unwrap_err()
+            .to_string()
+            .contains("明确选择"));
+        assert!(db
+            .voice_cloud_retry_authorized(&target, Some(profile.id + 1))
+            .is_err());
+        db.conn.execute_batch("CREATE TEMP TRIGGER fail_retry BEFORE UPDATE ON voice_cloud_gaps BEGIN SELECT RAISE(ABORT, 'injected retry failure'); END;").unwrap();
+        assert!(db
+            .voice_cloud_retry_authorized(&target, Some(profile.id))
+            .is_err());
+        db.conn.execute_batch("DROP TRIGGER fail_retry").unwrap();
+        assert_eq!(
+            db.voice_cloud_gaps("missing-key").unwrap()[0].credential_profile_id,
+            99
+        );
+        db.voice_cloud_retry_authorized(&target, Some(profile.id))
+            .unwrap();
+        let gaps = db.voice_cloud_gaps("missing-key").unwrap();
+        assert!(gaps
+            .iter()
+            .all(|gap| !gap.credential_missing && gap.status == "pending"));
+        assert!(gaps
+            .iter()
+            .filter(|gap| gap.epoch == 1)
+            .all(|gap| gap.credential_profile_id == profile.id));
+        assert!(
+            gaps.iter()
+                .filter(|gap| gap.epoch == 2)
+                .all(|gap| gap.credential_profile_id == existing.id),
+            "ordinary failure must retain its original account"
+        );
+    }
+
+    #[test]
+    fn initial_cloud_connection_preserves_prefix_for_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+        db.voice_session_create(
+            &RecordTarget::Workspace,
+            "cloud-prefix",
+            "cloud-prefix",
+            "Voice",
+        )
+        .unwrap();
+        db.voice_cloud_epoch("cloud-prefix", 1, 100, "wss://example", 7)
+            .unwrap();
+        db.voice_cloud_connected("cloud-prefix", 1, 200).unwrap();
+        let gaps = db.voice_cloud_gaps("cloud-prefix").unwrap();
+        assert_eq!((gaps[0].start_ms, gaps[0].end_ms), (100, Some(200)));
+    }
+
+    #[test]
     fn live_final_rolls_back_text_ack_and_gap_on_sql_failure() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db.sqlite");
@@ -506,11 +681,30 @@ mod tests {
         let line = crate::voice::live_local::TranscriptFinal {
             provider_key: "first".into(), start_ms: 0, end_ms: 500, text: "重复发言".into(),
         };
+        let next = crate::voice::live_local::TranscriptFinal {
+            provider_key: "second".into(),
+            start_ms: 500,
+            end_ms: 1000,
+            text: "预算不要改。".into(),
+        };
+        db.conn.execute_batch("CREATE TEMP TRIGGER fail_second BEFORE INSERT ON voice_transcript_segments WHEN NEW.provider_key='second' BEGIN SELECT RAISE(ABORT, 'injected second sentence failure'); END;").unwrap();
+        assert!(db
+            .voice_live_finals("atomic-live", 1, &[line.clone(), next])
+            .is_err());
+        db.conn.execute_batch("DROP TRIGGER fail_second").unwrap();
+        assert!(db
+            .voice_minutes_input("atomic-live")
+            .unwrap()
+            .segments
+            .is_empty());
+        assert_eq!(db.voice_cloud_gaps("atomic-live").unwrap()[0].start_ms, 0);
         // Each durable write can fail independently; no earlier write may survive.
         for table in ["voice_transcript_segments", "voice_cloud_epochs", "voice_cloud_gaps"] {
             let action = if table == "voice_transcript_segments" { "INSERT" } else { "UPDATE" };
             db.conn.execute_batch(&format!("CREATE TEMP TRIGGER fail_live BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'injected live failure'); END;")).unwrap();
-            assert!(db.voice_live_final("atomic-live", 1, &line).is_err());
+            assert!(db
+                .voice_live_finals("atomic-live", 1, std::slice::from_ref(&line))
+                .is_err());
             db.conn.execute_batch("DROP TRIGGER fail_live").unwrap();
             assert!(db.voice_minutes_input("atomic-live").unwrap().segments.is_empty());
             let acknowledged: i64 = db.conn.query_row("SELECT acknowledged_ms FROM voice_cloud_epochs WHERE session_id='atomic-live'", [], |r| r.get(0)).unwrap();
@@ -520,16 +714,24 @@ mod tests {
         }
         drop(db);
         let db = Database::open(&path, root.path(), None).unwrap();
-        assert!(db.voice_minutes_input("atomic-live").unwrap().segments.is_empty());
-        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        assert!(db
+            .voice_minutes_input("atomic-live")
+            .unwrap()
+            .segments
+            .is_empty());
+        db.voice_live_finals("atomic-live", 1, std::slice::from_ref(&line))
+            .unwrap();
         drop(db);
         let db = Database::open(&path, root.path(), None).unwrap();
-        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        db.voice_live_finals("atomic-live", 1, std::slice::from_ref(&line))
+            .unwrap();
         let repeated = crate::voice::live_local::TranscriptFinal {
             provider_key: "second".into(), start_ms: 500, end_ms: 1000, text: line.text.clone(),
         };
-        db.voice_live_final("atomic-live", 1, &repeated).unwrap();
-        db.voice_live_final("atomic-live", 1, &line).unwrap();
+        db.voice_live_finals("atomic-live", 1, std::slice::from_ref(&repeated))
+            .unwrap();
+        db.voice_live_finals("atomic-live", 1, std::slice::from_ref(&line))
+            .unwrap();
         let input = db.voice_minutes_input("atomic-live").unwrap();
         assert_eq!(input.segments.len(), 2, "distinct repeated speech must survive idempotent delivery");
         assert!(input.segments.iter().all(|s| s.text == "重复发言"));
@@ -633,6 +835,11 @@ mod tests {
         db.conn.execute("UPDATE voice_cloud_epochs SET finalized=1 WHERE session_id=?1", [id]).unwrap();
         db.conn.execute("UPDATE voice_cloud_gaps SET status='failed' WHERE session_id=?1", [id]).unwrap();
         assert!(!db.voice_minutes_enqueue_final(id).unwrap());
+        db.voice_minutes_enqueue(id, "auto:1").unwrap();
+        assert!(
+            !db.voice_minutes_has_pending().unwrap(),
+            "blocked recovery must not spin the minutes scheduler"
+        );
         assert!(db.voice_minutes_claim_next().unwrap().is_none());
     }
 
@@ -925,6 +1132,74 @@ mod tests {
             sentences.windows(2).all(|pair| pair[0].1 <= pair[1].0),
             "repeated utterances must occupy separate time intervals: {sentences:?}"
         );
+    }
+
+    #[test]
+    #[ignore = "requires official SenseVoice model and ASR helper"]
+    fn official_independent_quiet_track_survives_live_and_restarted_recovery() {
+        use crate::voice::{
+            capture::{bounded_audio_frames, AudioSource, SourceTimeline},
+            live_local::{LiveLocalHandle, RecognitionUpdate},
+            local_asr::LocalAsrWorker,
+        };
+        let model = std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());
+        let wave =
+            sherpa_onnx::Wave::read(model.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        crate::voice::model_package::import_sense_voice(&model, cache.path()).unwrap();
+        let mut strong = vec![0.0; 38 * 16_000];
+        let mut quiet = strong.clone();
+        strong[24 * 16_000..][..wave.samples().len()].copy_from_slice(wave.samples());
+        let second = 25 * 16_000 + wave.samples().len();
+        for (out, value) in quiet[second..].iter_mut().zip(wave.samples()) {
+            *out = *value * 10f32.powf(-30. / 20.);
+        }
+        // Only one track speaks at a time. Repeat the exact sentence on the
+        // other track at -30 dB, across a persisted recovery checkpoint.
+        for (mic, sys) in [(&strong, &quiet), (&quiet, &strong)] {
+            let (tx, microphone) = bounded_audio_frames(4096).unwrap();
+            let (ty, system) = bounded_audio_frames(4096).unwrap();
+            let worker = LocalAsrWorker::start(cache.path()).unwrap();
+            let live = LiveLocalHandle::spawn(worker, microphone, system, 0).unwrap();
+            let mut m = SourceTimeline::new(AudioSource::Microphone, 1, 0, 48000, 2).unwrap();
+            let mut s = SourceTimeline::new(AudioSource::System, 1, 0, 48000, 2).unwrap();
+            let stereo = |pcm: &[f32]| {
+                pcm.iter()
+                    .flat_map(|x| std::iter::repeat_n(*x, 6))
+                    .collect()
+            };
+            for (i, (a, b)) in mic.chunks(160).zip(sys.chunks(160)).enumerate() {
+                let ts = i as u64 * 10_000_000;
+                tx.try_push(m.stamp(ts, stereo(a)).unwrap()).unwrap();
+                ty.try_push(s.stamp(ts, stereo(b)).unwrap()).unwrap();
+            }
+            drop((tx, ty));
+            let mut texts = vec![];
+            for update in live.finish().into_iter().map(Result::unwrap) {
+                match update {
+                    RecognitionUpdate::Final(row) => texts.push(row.text),
+                    RecognitionUpdate::LocalBatch(rows) => {
+                        texts.extend(rows.into_iter().map(|row| row.text))
+                    }
+                    RecognitionUpdate::LiveDegraded => panic!("live degraded"),
+                    _ => {}
+                }
+            }
+            assert_eq!(texts.len(), 2, "live {texts:?}");
+            assert!(
+                texts.iter().all(|s| s.contains("时间早上9点至下午5点")),
+                "{texts:?}"
+            );
+            let files = tempfile::tempdir().unwrap();
+            let a = files.path().join("microphone-0.wav");
+            let b = files.path().join("system-0.wav");
+            write_repeated_fixture_wav(&a, mic, false);
+            write_repeated_fixture_wav(&b, sys, false);
+            let rows = run_actual_local_recovery(true, cache.path(), [&a, &b]).5;
+            assert_eq!(rows.len(), 2, "replayed {rows:?}");
+            assert!(rows[0].1 < rows[1].0 && rows[1].0 >= 30_000);
+            assert_eq!(rows.into_iter().map(|r| r.2).collect::<Vec<_>>(), texts);
+        }
     }
 
     #[test]
@@ -1221,7 +1496,20 @@ mod tests {
     fn failed_recovery_has_bounded_retries_and_can_be_retried_manually() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db.sqlite");
-        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let mut db = Database::open(&path, root.path(), Some("test-password".into())).unwrap();
+        db.ai_profile_upsert(AiProviderProfileUpsertInput {
+            id: None,
+            name: "cloud".into(),
+            provider_family: "openai_compatible".into(),
+            base_url: "https://example.com/v1".into(),
+            api_key: Some("test-key".into()),
+            default_model: "test-model".into(),
+            supports_text: true,
+            supports_image: false,
+            supports_file: false,
+            enabled: true,
+        })
+        .unwrap();
         let session = db
             .voice_session_create(&RecordTarget::Workspace, "cloud", "cloud", "Voice")
             .unwrap();
@@ -1247,7 +1535,7 @@ mod tests {
         }
         assert_eq!(db.voice_cloud_gaps("cloud").unwrap()[0].status, "failed");
         drop(db);
-        let mut db = Database::open(&path, root.path(), None).unwrap();
+        let mut db = Database::open(&path, root.path(), Some("test-password".into())).unwrap();
         assert!(db.voice_cloud_claim(10_000_000).unwrap().is_none());
         db.voice_cloud_retry(&VoiceRecordLookup::Workspace {
             record_id: session.workspace_note_id.unwrap(),

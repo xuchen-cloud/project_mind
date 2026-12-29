@@ -109,12 +109,12 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
 
 mod local_resampling;
 
-pub(crate) fn read_local_mix(
-    chunks: &[SavedChunk],
-    start_ms: u64,
-    end_ms: u64,
-) -> Result<Vec<f32>> {
-    local_resampling::read(chunks, start_ms, end_ms)
+#[cfg(test)]
+fn read_local_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Result<Vec<f32>> {
+    Ok(local_resampling::read(chunks, start_ms, end_ms)?
+        .iter()
+        .map(super::recognition::mix)
+        .collect())
 }
 
 fn read_saved_mono(chunk: &SavedChunk, first: u64, last: u64) -> Result<Vec<f32>> {
@@ -303,7 +303,7 @@ pub(crate) struct LocalReplayState {
     pub scan_ms: u64,
     segmenter: ResumePoint,
     #[serde(default)]
-    levels: super::recognition::AdaptiveLevel,
+    levels: super::recognition::TrackLevels,
     assembler: super::transcript_assembly::SentenceAssembler,
 }
 
@@ -411,18 +411,18 @@ pub(crate) fn replay_local_with(
         let from = scan_start
             .saturating_sub(super::recognition::HISTORY_MS)
             .max(offset);
-        let prefix = read_local_mix(chunks, from - offset, scan_start - offset)?;
+        let prefix = local_resampling::read(chunks, from - offset, scan_start - offset)?;
         let mut warm = LocalSegmenter::new()?;
         for (index, frame) in prefix.chunks(480).enumerate() {
             if interrupt.load(Ordering::Acquire) {
                 return Ok(None);
             }
-            warm.push(from * 16 + (index * 480) as u64, frame)?;
+            warm.push_tracks(from * 16 + (index * 480) as u64, frame)?;
         }
         warm.flush()?;
         state.levels = warm.levels;
     }
-    let samples = read_local_mix(
+    let samples = local_resampling::read(
         chunks,
         scan_start.saturating_sub(offset),
         end.saturating_sub(offset),
@@ -439,7 +439,7 @@ pub(crate) fn replay_local_with(
             return Ok(None);
         }
         let start_sample = scan_start * 16 + (index * 480) as u64;
-        if let Some(segment) = vad.push(start_sample, frame)? {
+        if let Some(segment) = vad.push_tracks(start_sample, frame)? {
             let result = infer_retained(&worker, segment, interrupt)?;
             if interrupt.load(Ordering::Acquire) {
                 return Ok(None);

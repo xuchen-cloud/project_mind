@@ -27,3 +27,11 @@ it("starts installation and reads global installation status without command arg
   await voiceApi.diarizationModelInstallStatusGet();
   expect(command).toHaveBeenLastCalledWith("voice_diarization_model_install_status_get");
 });
+
+it("only sends replacement recovery credentials after explicit selection", async () => {
+  const input = { scope: "workspace", recordId: 7 } as const;
+  await voiceApi.recoveryRetry(input);
+  expect(command).toHaveBeenLastCalledWith("voice_recovery_retry", { input });
+  await voiceApi.recoveryRetry(input, 42);
+  expect(command).toHaveBeenLastCalledWith("voice_recovery_retry", { input, replacementCredentialProfileId: 42 });
+});

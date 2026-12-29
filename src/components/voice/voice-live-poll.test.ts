@@ -212,3 +212,12 @@ it('keeps the newest toggle snapshot when a lower revision arrives', async () =>
   await poll.refresh();
   expect(poll.onPacket).toHaveBeenLastCalledWith({ session: latest, captions: [{ id: 'one', text: 'live' }] });
 });
+
+it("receives an active session when caption opens after recording starts between idle polls", async()=>{
+  boundary.snapshot.mockResolvedValue(null);
+  const main=start("main",false); await flush();
+  expect(main.onPacket).toHaveBeenCalledWith({session:null,captions:null});
+  boundary.snapshot.mockResolvedValue(snapshot(2));
+  const caption=start("caption",false); await flush();
+  expect(caption.onPacket.mock.calls[0]?.[0].session?.sessionId).toEqual("s");
+});

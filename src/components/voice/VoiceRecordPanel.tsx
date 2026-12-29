@@ -1,11 +1,12 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Volume2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { VoiceRecordLookup, VoiceTranscriptCursor, VoiceSpeaker, VoiceSpeakerTurn } from "../../lib/voice-types";
+import type { VoiceRecordLookup, VoiceTranscriptCursor, VoiceTranscriptPage, VoiceSpeaker, VoiceSpeakerTurn } from "../../lib/voice-types";
 import type { ContactRecord } from "../../lib/types";
 import { queryKeys } from "../../lib/queryKeys";
 import { voiceApi } from "../../services/voiceApi";
+import { desktopApi } from "../../services/desktopApi";
 import { projectMindApi } from "../../services/projectMindApi";
 import { ContactMentionPicker } from "../contact/ContactMentionPicker";
 import { Button, TextField } from "../../ui/components";
@@ -301,6 +302,41 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
     retry: false,
   });
 
+  // Once history reaches its end, continue from the last actual segment rather
+  // than refetching all loaded pages. Keep manual history pagination intact.
+  const liveTranscriptQuery = useQuery({
+    queryKey: ["voice-transcript-live", target],
+    queryFn: async () => {
+      const key = ["voice-transcript", target];
+      const base = queryClient.getQueryData<InfiniteData<VoiceTranscriptPage, VoiceTranscriptCursor | null>>(key);
+      if (!base || queryClient.isFetching({ queryKey: key, exact: true })) return null;
+      const last = base.pages[base.pages.length - 1];
+      if (!last || last.nextCursor) return null;
+      const segment = last.segments[last.segments.length - 1];
+      const after = segment ? { startMs: segment.startMs, id: segment.id } : null;
+      const page = await voiceApi.transcriptList({ target, after, limit: 100 });
+      if (!page) throw new Error("语音记录不存在");
+      if (queryClient.getQueryData(key) !== base) return null;
+      if (page.segments.length) {
+        const combined = [...last.segments, ...page.segments];
+        const full = combined.slice(0, 100);
+        const rest = combined.slice(100);
+        const boundary = full[full.length - 1];
+        const cursor = { startMs: boundary.startMs, id: boundary.id };
+        queryClient.setQueryData(key, {
+          pages: [...base.pages.slice(0, -1),
+            { segments: full, nextCursor: rest.length ? cursor : page.nextCursor },
+            ...(rest.length ? [{ segments: rest, nextCursor: page.nextCursor }] : [])],
+          pageParams: [...base.pageParams, ...(rest.length ? [cursor] : [])],
+        });
+      }
+      return null;
+    },
+    enabled: transcriptOpen && visible && recording && !!transcriptQuery.data && !transcriptQuery.hasNextPage,
+    refetchInterval: transcriptOpen && visible && recording ? 1_000 : false,
+    retry: false,
+  });
+
   const segments = useMemo(() => transcriptQuery.data?.pages.flatMap(page => page.segments) ?? [], [transcriptQuery.data?.pages]);
   const speakerIndex = useMemo(() => indexSpeakerTurns(diarizationQuery.data?.turns ?? []), [diarizationQuery.data?.turns]);
   const speakerLabels = useMemo(() => {
@@ -346,6 +382,23 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
     }
   };
 
+  const retryWithCurrentCredential = async () => {
+    const observation = voiceReads;
+    try {
+      const profile = (await voiceApi.settingsGet()).speechProfile;
+      if (!observation.active) return;
+      if (profile?.kind !== "paraformer" || profile.credentialProfileId == null) {
+        throw new Error("请先在语音设置中选择 Paraformer 引擎和凭据，再重试补转写。");
+      }
+      if (!await desktopApi.confirm("将使用当前语音设置中所选的 Paraformer 凭据上传缺失区间的原音并补转写。已有转写会保留。是否继续？", "更换补转写凭据")) return;
+      if (!observation.active) return;
+      await voiceApi.recoveryRetry(target, profile.credentialProfileId);
+      await refreshAfterVoiceRead("voice-recovery");
+    } catch (error) {
+      if (observation.active) setMinutesError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const copyMinutes = async () => {
     if (!onCopyMinutes || !minutesQuery.data?.content) return;
     setCopyingMinutes(true);
@@ -383,7 +436,9 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
               {gap.error && gap.status !== "running" ? `：${gap.error}` : ""}
             </p>
           ))}
-          {recoveryQuery.data.some(gap => gap.status === "failed") ? (
+          {recoveryQuery.data.some(gap => gap.status === "failed" && gap.credentialMissing) ? (
+            <Button variant="ghost" onClick={() => void retryWithCurrentCredential()}>使用当前所选 Paraformer 凭据重试</Button>
+          ) : recoveryQuery.data.some(gap => gap.status === "failed") ? (
             <Button variant="ghost" onClick={() => void retryRecovery()}>重试补转写</Button>
           ) : null}
         </div>
@@ -440,6 +495,7 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
           <div className="mt-3" aria-label="语音转写">
             {playbackQuery.data?.recognitionError ? <p role="alert" className="mb-2 text-caption text-danger">本次录音的转写曾中断，可能缺少部分内容。{playbackQuery.data.recognitionError}</p> : null}
             {transcriptQuery.isPending ? <p className="text-body text-text-muted">正在加载转写…</p> : null}
+            {liveTranscriptQuery.isError ? <p role="alert" className="text-body text-danger">转写更新失败：{String(liveTranscriptQuery.error)}</p> : null}
             {transcriptQuery.isError ? <p className="text-body text-danger">转写加载失败：{String(transcriptQuery.error)}</p> : null}
             {segments.length === 0 ? (
               <p className="text-body text-text-muted">暂无转写。</p>

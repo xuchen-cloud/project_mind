@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn read(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Result<Vec<f32>> {
+pub(super) fn read(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Result<Vec<[f32; 2]>> {
     if end_ms <= start_ms || end_ms - start_ms > 30_000 {
         return Err(anyhow!("invalid replay interval"));
     }
@@ -18,8 +18,8 @@ pub(super) fn read(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Result<
     }
     let output_start = u128::from(start_ms) * 16;
     let output_end = u128::from(end_ms) * 16;
-    let mut mixed = vec![0.0; ((end_ms - start_ms) * 16) as usize];
-    for name in ["microphone", "system"] {
+    let mut tracks = vec![[0.0; 2]; ((end_ms - start_ms) * 16) as usize];
+    for (source, name) in ["microphone", "system"].into_iter().enumerate() {
         let track: Vec<_> = chunks.iter().filter(|chunk| chunk.source == name).collect();
         if track.is_empty() {
             return Err(anyhow!("saved audio source manifest is missing"));
@@ -78,10 +78,10 @@ pub(super) fn read(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Result<
             let samples = filter.resample(&mono, true);
             let first_output = u128::from(first) * 16_000 / u128::from(rate);
             let offset = (output_start - first_output) as usize;
-            for (index, output) in mixed.iter_mut().enumerate() {
+            for (index, output) in tracks.iter_mut().enumerate() {
                 let position = output_start + index as u128;
                 if position >= first_tick && position < last_tick {
-                    *output += samples[offset + index];
+                    output[source] += samples[offset + index];
                 }
             }
         }
@@ -89,10 +89,7 @@ pub(super) fn read(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Result<
             return Err(anyhow!("saved audio source has an uncovered interval"));
         }
     }
-    for sample in &mut mixed {
-        *sample = sample.clamp(-1.0, 1.0);
-    }
-    Ok(mixed)
+    Ok(tracks)
 }
 
 fn tick(sample: u64, rate: u32) -> u128 {

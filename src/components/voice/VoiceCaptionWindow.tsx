@@ -55,24 +55,34 @@ export function VoiceCaptionWindow() {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
     void voiceApi.settingsGet().then((settings) => {
+      if (disposed) return;
       setCaptionLines(Math.min(8, Math.max(2, settings.captionLines)));
       const enabled = Boolean(settings.speechProfile);
       setProfileConfigured(enabled);
-      if (!sessionRef.current) setRecognitionEnabled(enabled && (settings.liveTranscriptionEnabled));
+      if (!sessionRef.current) setRecognitionEnabled(enabled && settings.liveTranscriptionEnabled);
       if (!enabled) {
         void desktopApi.captionWindowSetSize(160, 48)
-          .then(() => setCollapsed(true))
-          .catch((cause) => setError(String(cause)));
+          .then(() => { if (!disposed) setCollapsed(true); })
+          .catch((cause) => { if (!disposed) setError(String(cause)); });
       }
-    }).catch((cause) => setError(String(cause)));
-  }, []);
+    }).catch((cause) => { if (!disposed) setError(String(cause)); });
+    return () => { disposed = true; };
+  }, [session?.sessionId, session?.liveTranscriptionEnabled, session?.phase]);
   useEffect(() => {
     const poll = createVoiceLivePoll({
       role: "caption",
       captions: () => !!captionConfig.current.recognitionEnabled && !captionConfig.current.collapsed,
       onPacket({ session: next, captions: tail, error }) {
-        if (savedRecordRef.current) return;
+        if (savedRecordRef.current) {
+          if (!next || next.phase === "ended" || next.sessionId === savedRecordRef.current.sessionId) return;
+          savedRecordRef.current = null;
+          setSavedRecord(null);
+          setCaptions([]);
+          setInterim(null);
+          setCommandError(null);
+        }
         if (!next || next.phase === "ended") {
           if (operationPending.current || savedRecordRef.current) return;
           void closeWindow().catch(cause => setError(String(cause)));

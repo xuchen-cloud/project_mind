@@ -135,7 +135,6 @@ export function createVoiceLivePoll(options: {
       if (message.force) void read(true);
       else if (changed && peer.visible) {
         if (pending) send({ type: 'busy', leaseMs: BUSY_LEASE_MS });
-        else if (initialized && !recording()) send({ type: 'state', packet: latest, leaseMs: cadence() + OWNER_GRACE_MS });
         else void read();
       }
       else if (changed) arm();

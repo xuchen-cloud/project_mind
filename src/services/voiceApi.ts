@@ -35,7 +35,7 @@ export const voiceApi = {
   snapshotGet: () => desktopApi.command<VoiceSessionSnapshot | null>("voice_snapshot_get"),
   playbackGet: (input: VoiceRecordLookup) => desktopApi.command<VoicePlaybackSnapshot | null>("voice_playback_get", { input }),
   recoveryGet: (input: VoiceRecordLookup) => desktopApi.command<VoiceRecoveryGap[]>("voice_recovery_get", { input }),
-  recoveryRetry: (input: VoiceRecordLookup) => desktopApi.command<void>("voice_recovery_retry", { input }),
+  recoveryRetry: (input: VoiceRecordLookup, replacementCredentialProfileId?: number) => desktopApi.command<void>("voice_recovery_retry", { input, ...(replacementCredentialProfileId === undefined ? {} : { replacementCredentialProfileId }) }),
   transcriptList: (input: VoiceTranscriptListInput) => desktopApi.command<VoiceTranscriptPage | null>("voice_transcript_list", { input }),
   transcriptTail: (input: VoiceTranscriptTailInput) => desktopApi.command<VoiceTranscriptSegment[]>("voice_transcript_tail", { input }),
   minutesGet: (input: VoiceRecordLookup) => desktopApi.command<VoiceMinutesSnapshot | null>("voice_minutes_get", { input }),

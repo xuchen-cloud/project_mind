@@ -132,7 +132,7 @@ export function VoiceFloatingPanel({ onChanged, onOpenRecord }: VoiceFloatingPan
       <Button size="sm" variant="ghost" onClick={() => onOpenRecord(session)}>{ending ? "打开录音记录" : "打开正在录制的记录"}</Button>
       {ending && session.pauseReason ? <p role="status" className="text-caption text-text-muted">{session.pauseReason}</p> : null}
       {session.activityWarning ? <p role="status" className="text-caption text-text-muted">{session.activityWarning}</p> : null}
-      {!ending && session.liveTranscriptionDegraded ? <p role="status" className="text-caption text-text-muted">录音正常，文字稍后补齐</p> : null}
+      {!ending && session.liveTranscriptionDegraded ? <p role="status" className="text-caption text-text-muted">{paused ? "已暂停，文字稍后补齐" : "录音正常，文字稍后补齐"}</p> : null}
       {paused && session.pauseReason && session.pauseReason !== "user" ? <p role="status" className="text-caption text-text-muted">暂停原因：{session.pauseReason}</p> : null}
       <div className="flex items-center justify-center gap-2">
       <Button size="sm" variant="secondary" aria-label="打开录音浮窗" leadingIcon={<ExternalLink size={13} />}

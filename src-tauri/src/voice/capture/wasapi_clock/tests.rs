@@ -293,3 +293,57 @@ fn third_packet_with_foreign_qpc_keeps_pcm_with_either_counter() {
         assert_eq!(clock.uses_local_time(), stride == 0);
     }
 }
+
+#[test]
+fn local_loopback_inserts_sixty_ms_of_silence_before_an_isolated_packet() {
+    let mut clock = PacketClock::default();
+    assert_eq!(clock.place(FIRST, 0), Ok(0));
+    let packet = PacketTime {
+        now: FIRST.started + 800_000,
+        discontinuity: false,
+        ..FIRST
+    };
+    clock.begin_batch(packet.started, packet.now, PACKET_FRAMES);
+    assert_eq!(clock.place(packet, 480), Ok(3360));
+}
+
+#[test]
+fn local_batch_keeps_short_silence_and_buffered_packets_contiguous() {
+    let mut clock = PacketClock::default();
+    assert_eq!(clock.place(FIRST, 0), Ok(0));
+    let packet = PacketTime {
+        now: FIRST.started + 800_000,
+        discontinuity: false,
+        ..FIRST
+    };
+    clock.begin_batch(packet.started, packet.now, 960);
+    assert_eq!(clock.place(packet, 480), Ok(2880));
+    assert_eq!(clock.place(packet, 3360), Ok(3360));
+}
+
+#[test]
+fn local_batches_keep_one_hour_of_pcm_contiguous_and_short_silence_afterwards() {
+    let mut clock = PacketClock::default();
+    for i in 0..360_000 {
+        let packet = PacketTime {
+            now: FIRST.started + (i + 1) * PACKET_TICKS,
+            discontinuity: false,
+            ..FIRST
+        };
+        clock.begin_batch(packet.started, packet.now, PACKET_FRAMES);
+        assert_eq!(
+            clock.place(packet, i * PACKET_FRAMES),
+            Ok(i * PACKET_FRAMES)
+        );
+    }
+    let packet = PacketTime {
+        now: FIRST.started + 360_007 * PACKET_TICKS,
+        discontinuity: false,
+        ..FIRST
+    };
+    clock.begin_batch(packet.started, packet.now, PACKET_FRAMES);
+    assert_eq!(
+        clock.place(packet, 360_000 * PACKET_FRAMES),
+        Ok(360_006 * PACKET_FRAMES)
+    );
+}

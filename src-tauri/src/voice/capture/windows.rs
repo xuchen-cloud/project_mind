@@ -28,6 +28,10 @@ const CHANNELS: u16 = 2;
 impl WindowsCaptureSession {
     // Only enumerate endpoints here. Opening either stream belongs to the helper.
     pub fn preflight() -> Result<()> {
+        static GATE: super::preflight::PreflightGate = super::preflight::PreflightGate::new();
+        let permit = GATE
+            .enter()
+            .context("Windows audio preflight is still in progress")?;
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("voice-endpoints".into())
@@ -45,6 +49,7 @@ impl WindowsCaptureSession {
                     }
                     Ok(())
                 })();
+                drop(permit);
                 let _ = tx.send(result);
             })?;
         rx.recv_timeout(wire::STARTUP)
@@ -212,6 +217,8 @@ impl Track {
         Ok(())
     }
     fn drain(&mut self, started: u64, frequency: i64) -> Result<()> {
+        let mut batch = Vec::new();
+        let mut batch_frames = 0_u64;
         unsafe {
             while self
                 .capture
@@ -257,8 +264,32 @@ impl Track {
                     discontinuity: flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0,
                     timestamp_error: flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0,
                 };
-                let was_local = self.clock.uses_local_time();
-                let position = self.clock.place(timing, self.next_sample)
+                batch_frames += u64::from(frames);
+                if batch_frames > RATE * 2 {
+                    return Err(anyhow!(
+                        "WASAPI {:?} capture backlog exceeds two seconds",
+                        self.source
+                    ));
+                }
+                batch.push((timing, samples, flags));
+            }
+        }
+        // Loopback omits silent periods. Microphone callbacks are continuous:
+        // a delayed wakeup alone must not insert zeros into microphone PCM.
+        if self.source == AudioSource::System && !batch.is_empty() {
+            self.clock
+                .begin_batch(started, qpc(frequency)?, batch_frames);
+        }
+        for (timing, samples, flags) in batch {
+            let PacketTime {
+                now,
+                timestamp,
+                device_frame,
+                frames,
+                ..
+            } = timing;
+            let was_local = self.clock.uses_local_time();
+            let position = self.clock.place(timing, self.next_sample)
                     .map_err(|fault| {
                         let reason = match fault {
                             TimingFault::Interrupted => "audio timeline interrupted".into(),
@@ -269,20 +300,19 @@ impl Track {
                             self.source, self.next_sample, self.sequence
                         )
                     })?;
-                if !was_local && self.clock.uses_local_time() {
-                    packet(
-                        wire::LOCAL_CLOCK,
-                        &[if self.source == AudioSource::Microphone {
-                            0
-                        } else {
-                            1
-                        }],
-                    )?;
-                }
-                self.silence_to(position)?;
-                self.send(&samples)?;
-                self.last_packet = Instant::now();
+            if !was_local && self.clock.uses_local_time() {
+                packet(
+                    wire::LOCAL_CLOCK,
+                    &[if self.source == AudioSource::Microphone {
+                        0
+                    } else {
+                        1
+                    }],
+                )?;
             }
+            self.silence_to(position)?;
+            self.send(&samples)?;
+            self.last_packet = Instant::now();
         }
         Ok(())
     }

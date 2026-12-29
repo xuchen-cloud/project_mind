@@ -101,6 +101,28 @@ impl Database {
             .map_err(|_| anyhow!("密钥不可读，请重新填写 API 密钥"))
     }
 
+    /// A cloud epoch owns its original credentials until capture and replay finish.
+    /// Refuse destructive edits rather than forwarding saved audio to another account.
+    fn ensure_voice_credential_unused(&self, id: i64) -> Result<()> {
+        self.ensure_voice_credential_editable(id, true)
+    }
+
+    fn ensure_voice_credential_editable(&self, id: i64, deleting: bool) -> Result<()> {
+        let used: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM voice_cloud_epochs e WHERE e.backend='paraformer' AND e.credential_profile_id=?1 AND (e.finalized=0 OR EXISTS(SELECT 1 FROM voice_cloud_gaps g WHERE g.session_id=e.session_id AND g.epoch=e.epoch AND (g.end_ms IS NULL OR g.cursor_ms < g.end_ms) AND (?2 OR g.status='running'))))",
+            params![id, deleting], |row| row.get(0),
+        )?;
+        if used {
+            if deleting {
+                anyhow::bail!(
+                    "该配置仍用于语音录制或待补转写，请先结束录制并完成补转写后再删除或禁用"
+                );
+            }
+            anyhow::bail!("该配置仍用于语音上传，请先结束录制或等待本次补转写结束后再更换凭据");
+        }
+        Ok(())
+    }
+
     pub(super) fn remove_model(&mut self, id: i64) -> Result<()> {
         let provider = self.provider_id_for_model(id)?;
         self.detach_ai_model(id)?;
@@ -111,6 +133,7 @@ impl Database {
     }
 
     pub(super) fn detach_ai_model(&mut self, id: i64) -> Result<()> {
+        self.ensure_voice_credential_unused(id)?;
         self.conn.execute("UPDATE ai_capability_bindings SET profile_id=NULL,model=NULL,use_default=0,updated_at=?2 WHERE profile_id=?1",params![id,now_iso()])?;
         let mut skills = self.ai_editor_skills_get()?;
         for skill in &mut skills {
@@ -213,6 +236,16 @@ impl Database {
             })
         {
             return Err(anyhow!("更改地址或协议后请重新填写 API 密钥"));
+        }
+        if key.is_some()
+            || current.first().is_some_and(|old| {
+                old.base_url != normalize_base_url(&input.base_url)
+                    || old.provider_family != input.provider_family.trim()
+            })
+        {
+            for old in &current {
+                self.ensure_voice_credential_editable(old.id, false)?;
+            }
         }
         let encrypted = if let Some(key) = key {
             Some(secret_crypto::encrypt_secret(
@@ -438,5 +471,52 @@ impl Database {
             .filter(|m| !m.trim().is_empty())
             .unwrap_or(p.default_model);
         Ok(Some((self.provider_id_for_model(id)?, model)))
+    }
+}
+
+#[cfg(test)]
+mod voice_credential_tests {
+    use super::*;
+
+    #[test]
+    fn cloud_credentials_cannot_be_deleted_or_replaced_during_upload_but_failed_replay_can_be_repaired(
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+        db.voice_session_create(
+            &RecordTarget::Workspace,
+            "credential-owner",
+            "credential-owner",
+            "Voice",
+        )
+        .unwrap();
+        db.voice_cloud_epoch("credential-owner", 1, 0, "wss://example", 7)
+            .unwrap();
+        assert!(db.ensure_voice_credential_unused(7).is_err());
+        assert!(db.ensure_voice_credential_editable(7, false).is_err());
+        assert!(db.ensure_voice_credential_unused(8).is_ok());
+        db.voice_cloud_connected("credential-owner", 1, 1000)
+            .unwrap();
+        db.conn
+            .execute("UPDATE voice_cloud_epochs SET finalized=1", [])
+            .unwrap();
+        for status in ["pending", "failed"] {
+            db.conn
+                .execute("UPDATE voice_cloud_gaps SET status=?1", [status])
+                .unwrap();
+            assert!(db.ensure_voice_credential_unused(7).is_err());
+            assert!(db.ensure_voice_credential_editable(7, false).is_ok());
+        }
+        db.conn
+            .execute("UPDATE voice_cloud_gaps SET status='running'", [])
+            .unwrap();
+        assert!(db.ensure_voice_credential_editable(7, false).is_err());
+        db.conn
+            .execute(
+                "UPDATE voice_cloud_gaps SET cursor_ms=end_ms,status='ready'",
+                [],
+            )
+            .unwrap();
+        assert!(db.ensure_voice_credential_unused(7).is_ok());
     }
 }

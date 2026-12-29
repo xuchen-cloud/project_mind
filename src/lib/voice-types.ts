@@ -120,6 +120,7 @@ export interface VoiceSpeakerLinkContactInput { target: VoiceRecordLookup; speak
 // derivatives follow docs/requirements/voice-record-decisions.md.
 
 export interface VoiceRecoveryGap {
+  credentialMissing: boolean;
   id: number;
   sessionId: string;
   epoch: number;
