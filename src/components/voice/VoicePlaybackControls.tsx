@@ -4,6 +4,7 @@ import { VoicePlayer } from '../../lib/voice-player';
 import type { VoicePlaybackChunk } from '../../lib/voice-types';
 import { desktopApi } from '../../services/desktopApi';
 import { Button } from '../../ui/components';
+import './voice-record.css';
 
 export interface VoicePlaybackHandle { seek(milliseconds: number): void }
 interface Props {
@@ -154,24 +155,28 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
   }
 
   return <>
-    {durationMs > 0 ? <div className="flex items-center gap-3">
-      <Button type="button" size="sm" variant="secondary" aria-label={playing ? '暂停录音' : '播放录音'}
-        leadingIcon={playing ? <Pause size={14} /> : <Play size={14} />} onClick={toggle} disabled={!ready}>
-        {playing ? '暂停' : '播放'}
-      </Button>
-      <span className="w-10 text-right font-mono text-caption tabular-nums text-text-muted">{formatTime(positionMs)}</span>
-      <input className="min-w-24 flex-1 accent-[var(--color-accent)]" type="range" min={0} max={Math.max(1, durationMs)} step={100}
-        value={Math.min(positionMs, durationMs)} aria-label="录音进度" onChange={event => seek(Number(event.target.value))} />
-      <span className="w-10 font-mono text-caption tabular-nums text-text-muted">{formatTime(durationMs)}</span>
-      <select className="h-7 rounded-[var(--radius-6)] border border-border bg-bg px-2 text-ui text-text" aria-label="播放倍速" value={speed}
-        onChange={event => {
-          const next = Number(event.target.value);
-          speedRef.current = next;
-          setSpeed(next);
-          playerRef.current?.setSpeed(next);
-        }}>
-        {[0.75, 1, 1.25, 1.5, 2].map(value => <option key={value} value={value}>{value}×</option>)}
-      </select>
+    {durationMs > 0 ? <div className="voice-playback">
+      <div className="voice-playback-controls flex min-w-0 flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="secondary" aria-label={playing ? '暂停录音' : '播放录音'}
+          leadingIcon={playing ? <Pause size={14} /> : <Play size={14} />} onClick={toggle} disabled={!ready}>
+          {playing ? '暂停' : '播放'}
+        </Button>
+        <div className="voice-playback-timeline">
+          <span className="min-w-10 shrink-0 text-right font-mono text-caption tabular-nums text-text-muted">{formatTime(positionMs)}</span>
+          <input className="min-w-0 basis-24 flex-1 accent-[var(--color-accent)]" type="range" min={0} max={Math.max(1, durationMs)} step={100}
+            value={Math.min(positionMs, durationMs)} aria-label="录音进度" aria-valuetext={`${formatTime(Math.min(positionMs, durationMs))} / ${formatTime(durationMs)}`} onChange={event => seek(Number(event.target.value))} />
+          <span className="min-w-10 shrink-0 font-mono text-caption tabular-nums text-text-muted">{formatTime(durationMs)}</span>
+        </div>
+        <select className="h-7 rounded-[var(--radius-6)] border border-border bg-bg px-2 text-ui text-text" aria-label="播放倍速" value={speed}
+          onChange={event => {
+            const next = Number(event.target.value);
+            speedRef.current = next;
+            setSpeed(next);
+            playerRef.current?.setSpeed(next);
+          }}>
+          {[0.75, 1, 1.25, 1.5, 2].map(value => <option key={value} value={value}>{value}×</option>)}
+        </select>
+      </div>
     </div> : <p className="text-body text-text-muted">暂停或结束录制后，这里会显示已保存的音频。</p>}
     {error ? <p role="alert" className="mt-2 text-caption text-danger">{error}</p> : null}
     {visible && sourceStatus ? <p role="status" className="mt-2 text-caption text-text-soft">{sourceStatus}</p> : null}

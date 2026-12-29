@@ -409,19 +409,30 @@ export function WorkspaceOverviewSidebar({
             </HomeSidebarList>
           </section>
           <HomeSidebarList label="工作区记录列表" searchKey={`${recordQuery}:${activeRecordTagId}`}>
-            {filteredRecords.map((record) => (
-              <LayoutButton variant="layout" size="layout" key={record.id} type="button" className={cn("home-side__item", record.id === selectedRecordId && "is-active")}
-                aria-current={record.id === selectedRecordId ? "page" : undefined}
-                title={record.title?.trim() || "未命名记录"} onClick={() => { if (editingRecordId !== record.id) onOpenRecord(record.id); }}
-                onContextMenu={event => { if (editingRecordId === record.id) return; event.preventDefault(); setProjectContextMenu(null); setRecordContextMenu({ recordId: record.id, x: event.clientX, y: event.clientY }); }}>
-                {!section && <RecordIcon size={16} isVoice={record.isVoice} />}
-                {editingRecordId === record.id ? <LayoutInput data-appearance="layout" autoFocus aria-label="记录名称" className="inline-object-input min-w-0 flex-1"
+            {filteredRecords.map((record) => editingRecordId === record.id ? (
+              <div key={record.id} className={cn("home-side__item", record.id === selectedRecordId && "is-active")}>
+                <LayoutInput data-appearance="layout" autoFocus aria-label="记录名称" className="inline-object-input min-w-0 flex-1"
                   value={recordTitleDraft} onChange={event => setRecordTitleDraft(event.target.value)}
-                  onClick={event => event.stopPropagation()} onBlur={() => commitRenameRecord(record)}
+                  onBlur={() => commitRenameRecord(record)}
                   onKeyDown={event => { if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                     if (event.key === "Escape") { event.preventDefault(); cancelRenameRecord(); }
                     else if (event.key === "Enter") { event.preventDefault(); commitRenameRecord(record); }
-                  }} /> : <span className="min-w-0 flex-1 truncate">{record.title?.trim() || "未命名记录"}</span>}
+                  }} />
+              </div>
+            ) : (
+              <LayoutButton variant="layout" size="layout" key={record.id} type="button" className={cn("home-side__item", record.id === selectedRecordId && "is-active")}
+                aria-current={record.id === selectedRecordId ? "page" : undefined}
+                title={record.title?.trim() || "未命名记录"} onClick={() => onOpenRecord(record.id)}
+                onKeyDown={event => {
+                  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setProjectContextMenu(null);
+                  setRecordContextMenu({ recordId: record.id, x: rect.left + 12, y: rect.bottom + 6 });
+                }}
+                onContextMenu={event => { event.preventDefault(); setProjectContextMenu(null); setRecordContextMenu({ recordId: record.id, x: event.clientX, y: event.clientY }); }}>
+                {!section && <RecordIcon size={16} isVoice={record.isVoice} />}
+                <span className="min-w-0 flex-1 truncate">{record.title?.trim() || "未命名记录"}</span>
                 {section && record.isVoice && <RecordIcon size={14} isVoice aria-label="语音记录" />}
                 {recordPins.isPinned(record.id) ? <ListPinIndicator /> : null}
               </LayoutButton>

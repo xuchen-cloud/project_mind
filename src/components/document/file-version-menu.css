@@ -61,3 +61,16 @@
 .mind-modern .file-version-menu .home-side__list > div { gap: var(--space-2); }
 .mind-modern .file-version-menu .file-version-menu__row { padding: var(--space-6) var(--space-8); }
 .mind-modern .file-version-menu__row[aria-checked="true"] { background: var(--secondary); }
+
+/* Modern directory names use the full line until version actions are needed. */
+.mind-modern .project-sidebar__file-row .file-version-control {
+  width: 0;
+  margin-left: calc(-1 * var(--space-4));
+  overflow: hidden;
+}
+.mind-modern .project-sidebar__file-row:is(:hover, :focus-within) .file-version-control,
+.mind-modern .project-sidebar__file-row:has(.file-version-control__trigger[aria-expanded="true"]) .file-version-control {
+  width: auto;
+  margin-left: 0;
+  overflow: visible;
+}

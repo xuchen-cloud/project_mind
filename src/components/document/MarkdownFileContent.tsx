@@ -1,3 +1,4 @@
+import { IconButton } from "../../ui/components/IconButton";
 import {FileEditError} from "./FileEditError";
 import { EditorLoading } from "./EditorLoading";
 import {lazy, Suspense, useCallback, useEffect, useRef, useState} from 'react';
@@ -9,7 +10,7 @@ import {FileEditSession} from '../../lib/file-edit-session';
 import {fileWorkingApi, type FileWorkingOpen, type FileWorkingStatus} from '../../services/fileWorkingApi';
 import {exportEditorFile} from '../../services/editorExport';
 import {printEditorHtml, renderEditorPdf} from '../../services/editorPrint';
-import {Button} from '../../ui/components/Button';
+
 import '../office/office-file-content.css';
 import '../markdown/markdown-editor.css';
 
@@ -157,7 +158,7 @@ export function MarkdownFileContent({toolbar, menuToolbar, binding, baseline, wo
   }}>
     {toolbar ? createPortal(<>
       <span className="office-file-content__status" role="status">{status}</span>
-      {!readOnly ? <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!snapshot || snapshot.saving || (!snapshot.dirty && !isPending)} aria-label="保存" title="立即保存（默认自动保存）" leadingIcon={<Save size={14} aria-hidden="true" />} onClick={() => void save().catch(() => {})}/> : null}
+      {!readOnly ? <IconButton type="button" className="project-file-content__icon-button" size="sm" disabled={!snapshot || snapshot.saving || (!snapshot.dirty && !isPending)} aria-label="保存" title="立即保存（默认自动保存）" onClick={() => void save().catch(() => {})}><Save size={14} aria-hidden="true" /></IconButton> : null}
     </>, toolbar) : null}
     {error ? <FileEditError key={JSON.stringify([key, saveAttempt, error])} message={`${error}。修改已保留，请解决后重试保存。`} onRetry={!readOnly ? () => void save().catch(() => {}) : undefined} retryDisabled={snapshot?.saving}/> : null}
     <div className="office-file-content__editor">

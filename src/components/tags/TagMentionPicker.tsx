@@ -1,3 +1,4 @@
+import { HomeSidebarList } from "../home/HomeSidebarList";
 import { Button } from "../../ui/shadcn/button";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -127,66 +128,68 @@ export function TagMentionPicker({
       )}
       style={style}
     >
-      <div
-        role="listbox"
-        aria-label="标签选择器"
-        className="recommendation-list"
-      >
-        {loading ? (
-          <div className="recommendation-empty">正在搜索标签...</div>
-        ) : results.length > 0 || canCreate ? (
-          <>
-            {results.map((tag, index) => (
-              <Button variant="layout" size="layout"
-                key={`tag:${tag.id}`}
-                type="button"
-                role="option"
-                aria-selected={index === activeIndex}
-                className="tag-mention-picker__item recommendation-item"
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => onHoverIndex?.(index)}
-                onFocus={() => onHoverIndex?.(index)}
-                onClick={() => onSelect(tag)}
-              >
-                <div className="recommendation-row">
-                  <span className="recommendation-icon" aria-hidden="true">#</span>
-                  <div className="recommendation-copy">
-                    <p
-                      className="recommendation-title"
-                      title={tag.label}
-                    >
-                      {tag.label}
-                    </p>
+      <HomeSidebarList label="标签选择器">
+        <div
+          role="listbox"
+          aria-label="标签选择器"
+          className="recommendation-list"
+        >
+          {loading ? (
+            <div className="recommendation-empty">正在搜索标签...</div>
+          ) : results.length > 0 || canCreate ? (
+            <>
+              {results.map((tag, index) => (
+                <Button variant="layout" size="layout"
+                  key={`tag:${tag.id}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  className="tag-mention-picker__item recommendation-item"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => onHoverIndex?.(index)}
+                  onFocus={() => onHoverIndex?.(index)}
+                  onClick={() => onSelect(tag)}
+                >
+                  <div className="recommendation-row">
+                    <span className="recommendation-icon" aria-hidden="true">#</span>
+                    <div className="recommendation-copy">
+                      <p
+                        className="recommendation-title"
+                        title={tag.label}
+                      >
+                        {tag.label}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </Button>
-            ))}
-            {canCreate ? (
-              <Button variant="layout" size="layout"
-                type="button"
-                role="option"
-                aria-selected={activeIndex === results.length}
-                className="tag-mention-picker__item recommendation-item"
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => onHoverIndex?.(results.length)}
-                onFocus={() => onHoverIndex?.(results.length)}
-                onClick={() => onCreate?.(query.trim())}
-              >
-                <div className="recommendation-row">
-                  <span className="recommendation-icon" aria-hidden="true">#</span>
-                  <div className="recommendation-copy">
-                    <p className="recommendation-title">
-                      新建标签 “{query.trim()}”
-                    </p>
+                </Button>
+              ))}
+              {canCreate ? (
+                <Button variant="layout" size="layout"
+                  type="button"
+                  role="option"
+                  aria-selected={activeIndex === results.length}
+                  className="tag-mention-picker__item recommendation-item"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => onHoverIndex?.(results.length)}
+                  onFocus={() => onHoverIndex?.(results.length)}
+                  onClick={() => onCreate?.(query.trim())}
+                >
+                  <div className="recommendation-row">
+                    <span className="recommendation-icon" aria-hidden="true">#</span>
+                    <div className="recommendation-copy">
+                      <p className="recommendation-title">
+                        新建标签 “{query.trim()}”
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </Button>
-            ) : null}
-          </>
-        ) : (
-          <div className="recommendation-empty">没有匹配的标签。</div>
-        )}
-      </div>
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <div className="recommendation-empty">没有匹配的标签。</div>
+          )}
+        </div>
+      </HomeSidebarList>
     </div>
   );
 

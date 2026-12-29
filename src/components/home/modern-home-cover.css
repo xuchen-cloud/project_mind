@@ -80,21 +80,7 @@
   padding: 0;
   margin-bottom: var(--space-24);
   border-bottom: none;
-  gap: var(--space-12);
-}
-.mind-modern .home-note-page .entity-tag-list .entity-tag-chip {
-  padding: 0;
-  min-height: var(--type-body-line);
-  background: transparent;
-  border-radius: var(--radius-4);
-  color: var(--color-text-tertiary);
-  font-weight: var(--weight-regular);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-}
-.mind-modern .home-note-page .entity-tag-list .entity-tag-chip:is(:hover, :focus-within) {
-  background: var(--color-bg-muted);
-  color: var(--color-text-primary);
+  gap: var(--space-6);
 }
 .mind-modern .home-note-page .rich-editor--page .ProseMirror { color: var(--color-text-secondary); }
 :root.mind-modern:not([data-custom-rich-text]) .home-note-page .rich-editor--page {
@@ -132,3 +118,19 @@
   .mind-modern .project-home-heading .home-cover .home-cover__edit { right: calc(var(--space-48) + var(--space-32)); }
   .mind-modern .project-home-search kbd { display: none; }
 }
+
+.mind-modern .home-record-filters { flex-wrap: wrap; gap: var(--space-8); }
+.mind-modern .home-record-filters > h2 { flex-shrink: 0; }
+.mind-modern .home-record-filters > label { flex: 1 1 160px; }
+.mind-modern .home-record-filters__tag {
+  min-width: 0;
+  max-width: min(100%, 16rem);
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-8);
+  border-radius: var(--radius-6);
+  background: var(--color-bg-active);
+  color: var(--color-accent);
+}
+.mind-modern .home-record-filters__tag:hover { background: var(--color-bg-hover); }
+.mind-modern .home-record-filters__tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mind-modern .home-record-filters__tag > svg { flex-shrink: 0; }

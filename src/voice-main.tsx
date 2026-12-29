@@ -5,7 +5,7 @@ import "./styles/app.css";
 import "./styles/voice-caption.css";
 
 import React from "react";
-import { VoiceCaptionWindow } from "./components/voice/VoiceCaptionWindow";
+import { VoiceCaptionApp } from "./components/voice/VoiceCaptionApp";
 import { renderReactRoot } from "./lib/react-root";
 
 const root = document.getElementById("root")!;
@@ -15,7 +15,7 @@ if (/Windows/i.test(navigator.userAgent)) {
 
 renderReactRoot(
   root,
-  <React.StrictMode><VoiceCaptionWindow /></React.StrictMode>,
+  <React.StrictMode><VoiceCaptionApp /></React.StrictMode>,
   import.meta.hot?.data,
 );
 

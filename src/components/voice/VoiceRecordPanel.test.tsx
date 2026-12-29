@@ -775,6 +775,26 @@ describe("VoiceRecordPanel", () => {
     client.clear();
   });
 
+  it("connects each transcript disclosure to its own panel and exposes readable seek time", async () => {
+    const client = new QueryClient();
+    const view = render(<QueryClientProvider client={client}><VoiceRecordPanel target={{ scope: "workspace", recordId: 7 }} /><VoiceRecordPanel target={{ scope: "workspace", recordId: 8 }} /></QueryClientProvider>);
+    await screen.findAllByRole("button", { name: "播放录音" });
+    const progress = screen.getAllByRole("slider", { name: "录音进度" })[0];
+    expect(progress).toHaveAttribute("aria-valuetext", "0:00 / 1:00");
+    fireEvent.change(progress, { target: { value: "30000" } });
+    expect(progress).toHaveAttribute("aria-valuetext", "0:30 / 1:00");
+    const toggles = screen.getAllByRole("button", { name: "转写" });
+    expect(toggles[0].getAttribute("aria-controls")).not.toBe(toggles[1].getAttribute("aria-controls"));
+    fireEvent.click(toggles[0]);
+    const panel = screen.getByRole("region", { name: "语音转写" });
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "true");
+    expect(panel.id).toBe(toggles[0].getAttribute("aria-controls"));
+    fireEvent.click(toggles[0]);
+    expect(screen.queryByRole("region", { name: "语音转写" })).not.toBeInTheDocument();
+    view.unmount();
+    client.clear();
+  });
+
   it("shows a failed playback manifest explicitly and lets the user retry", async () => {
     const saved = await mocks.playbackGet();
     mocks.playbackGet.mockRejectedValue(new Error("录音清单不可用"));

@@ -29,7 +29,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-[var(--radius-6)] border disabled:pointer-events-none disabled:opacity-60",
         pressableFeedbackClassName,
-        size === "sm" ? "h-7 w-7" : "h-8 w-8",
+        size === "sm" ? "h-[var(--control-sm,1.75rem)] w-[var(--control-sm,1.75rem)]" : "h-[var(--control-md,2rem)] w-[var(--control-md,2rem)]",
         variant === "secondary" &&
           "border-border bg-bg text-text-muted hover:border-border-strong hover:bg-bg-subtle hover:text-text",
         variant === "ghost" &&

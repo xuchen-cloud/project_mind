@@ -587,7 +587,7 @@ describe("WorkspacePage", () => {
       "todo-8",
     ]);
     await user.click(within(projectTodoCard!).getByRole("button", { name: "推进 Alpha 发布" }));
-    expect(await within(projectTodoCard!).findByRole("textbox", { name: "新增标签" })).toBeInTheDocument();
+    expect(await within(projectTodoCard!).findByRole("combobox", { name: "新增标签" })).toBeInTheDocument();
     expect(apiMocks.projectTagSettingsGet).toHaveBeenCalledWith({
       projectId: 1,
     }, { workspaceId: "fixture-workspace", generation: "open-1" });

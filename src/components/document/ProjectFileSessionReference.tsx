@@ -1,4 +1,4 @@
-import { Button as ChromeButton } from "../../ui/shadcn/button";
+import { IconButton } from "../../ui/components/IconButton";
 import { fileOwnerScope, sameFileOwner } from "../../lib/file-types";
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Quote } from "lucide-react";
@@ -81,10 +81,10 @@ function SessionReference({ workspaceRoot, projectId, fileId, versionNumber, sou
     finally { if (!signal.aborted) { setBusy(false); pending.current = null; } }
   }
   return <div className="project-file-content__reference">
-    <ChromeButton variant="layout" size="layout" type="button" className="project-file-content__icon-button" disabled={!visible || !sourceRef || busy}
+    <IconButton size="sm" type="button" className="project-file-content__icon-button" disabled={!visible || !sourceRef || busy}
       aria-label="引用到新会话" title="引用当前查看版本到新会话（仅加入草稿）" aria-busy={busy || undefined} onClick={() => void insert()}>
       {busy ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Quote size={14} aria-hidden="true" />}
-    </ChromeButton>
+    </IconButton>
     {error ? <p role="alert" className="project-file-content__reference-error">{error}</p> : null}
   </div>;
 }

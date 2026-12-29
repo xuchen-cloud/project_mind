@@ -23,8 +23,8 @@ it("shows only selected hash chips and selects from portaled recommendations wit
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(screen.queryByText("待审核")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "移除标签 已有标签" }).textContent).toContain("#");
-  await user.type(screen.getByRole("textbox", { name: "新增标签" }), "待");
-  const recommendation = screen.getByRole("button", { name: "待审核" });
+  await user.type(screen.getByRole("combobox", { name: "新增标签" }), "待");
+  const recommendation = screen.getByRole("option", { name: "待审核" });
   expect(container.contains(recommendation)).toBe(false);
   expect(recommendation.querySelector(".recommendation-icon")?.textContent).toBe("#");
   window.addEventListener("pointerdown", outsidePointer);

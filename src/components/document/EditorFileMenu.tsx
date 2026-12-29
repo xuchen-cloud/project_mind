@@ -1,4 +1,4 @@
-import { Button as ChromeButton } from "../../ui/shadcn/button";
+import { IconButton } from "../../ui/components/IconButton";
 import {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Download, FileText, Printer} from 'lucide-react';
@@ -31,10 +31,10 @@ export function EditorFileMenu({format, disabled, documentKey, onSelect}: {
     setAnchor({x:rect.left, y:rect.bottom + 4});
   }
   return <>
-    <ChromeButton variant="layout" size="layout" ref={trigger} type="button" className="project-file-content__icon-button editor-file-menu__trigger" aria-label="文件菜单" title="文件菜单" aria-haspopup="menu" aria-expanded={!!anchor} disabled={disabled}
+    <IconButton size="sm" ref={trigger} type="button" className="project-file-content__icon-button editor-file-menu__trigger" aria-label="文件菜单" title="文件菜单" aria-haspopup="menu" aria-expanded={!!anchor} disabled={disabled}
       onClick={() => anchor ? setAnchor(null) : open()} onKeyDown={event => {if (event.key === 'ArrowDown') {event.preventDefault();open();}}}>
       <FileText size={14} aria-hidden="true"/>
-    </ChromeButton>
+    </IconButton>
     {anchor ? createPortal(<ActionContextMenu x={anchor.x} y={anchor.y} ariaLabel="文件" actions={actions} onClose={() => {setAnchor(null);trigger.current?.focus();}}/>, document.body) : null}
   </>;
 }

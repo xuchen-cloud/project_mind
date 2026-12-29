@@ -255,7 +255,7 @@ describe("TodoListItem", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Review the contract draft" }));
-    const tagInput = screen.getByRole("textbox", { name: "新增标签" });
+    const tagInput = screen.getByRole("combobox", { name: "新增标签" });
     expect(tagInput.closest("label")?.querySelector("svg")).toBeNull();
     await user.type(tagInput, "复盘{Enter}");
 

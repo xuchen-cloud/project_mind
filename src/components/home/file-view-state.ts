@@ -31,3 +31,8 @@ export function matchesFileFilter(name: string, relative: string, tags: readonly
   return (!query || name.toLowerCase().includes(query) || relative.toLowerCase().includes(query) || tags.some(tag => tag.label.toLowerCase().includes(query)))
     && (filter?.tagId == null || tags.some(tag => tag.id === filter.tagId));
 }
+
+export function fileParentPath(relativePath: string) {
+  const separator = relativePath.lastIndexOf("/");
+  return separator < 0 ? "根目录" : relativePath.slice(0, separator);
+}

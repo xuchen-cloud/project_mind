@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ControlTooltips } from "../../ui/components/Tooltip";
 import { ProjectFileSessionReference } from "./ProjectFileSessionReference";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import { fileDocumentApi } from "../../services/fileDocumentApi";
@@ -186,4 +187,17 @@ it("references a Workspace-owned fixed File version in a Workspace session using
   await waitFor(() => expect(pending()).toHaveLength(1));
   expect(pending()[0]).toMatchObject({ projectId: null, path: "files/renamed/current.txt", sourceRef: workspaceSource });
   expect(getContentLayout(useProjectContentStore.getState(), { workspaceId: binding.workspaceId, projectId: null }).tabs.map(tab => tab.object.id)).toEqual(["session-new"]);
+});
+
+it("explains the draft-only operation to keyboard users while keeping the classic title", async () => {
+  const view = render(<ProjectFileSessionReference {...props} />);
+  const hint = "引用当前查看版本到新会话（仅加入草稿）";
+  const action = () => screen.getByRole("button", { name: "引用到新会话" });
+  expect(action()).toHaveAttribute("title", hint);
+  view.rerender(<ControlTooltips enabled><ProjectFileSessionReference {...props} /></ControlTooltips>);
+  expect(action()).not.toHaveAttribute("title");
+  fireEvent.focus(action());
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+  fireEvent.keyDown(action(), { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 });

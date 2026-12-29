@@ -13,7 +13,9 @@ it("uses shared search and action controls without changing filter callbacks", (
   expect(search).toHaveAttribute("data-slot", "input");
   fireEvent.change(search, { target: { value: "新的关键词" } });
   expect(onQuery).toHaveBeenCalledWith("新的关键词");
-  fireEvent.click(screen.getByRole("button", { name: "# 设计" }));
+  const tagFilter = screen.getByRole("button", { name: "清除标签筛选：设计" });
+  expect(tagFilter).toHaveTextContent("# 设计");
+  fireEvent.click(tagFilter);
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
   const create = screen.getByRole("button", { name: "新增记录" });
   expect(create).toHaveAttribute("data-slot", "button");

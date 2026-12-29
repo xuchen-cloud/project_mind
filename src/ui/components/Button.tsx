@@ -34,7 +34,7 @@ export function Button({
         "disabled:pointer-events-none disabled:opacity-60",
         variant !== "layout" && "inline-flex items-center justify-center gap-2 rounded-[var(--radius-6)] border text-ui font-medium",
         variant !== "layout" && pressableFeedbackClassName,
-        size !== "layout" && (size === "sm" ? "h-7 px-2.5" : "h-8 px-3"),
+        size !== "layout" && (size === "sm" ? "h-[var(--control-sm,1.75rem)] px-2.5" : "h-[var(--control-md,2rem)] px-3"),
         block && "w-full",
         variant === "primary" &&
           "border-text bg-text text-bg hover:border-text hover:opacity-95",

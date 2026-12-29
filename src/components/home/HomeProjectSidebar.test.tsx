@@ -114,6 +114,7 @@ it("follows focused content across records, sessions and files and isolates proj
   const { view, component } = setup();
   const record = await screen.findByRole("button", { name: "记录 12" });
   await vi.waitFor(() => expect(record).toHaveClass("is-active"));
+  expect(record).toHaveAttribute("aria-current", "page");
   act(() => { store.open(scope, { kind: "session", id: "alpha", title: "Session" }); });
   expect(record).not.toHaveClass("is-active");
   expect(screen.getByRole("region", { name: "项目会话" })).toHaveAttribute("data-active-session", "alpha");
@@ -213,4 +214,14 @@ it("keeps modern filters tucked away and exposes project switching", async () =>
   expect(screen.queryByRole("textbox",{name:"筛选目录"})).toBeNull();
   expect(screen.getByRole("button",{name:"筛选目录（已启用）"})).toHaveAttribute("aria-expanded","false");
   expect(screen.queryByRole("group",{name:"正文字号"})).toBeNull();
+});
+
+it("opens modern record actions with the keyboard without activating the record", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  const { onOpenRecord } = setup();
+  const row = within(screen.getByRole("region", { name: "项目记录列表" })).getByRole("button", { name: "记录 1" });
+  row.focus();
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  expect(await screen.findByRole("menuitem", { name: "置顶" })).toBeInTheDocument();
+  expect(onOpenRecord).not.toHaveBeenCalled();
 });

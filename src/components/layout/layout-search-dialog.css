@@ -38,8 +38,8 @@
 }
 .layout-search-result[aria-selected="true"] { background: var(--color-bg-active); }
 .layout-search-result > div { min-width: 0; flex: 1; }
-.layout-search-result strong { font-size: var(--type-body-size); font-weight: var(--weight-medium); }
-.layout-search-result small { display: block; }
+.layout-search-result strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-body-size); font-weight: var(--weight-medium); }
+.layout-search-result small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-search-result small, .layout-search-categories button {
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
@@ -48,7 +48,8 @@
 .layout-search-result p { margin: var(--space-4) 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-search-result svg { flex-shrink: 0; color: var(--color-text-tertiary); }
 .layout-search-result small, .layout-search-result time, .layout-search-result p, .layout-search-footer { color: var(--color-text-secondary); }
-.layout-search-result time { font-size: var(--type-caption-size); white-space: nowrap; }
+.layout-search-result time { flex-shrink: 0; font-size: var(--type-caption-size); white-space: nowrap; }
+.layout-search-footer > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-search-footer { display: flex; justify-content: space-between; gap: var(--space-8); font-size: var(--type-caption-size); }
 .layout-search-coverage { margin: 0; font-size: var(--type-caption-size); color: var(--color-text-tertiary); }
 .layout-search-backdrop .dialog-surface:focus:not(:focus-visible) { outline: none; }

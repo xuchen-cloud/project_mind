@@ -51,3 +51,80 @@
   min-height:20px; padding:2px 6px; gap:2px;
   font-size:var(--text-caption); line-height:var(--text-caption--line-height);
 }
+
+/* Match the shared compact Badge hierarchy without changing classic chips. */
+.mind-modern .entity-tag-list { gap:var(--space-6); }
+.mind-modern :is(.entity-tag-chip,.tag-autocomplete-chip) {
+  --entity-tag-background:var(--secondary);
+  background:var(--entity-tag-background);
+  gap:var(--space-4);
+  min-width:0;
+  min-height:24px;
+  padding:2px var(--space-8);
+  border-radius:var(--radius-6);
+  color:var(--secondary-foreground);
+  font-size:var(--type-caption-size);
+  line-height:var(--type-caption-line);
+  font-weight:var(--weight-medium);
+}
+.mind-modern .entity-tag-chip > svg { flex-shrink:0; }
+.mind-modern .entity-tag-chip--interactive:hover,
+.mind-modern .entity-tag-chip--input:hover { background:color-mix(in srgb,var(--secondary) 90%,var(--foreground)); }
+:root.mind-modern[data-input-modality="keyboard"] .entity-tag-chip--input:has(input:focus-visible) {
+  outline:2px solid var(--ring);
+  outline-offset:2px;
+}
+
+.mind-modern .entity-tag-chip--compact {
+  min-height:20px;
+  padding:1px var(--space-6);
+  gap:var(--space-2);
+}
+.tag-mention-picker .home-side__list-frame { position:relative; display:flex; flex-direction:column; min-height:0; }
+.tag-mention-picker .home-side__list {
+  min-height:0;
+  max-height:min(280px, max(0px, calc(var(--picker-available-height, 288px) - 8px)));
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+}
+.tag-mention-picker .home-side__list > div { display:block; padding-right:0; }
+.tag-mention-picker .recommendation-list { max-height:none; overflow:visible; }
+.tag-mention-picker .home-side__list-frame::before,
+.tag-mention-picker .home-side__list-frame::after {
+  content:""; position:absolute; left:0; right:8px; height:min(24px,35%); z-index:1; pointer-events:none;
+}
+.tag-mention-picker .home-side__list-frame::before {
+  top:0; opacity:var(--scroll-fade-top-opacity,0); background:linear-gradient(to bottom,var(--color-bg),transparent);
+}
+.tag-mention-picker .home-side__list-frame::after {
+  bottom:0; opacity:var(--scroll-fade-bottom-opacity,0); background:linear-gradient(to top,var(--color-bg),transparent);
+}
+
+:root.mind-modern[data-input-modality="keyboard"] .entity-tag-chip--input input:focus-visible {
+  outline:none;
+  box-shadow:none;
+}
+
+.mind-modern .entity-tag-chip--interactive[aria-pressed="true"] {
+  background:var(--color-bg-active);
+  color:var(--color-accent);
+}
+.tag-autocomplete-chip__hash { display:none; }
+.mind-modern .tag-autocomplete-chip__hash { display:inline; }
+.mind-modern .tag-autocomplete-chip__classic { display:none; }
+
+/* Import keeps its wider, fully labelled input in either layout. */
+.tag-autocomplete-input {
+  --entity-tag-background:transparent;
+  max-width:100%;
+}
+.tag-autocomplete-input > svg { flex:none; }
+.tag-autocomplete-input input { width:9rem; max-width:100%; flex:1; }
+.tag-autocomplete-input:focus-within { border-color:var(--color-border); background:var(--color-bg); }
+.mind-modern .tag-autocomplete-input {
+  min-height:24px;
+  padding:var(--space-2) var(--space-8);
+  font-size:var(--type-caption-size);
+  line-height:var(--type-caption-line);
+}

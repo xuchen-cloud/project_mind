@@ -417,3 +417,17 @@ it("preserves the native text menu while renaming a workspace record", () => {
   expect(fireEvent.contextMenu(input)).toBe(true);
   expect(screen.queryByRole("menu", { name: "记录操作" })).not.toBeInTheDocument();
 });
+
+it("opens compact record actions from the keyboard and keeps rename outside buttons", async () => {
+  const props = sidebarProps({ section: "records", records, onRenameRecord: vi.fn() });
+  render(<WorkspaceOverviewSidebar {...props} />);
+  const row = recordList().getByRole("button", { name: "Needle 标题" });
+  row.focus();
+  fireEvent.keyDown(row, { key: "ContextMenu" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "重命名" }));
+  const input = screen.getByRole("textbox", { name: "记录名称" });
+  expect(input.closest("button")).toBeNull();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(props.onOpenRecord).not.toHaveBeenCalled();
+  expect(props.onRenameRecord).not.toHaveBeenCalled();
+});

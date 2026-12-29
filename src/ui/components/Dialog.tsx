@@ -191,7 +191,7 @@ export function Dialog({
         data-slot="dialog-content"
         className={cn(
           "dialog-surface flex max-h-[min(88dvh,60rem)] w-full flex-col overflow-hidden rounded-[var(--radius-12)] border bg-bg shadow-[var(--shadow-md)]",
-          "border-[color-mix(in_srgb,var(--color-border-strong)_58%,white)]",
+          "classic:border-[color-mix(in_srgb,var(--color-border-strong)_58%,white)]",
           widthClassName ?? "max-w-xl",
         )}
         data-state={presence.state}
@@ -203,11 +203,11 @@ export function Dialog({
       >
         <div data-slot="dialog-header" className={cn("flex items-start justify-between gap-4 border-b border-border px-5 py-4", headerClassName)}>
           <div className="min-w-0">
-            <h2 data-slot="dialog-title" id={titleId} className="text-title font-medium text-text">
+            <h2 data-slot="dialog-title" id={titleId} className="break-words classic:text-title classic:font-medium">
               {title}
             </h2>
             {description ? (
-              <p data-slot="dialog-description" id={descriptionId} className="mt-1 text-body text-text-muted">
+              <p data-slot="dialog-description" id={descriptionId} className="mt-1 classic:text-body classic:text-text-muted">
                 {description}
               </p>
             ) : null}

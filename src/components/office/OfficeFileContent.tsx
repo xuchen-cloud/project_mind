@@ -1,10 +1,11 @@
+import { IconButton } from "../../ui/components/IconButton";
 import {FileEditError} from "../document/FileEditError";
 import type {OfficePreviewAccess,OfficePreviewView} from '../../../packages/editor-chrome/preview-view';
 import { EditorLoading } from "../document/EditorLoading";
 import { Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Eye, Pencil, Quote, Save } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { Button } from '../../ui/components/Button';
+
 import { EditorFileMenu } from '../document/EditorFileMenu';
 import type { EditorOutputCommand } from '../../lib/editor-output';
 import type { AgentWorkspaceBinding } from '../../lib/agent-types';
@@ -322,10 +323,10 @@ export function OfficeFileContent({visible=true,toolbar,menuToolbar,fileName,bin
     {menuToolbar && snapshot ? createPortal(<EditorFileMenu format={snapshot.model.format} disabled={reading || outputBusy} documentKey={objectKey+baseline.versionNumber} onSelect={command => void runOutput(command)}/>,menuToolbar) : null}
     {toolbar ? createPortal(<>
       <span className="office-file-content__status" role="status">{readOnly ? '历史版本 · 只读' : error ? '保存失败' : snapshot?.saving ? '正在保存…' : snapshot?.dirty || editorPending ? '未保存' : reading ? '正在读取…' : snapshot ? (snapshot.working?.pendingArchive ? '已保存 · 空闲后保留版本' : '已保存') : '无法读取'}</span>
-      {!editing ? <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!snapshot} aria-label={readOnly ? '完整视图' : '编辑'} title={readOnly ? '完整视图' : '编辑'} leadingIcon={readOnly ? <Eye size={14} aria-hidden="true"/> : <Pencil size={14} aria-hidden="true"/>} onClick={() => setEditing(true)}/> : <>
-        {!readOnly ? <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!snapshot || snapshot.saving || (!snapshot.dirty && !editorPending && snapshot.model.format !== 'xlsx')} aria-label="保存" title="立即保存（默认自动保存）" leadingIcon={<Save size={14} aria-hidden="true" />} onClick={() => void save().catch(() => {})}/> : null}
-        {!readOnly ? <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!selection.available || selection.busy || outputBusy} aria-label="引用选区" title="引用当前选区到项目会话" onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} leadingIcon={<Quote size={14} aria-hidden="true"/>} onClick={() => void selection.quoteSelection()}/> : null}
-        <Button type="button" variant="ghost" className="project-file-content__icon-button" size="sm" disabled={!!snapshot?.saving} aria-label={readOnly ? '快速预览' : '保存并预览'} title={readOnly ? '快速预览' : '保存并预览'} leadingIcon={<Eye size={14} aria-hidden="true"/>} onClick={() => void finishEditing()}/>
+      {!editing ? <IconButton type="button" className="project-file-content__icon-button" size="sm" disabled={!snapshot} aria-label={readOnly ? '完整视图' : '编辑'} title={readOnly ? '完整视图' : '编辑'} onClick={() => setEditing(true)}>{readOnly ? <Eye size={14} aria-hidden="true"/> : <Pencil size={14} aria-hidden="true"/>}</IconButton> : <>
+        {!readOnly ? <IconButton type="button" className="project-file-content__icon-button" size="sm" disabled={!snapshot || snapshot.saving || (!snapshot.dirty && !editorPending && snapshot.model.format !== 'xlsx')} aria-label="保存" title="立即保存（默认自动保存）" onClick={() => void save().catch(() => {})}><Save size={14} aria-hidden="true" /></IconButton> : null}
+        {!readOnly ? <IconButton type="button" className="project-file-content__icon-button" size="sm" disabled={!selection.available || selection.busy || outputBusy} aria-label="引用选区" title="引用当前选区到项目会话" onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} onClick={() => void selection.quoteSelection()}><Quote size={14} aria-hidden="true"/></IconButton> : null}
+        <IconButton type="button" className="project-file-content__icon-button" size="sm" disabled={!!snapshot?.saving} aria-label={readOnly ? '快速预览' : '保存并预览'} title={readOnly ? '快速预览' : '保存并预览'} onClick={() => void finishEditing()}><Eye size={14} aria-hidden="true"/></IconButton>
       </>}
     </>,toolbar) : null}
     {error ? <FileEditError key={JSON.stringify([viewIdentity, saveAttempt, error])} message={error + (snapshot?.dirty ? "。修改已保留，请解决后重试保存。" : "")} onRetry={snapshot && !readOnly ? () => void save().catch(() => {}) : undefined} retryDisabled={snapshot?.saving}/> : null}

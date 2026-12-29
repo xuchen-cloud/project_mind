@@ -935,7 +935,7 @@ describe("TodoRail", () => {
       .toBeInTheDocument();
     expect(card.querySelector(".todo-rail__composer-subtasks .todo-rail__composer-priority-rail"))
       .not.toBeInTheDocument();
-    const tagInput = within(card).getByRole("textbox", { name: "新增标签" });
+    const tagInput = within(card).getByRole("combobox", { name: "新增标签" });
     expect(tagInput.closest("label")?.querySelector("svg")).toBeNull();
     await user.type(tagInput, "法务{Enter}");
 
@@ -981,7 +981,7 @@ describe("TodoRail", () => {
     renderRail({ finishedTodos: [], onCreateTodo });
     await user.click(screen.getByRole("button", { name: "新增代办" }));
     await user.type(screen.getByPlaceholderText("写下一条需要推进的 Todo"), "带新标签创建");
-    const tagInput = screen.getByRole("textbox", { name: "新增标签" });
+    const tagInput = screen.getByRole("combobox", { name: "新增标签" });
     await user.type(tagInput, "新标签{Enter}");
 
     await waitFor(() => expect(screen.getByRole("button", { name: "创建" })).toBeDisabled());
@@ -1020,7 +1020,7 @@ describe("TodoRail", () => {
     renderRail({ finishedTodos: [], onCreateTodo });
     await user.click(screen.getByRole("button", { name: "新增代办" }));
     await user.type(screen.getByPlaceholderText("写下一条需要推进的 Todo"), "带标签创建");
-    await user.type(screen.getByRole("textbox", { name: "新增标签" }), "直接创建");
+    await user.type(screen.getByRole("combobox", { name: "新增标签" }), "直接创建");
     await user.click(screen.getByRole("button", { name: "创建" }));
 
     await waitFor(() =>
@@ -1076,7 +1076,7 @@ describe("TodoRail", () => {
 
     await user.click(screen.getByRole("button", { name: "新增代办" }));
     await user.type(screen.getByPlaceholderText("写下一条需要推进的 Todo"), "外点创建");
-    await user.type(screen.getByRole("textbox", { name: "新增标签" }), "外点标签");
+    await user.type(screen.getByRole("combobox", { name: "新增标签" }), "外点标签");
     await user.click(screen.getByRole("button", { name: "继续工作" }));
 
     expect(outsideAction).toHaveBeenCalledTimes(1);
@@ -1115,7 +1115,7 @@ describe("TodoRail", () => {
     expect(screen.getByTestId("todo-composer-card")).toBeInTheDocument();
     expect(document.querySelector(".todo-subtask-editor [role=\"textbox\"]")).toBeNull();
 
-    const tagInput = screen.getByRole("textbox", { name: "新增标签" });
+    const tagInput = screen.getByRole("combobox", { name: "新增标签" });
     await user.type(tagInput, "暂不选择");
     await user.keyboard("{Escape}");
 

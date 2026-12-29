@@ -1128,3 +1128,14 @@ it("does not display unsupported leaves while preserving directories with docume
   expect(screen.queryByRole("button", { name: "photo.png" })).toBeNull();
   expect(screen.queryByRole("button", { name: "~$report.docx" })).toBeNull();
 });
+
+it("describes duplicate tree files by complete path and renders only the parent caption", async () => {
+  vi.mocked(projectDirectoryApi.list).mockResolvedValue([{ ...file, relativePath: "result.txt" }]);
+  const documents = [managedFile(1, "/project/result.txt"), managedFile(2, "/project/elsewhere/result.txt")];
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><ProjectDirectoryBrowser projectId={7} rootPath="/project" documents={documents} /></QueryClientProvider>);
+  const row = await screen.findByRole("button", { name: "result.txt", exact: true });
+  expect(row).toHaveAttribute("aria-description", "result.txt");
+  expect(within(row).getByText("根目录")).toHaveClass("file-path-parent");
+  expect(within(row).getByTitle("result.txt")).toHaveClass("project-directory__name");
+});

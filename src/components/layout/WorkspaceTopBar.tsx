@@ -1,6 +1,8 @@
 import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { LayoutDock } from "./LayoutNavigation";
 import { useTabIndicator } from "./useTabIndicator";
+import { HomeSidebarList } from "../home/HomeSidebarList";
+import "./workspace-search-results.css";
 import { ProjectHomeIcon } from "../home/HomeCover";
 import { useSearchResultsMotion } from "../../hooks/useSearchResultsMotion";
 import {
@@ -307,6 +309,10 @@ export function WorkspaceTopBar({
 
   const searchMotionRef = useRef<HTMLDivElement>(null);
   useSearchResultsMotion(searchMotionRef, `${searchInput}:${searching}:${searchResults.map(result => `${result.kind}:${result.id}`).join(",")}`);
+  useEffect(() => {
+    if (!searchFocused || activeSearchResultIndex < 0) return;
+    searchMotionRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [activeSearchResultIndex, searchFocused]);
   if (dock) return <div className="layout-dock-host" ref={tabListRef}>
     <LayoutDock {...dock} projects={projects} activeProjectId={activeProjectId}
       onOpenProject={onOpenProject} onPrefetchProject={onPrefetchProject}
@@ -477,6 +483,7 @@ export function WorkspaceTopBar({
             value={searchInput}
             onChange={(event) => onSearchInput(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (searchResults.length > 0 && event.key === "ArrowDown") {
                 event.preventDefault();
                 setActiveSearchResultIndex((current) =>
@@ -528,69 +535,70 @@ export function WorkspaceTopBar({
           {searchFocused ? (
             <PopoverPanel
               ref={searchMotionRef}
-              id="workspace-search-results"
-              role="listbox"
-              aria-label="全局搜索结果"
-              className="absolute right-0 top-[calc(100%+6px)] z-20 max-h-96 w-80 overflow-auto"
+              className="workspace-search-results absolute right-0 top-[calc(100%+6px)] z-20 w-80"
             >
-              {!searchInput.trim() ? (
-                <div role="status" className="p-3 text-ui leading-5 text-text-soft">
-                  输入关键词，搜索 Workspace、项目、记录、Todo、文件和联系人
+              <HomeSidebarList label="全局搜索结果滚动区域">
+                <div id="workspace-search-results" role="listbox" aria-label="全局搜索结果">
+                  {!searchInput.trim() ? (
+                    <div role="status" className="p-3 text-ui leading-5 text-text-soft">
+                      输入关键词，搜索 Workspace、项目、记录、Todo、文件和联系人
+                    </div>
+                  ) : searching ? (
+                    <div role="status" className="flex items-center gap-2 px-2 py-2 text-ui text-text-soft">
+                      <LoaderCircle className="spin" size={14} />
+                      搜索中...
+                    </div>
+                  ) : searchError ? (
+                    <div role="status" className="p-3 text-center text-ui text-danger">
+                      搜索失败，请稍后重试
+                    </div>
+                  ) : searchResults.length > 0 ? (
+                    <div className="py-1" role="presentation">
+                      {searchResults.map((result, index) => (
+                        <LayoutButton variant="layout" size="layout"
+                          key={[
+                            result.kind,
+                            result.kind === "todo" ? result.scope : "default",
+                            result.projectId ?? "workspace",
+                            result.id,
+                          ].join("-")}
+                          id={`workspace-search-result-${index}`}
+                          type="button"
+                          role="option"
+                          aria-selected={index === activeSearchResultIndex}
+                          className="w-full rounded-[var(--radius-6)] bg-transparent px-2 py-2 text-left hover:bg-bg-hover aria-selected:bg-bg-hover"
+                          onPointerMove={() => setActiveSearchResultIndex(index)}
+                          onClick={() => selectSearchResult(result)}
+                        >
+                          <div className="mb-1 flex items-center gap-2">
+                            <p className="truncate text-body font-medium text-text">
+                              {result.title || "Untitled"}
+                            </p>
+                            <StatusBadge tone="neutral">{getSearchKindLabel(result.kind)}</StatusBadge>
+                          </div>
+                          {(result.kind === "todo" ? result.source : result.subtitle) ? (
+                            <p className="truncate text-ui text-text-soft">
+                              {result.kind === "todo" ? result.source : result.subtitle}
+                            </p>
+                          ) : null}
+                          {result.matchedText &&
+                          result.matchedText !== result.title &&
+                          result.matchedText !==
+                            (result.kind === "todo" ? result.source : result.subtitle) ? (
+                            <p className="mt-1 truncate text-ui text-text-muted">
+                              {result.matchedText}
+                            </p>
+                          ) : null}
+                        </LayoutButton>
+                      ))}
+                    </div>
+                  ) : (
+                    <div role="status" className="p-3 text-center text-ui text-text-soft">
+                      没有匹配结果
+                    </div>
+                  )}
                 </div>
-              ) : searching ? (
-                <div role="status" className="flex items-center gap-2 px-2 py-2 text-ui text-text-soft">
-                  <LoaderCircle className="spin" size={14} />
-                  搜索中...
-                </div>
-              ) : searchError ? (
-                <div role="status" className="p-3 text-center text-ui text-danger">
-                  搜索失败，请稍后重试
-                </div>
-              ) : searchResults.length > 0 ? (
-                <div className="py-1" role="presentation">
-                  {searchResults.map((result, index) => (
-                    <LayoutButton variant="layout" size="layout"
-                      key={[
-                        result.kind,
-                        result.kind === "todo" ? result.scope : "default",
-                        result.projectId ?? "workspace",
-                        result.id,
-                      ].join("-")}
-                      id={`workspace-search-result-${index}`}
-                      type="button"
-                      role="option"
-                      aria-selected={index === activeSearchResultIndex}
-                      className="w-full rounded-[var(--radius-6)] bg-transparent px-2 py-2 text-left hover:bg-bg-hover aria-selected:bg-bg-hover"
-                      onPointerMove={() => setActiveSearchResultIndex(index)}
-                      onClick={() => selectSearchResult(result)}
-                    >
-                      <div className="mb-1 flex items-center gap-2">
-                        <p className="truncate text-body font-medium text-text">
-                          {result.title || "Untitled"}
-                        </p>
-                        <StatusBadge tone="neutral">{getSearchKindLabel(result.kind)}</StatusBadge>
-                      </div>
-                      {(result.kind === "todo" ? result.source : result.subtitle) ? (
-                        <p className="truncate text-ui text-text-soft">
-                          {result.kind === "todo" ? result.source : result.subtitle}
-                        </p>
-                      ) : null}
-                      {result.matchedText &&
-                      result.matchedText !== result.title &&
-                      result.matchedText !==
-                        (result.kind === "todo" ? result.source : result.subtitle) ? (
-                        <p className="mt-1 truncate text-ui text-text-muted">
-                          {result.matchedText}
-                        </p>
-                      ) : null}
-                    </LayoutButton>
-                  ))}
-                </div>
-              ) : (
-                <div role="status" className="p-3 text-center text-ui text-text-soft">
-                  没有匹配结果
-                </div>
-              )}
+              </HomeSidebarList>
             </PopoverPanel>
           ) : null}
         </div>
