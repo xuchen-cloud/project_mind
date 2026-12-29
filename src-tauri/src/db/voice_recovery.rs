@@ -643,6 +643,15 @@ mod tests {
         cache: &std::path::Path,
         wavs: [&std::path::Path; 2],
     ) -> ActualRecoveryResult {
+        run_actual_local_recovery_from(restart, cache, wavs, 0)
+    }
+
+    fn run_actual_local_recovery_from(
+        restart: bool,
+        cache: &std::path::Path,
+        wavs: [&std::path::Path; 2],
+        acknowledged_ms: u64,
+    ) -> ActualRecoveryResult {
         use sha2::{Digest, Sha256};
         use std::sync::atomic::AtomicBool;
         let root = tempfile::tempdir().unwrap();
@@ -713,6 +722,9 @@ mod tests {
                 },
             )
             .unwrap();
+        }
+        if acknowledged_ms > 0 {
+            db.voice_cloud_acknowledge("actual-local", 1, acknowledged_ms).unwrap();
         }
         db.voice_cloud_open_gap("actual-local", 1, "live disabled")
             .unwrap();
@@ -913,6 +925,62 @@ mod tests {
             sentences.windows(2).all(|pair| pair[0].1 <= pair[1].0),
             "repeated utterances must occupy separate time intervals: {sentences:?}"
         );
+    }
+
+    #[test]
+    #[ignore = "requires official SenseVoice model package and built helper; set PROJECT_MIND_TEST_MODEL_DIR and PROJECT_MIND_TEST_ASR_HELPER_BIN"]
+    fn official_adaptive_level_recovery_filters_weak_speech_after_checkpoint() {
+        let model = std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());
+        let wave =
+            sherpa_onnx::Wave::read(model.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
+        assert_eq!(wave.sample_rate(), 16_000);
+        let speech = wave.samples();
+        assert_eq!(speech.len(), 89_472);
+        let strong_starts = [1usize, 8, 15, 23, 39];
+        let mut mono = vec![0.0f32; 46 * 16_000];
+        for start in strong_starts {
+            mono[start * 16_000..start * 16_000 + speech.len()].copy_from_slice(speech);
+        }
+        // The preceding strong sentence ends at 28.592s. This independent weak
+        // sentence starts 2.408s later, wholly after the 30s recovery checkpoint:
+        // filtering it cannot be explained by cutting speech at a block boundary.
+        let weak_start = 31 * 16_000;
+        for (output, sample) in mono[weak_start..weak_start + speech.len()].iter_mut().zip(speech) {
+            *output = *sample * 0.01; // -40 dB relative to the established speaker.
+        }
+        let fixtures = tempfile::tempdir().unwrap();
+        let microphone = fixtures.path().join("microphone-0.wav");
+        let system = fixtures.path().join("system-0.wav");
+        write_repeated_fixture_wav(&microphone, &mono, false);
+        write_repeated_fixture_wav(&system, &mono, true);
+        let cache = tempfile::tempdir().unwrap();
+        assert!(
+            crate::voice::model_package::import_sense_voice(&model, cache.path())
+                .unwrap()
+                .ready
+        );
+        let reference = run_actual_local_recovery(false, cache.path(), [&microphone, &system]);
+        let resumed = run_actual_local_recovery(true, cache.path(), [&microphone, &system]);
+        assert_eq!(reference, resumed, "adaptive speaker level and absolute timestamps must survive the checkpoint restart");
+        assert_eq!(reference.2, 46_000);
+        // End a live recording just after the last loud sentence. Only the
+        // unacknowledged tail is eligible for replay, with no saved checkpoint.
+        let tail = run_actual_local_recovery_from(false, cache.path(), [&microphone, &system], 30_000);
+        assert_eq!(tail.5.len(), 1, "the weak first segment of a gap must stay filtered");
+        assert!(tail.5[0].0 >= 38_500);
+        assert_eq!(reference.5.len(), strong_starts.len(), "only the five normal-level utterances should survive: {:?}", reference.5);
+        for ((start, end, text), expected_seconds) in reference.5.iter().zip(strong_starts) {
+            let expected_start = expected_seconds as i64 * 1000;
+            let expected_end = expected_start + 5_592;
+            assert!(!text.trim().is_empty());
+            assert!(
+                *start >= expected_start - 500 && *start < expected_end
+                    && *end > expected_start && *end <= expected_end + 500,
+                "normal speech must retain its original timeline: expected {expected_start}..{expected_end}, got {start}..{end}"
+            );
+        }
+        assert!(reference.5.iter().all(|(start, end, _)| *end <= 30_000 || *start >= 38_000),
+            "the independent weak utterance at 31..36.592s must be filtered: {:?}", reference.5);
     }
 
     #[test]

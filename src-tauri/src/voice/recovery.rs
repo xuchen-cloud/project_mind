@@ -302,6 +302,8 @@ fn replay(workspace: &WorkspaceRuntime, gap: &CloudGap) -> Result<Option<ReplayB
 pub(crate) struct LocalReplayState {
     pub scan_ms: u64,
     segmenter: ResumePoint,
+    #[serde(default)]
+    levels: super::recognition::AdaptiveLevel,
     assembler: super::transcript_assembly::SentenceAssembler,
 }
 
@@ -389,6 +391,7 @@ pub(crate) fn replay_local_with(
             segmenter: ResumePoint::Silero {
                 resume_ms: gap.cursor_ms,
             },
+            levels: Default::default(),
             assembler: SentenceAssembler::new(),
         },
     };
@@ -401,12 +404,31 @@ pub(crate) fn replay_local_with(
     let scan_start = state.resume_ms(gap.cursor_ms, gap.start_ms)?;
     let end = limit.min(scan_start + 30_000);
     let offset = gap.epoch_offset_ms;
+    // Stopping live transcription can leave a tail starting immediately after
+    // an acknowledged final. Reconstruct its reference within this epoch only.
+    // Already covered samples never go to SenseVoice or advance the cursor.
+    if gap.local_state.is_none() && scan_start > offset {
+        let from = scan_start
+            .saturating_sub(super::recognition::HISTORY_MS)
+            .max(offset);
+        let prefix = read_local_mix(chunks, from - offset, scan_start - offset)?;
+        let mut warm = LocalSegmenter::new()?;
+        for (index, frame) in prefix.chunks(480).enumerate() {
+            if interrupt.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            warm.push(from * 16 + (index * 480) as u64, frame)?;
+        }
+        warm.flush()?;
+        state.levels = warm.levels;
+    }
     let samples = read_local_mix(
         chunks,
         scan_start.saturating_sub(offset),
         end.saturating_sub(offset),
     )?;
     let mut vad = LocalSegmenter::new()?;
+    vad.levels = state.levels;
     let worker = super::local_asr::LocalAsrWorker::start(cache)?;
     if interrupt.load(Ordering::Acquire) {
         return Ok(None);
@@ -447,6 +469,7 @@ pub(crate) fn replay_local_with(
     if interrupt.load(Ordering::Acquire) {
         return Ok(None);
     }
+    state.levels = vad.levels;
     let frontier = state
         .assembler
         .pending_start()
@@ -619,6 +642,7 @@ mod tests {
         let state = LocalReplayState {
             scan_ms: 30_000,
             segmenter: ResumePoint::Silero { resume_ms: 27_650 },
+            levels: Default::default(),
             assembler,
         };
         let json = serde_json::to_string(&state).unwrap();
@@ -634,6 +658,7 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].text, "请检查录音是否完整。");
         let mut legacy = serde_json::from_str::<serde_json::Value>(&json).unwrap();
+        legacy.as_object_mut().unwrap().remove("levels");
         legacy["segmenter"] = serde_json::json!({"expected_sample":480000,"active":{"start_sample":442400,"samples":[0.1]}});
         let restored = serde_json::from_value::<LocalReplayState>(legacy).unwrap();
         assert_eq!(restored.resume_ms(20_000, 0).unwrap(), 27_650);
