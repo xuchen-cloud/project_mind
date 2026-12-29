@@ -274,11 +274,12 @@ export function VoiceSettingsPanel({ open }: { open: boolean }) {
       {liveSession?.phase === "ending" ? <p role="status" className="text-ui text-text-muted">音频待保存{liveSession.pauseReason ? `：${liveSession.pauseReason}` : ""}</p> : null}
       {liveSession?.phase !== "ending" && !liveSession?.recognitionReconnecting && liveSession?.liveTranscriptionDegraded ? <p role="status" className="text-ui text-text-muted">{liveSession.phase === "recording" ? "录音正常，文字稍后补齐" : "录音已暂停，文字稍后补齐"}；可手动重新开启实时转写。</p> : null}
       {liveSession?.recognitionReconnecting ? <p role="status" className="text-ui text-text-muted">转写连接中断，正在重连。{liveSession.recognitionError} {liveSession.phase === "recording" ? "双轨原音继续保存。" : liveSession.phase === "paused" ? "录音已暂停。" : "录音已停止，原音待保存。"}</p> : liveSession?.recognitionError ? <p role="alert" className="text-ui text-danger">转写已中断。{liveSession.recognitionError} {liveSession.phase === "recording" ? "双轨原音继续保存。" : liveSession.phase === "paused" ? "录音已暂停。" : "录音已停止，原音待保存。"}</p> : null}
-      {settings.speechProfile ? (
+      {settings.speechProfile?.kind === "sense_voice_onnx" ? <p className="text-ui text-text-muted">本地识别在语段确认后显示字幕。</p> : null}
+      {settings.speechProfile?.kind === "paraformer" ? (
         <label className="flex items-center gap-2 text-body text-text">
           <input type="checkbox" checked={settings.livePreviewEnabled}
             onChange={(event) => setSettings((current) => ({ ...current, livePreviewEnabled: event.target.checked }))} />
-          实时临时字幕预览{settings.speechProfile.kind === "sense_voice_onnx" ? "（增加本地模型推理开销）" : ""}
+          实时临时字幕预览
         </label>
       ) : null}
 

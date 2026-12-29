@@ -80,41 +80,7 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
         }
         let first = first as u64;
         let last = last as u64;
-        let mut file = std::fs::File::open(&chunk.path)?;
-        let mut header = [0; 44];
-        file.read_exact(&mut header)?;
-        if &header[..4] != b"RIFF"
-            || &header[8..16] != b"WAVEfmt "
-            || header[20..22] != 3_u16.to_le_bytes()
-            || header[22..24] != chunk.channels.to_le_bytes()
-            || header[24..28] != chunk.sample_rate.to_le_bytes()
-            || &header[36..40] != b"data"
-        {
-            return Err(anyhow!("unsupported saved WAV"));
-        }
-        let stride = u64::from(chunk.channels) * 4;
-        let data_size = chunk
-            .sample_count
-            .checked_mul(stride)
-            .ok_or_else(|| anyhow!("saved WAV size overflow"))?;
-        if file.metadata()?.len() != 44 + data_size
-            || u64::from(u32::from_le_bytes(header[40..44].try_into().unwrap())) != data_size
-        {
-            return Err(anyhow!("saved WAV length does not match manifest"));
-        }
-        file.seek(SeekFrom::Start(44 + (first - chunk.start_sample) * stride))?;
-        let mut bytes = vec![0; ((last - first) * stride) as usize];
-        file.read_exact(&mut bytes)?;
-        let mono: Vec<f32> = bytes
-            .chunks_exact(stride as usize)
-            .map(|frame| {
-                frame
-                    .chunks_exact(4)
-                    .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
-                    .sum::<f32>()
-                    / f32::from(chunk.channels)
-            })
-            .collect();
+        let mono = read_saved_mono(chunk, first, last)?;
         for (index, output) in mixed.iter_mut().enumerate() {
             let position = (output_start + index as u128) * rate;
             let first_position = u128::from(first) * 16_000;
@@ -139,6 +105,55 @@ pub(crate) fn read_mix(chunks: &[SavedChunk], start_ms: u64, end_ms: u64) -> Res
         *value = value.clamp(-1.0, 1.0);
     }
     Ok(mixed)
+}
+
+mod local_resampling;
+
+pub(crate) fn read_local_mix(
+    chunks: &[SavedChunk],
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<Vec<f32>> {
+    local_resampling::read(chunks, start_ms, end_ms)
+}
+
+fn read_saved_mono(chunk: &SavedChunk, first: u64, last: u64) -> Result<Vec<f32>> {
+    let mut file = std::fs::File::open(&chunk.path)?;
+    let mut header = [0; 44];
+    file.read_exact(&mut header)?;
+    if &header[..4] != b"RIFF"
+        || &header[8..16] != b"WAVEfmt "
+        || header[20..22] != 3_u16.to_le_bytes()
+        || header[22..24] != chunk.channels.to_le_bytes()
+        || header[24..28] != chunk.sample_rate.to_le_bytes()
+        || &header[36..40] != b"data"
+    {
+        return Err(anyhow!("unsupported saved WAV"));
+    }
+    let stride = u64::from(chunk.channels) * 4;
+    let data_size = chunk
+        .sample_count
+        .checked_mul(stride)
+        .ok_or_else(|| anyhow!("saved WAV size overflow"))?;
+    if file.metadata()?.len() != 44 + data_size
+        || u64::from(u32::from_le_bytes(header[40..44].try_into().unwrap())) != data_size
+    {
+        return Err(anyhow!("saved WAV length does not match manifest"));
+    }
+    file.seek(SeekFrom::Start(44 + (first - chunk.start_sample) * stride))?;
+    let mut bytes = vec![0; ((last - first) * stride) as usize];
+    file.read_exact(&mut bytes)?;
+    let mono: Vec<f32> = bytes
+        .chunks_exact(stride as usize)
+        .map(|frame| {
+            frame
+                .chunks_exact(4)
+                .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
+                .sum::<f32>()
+                / f32::from(chunk.channels)
+        })
+        .collect();
+    Ok(mono)
 }
 
 pub(crate) fn managed_path(root: &Path, relative: &str) -> Result<std::path::PathBuf> {
@@ -281,13 +296,56 @@ fn replay(workspace: &WorkspaceRuntime, gap: &CloudGap) -> Result<Option<ReplayB
     })
 }
 
-/// Retain the worker and its result receiver until native inference returns.
-/// A timeout invalidates its result, but cannot free its lease for overlapping retry.
+/// The native detector is not serializable. Re-read just the unconfirmed
+/// suffix of the durable WAV, never an already-decoded utterance.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalReplayState {
     pub scan_ms: u64,
-    segmenter: super::recognition::UtteranceSegmenter,
+    segmenter: ResumePoint,
     assembler: super::transcript_assembly::SentenceAssembler,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum ResumePoint {
+    Silero {
+        resume_ms: u64,
+    },
+    // Pre-upgrade checkpoints held the FSMN segmenter's PCM inline. The same
+    // samples remain in the WAV. Keep its pending text and recover by position.
+    Fsmn {
+        expected_sample: u64,
+        active: Option<LegacySpeech>,
+    },
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LegacySpeech {
+    start_sample: u64,
+}
+
+impl LocalReplayState {
+    fn resume_ms(&self, cursor_ms: u64, gap_start_ms: u64) -> Result<u64> {
+        let resume = match &self.segmenter {
+            ResumePoint::Silero { resume_ms } => *resume_ms,
+            ResumePoint::Fsmn {
+                expected_sample,
+                active,
+            } if *expected_sample == self.scan_ms * 16 => active
+                .as_ref()
+                .map_or(self.scan_ms, |speech| speech.start_sample / 16),
+            _ => return Err(anyhow!("invalid legacy VAD checkpoint")),
+        };
+        if resume < cursor_ms
+            || resume > self.scan_ms
+            || self.scan_ms - resume > 14_000
+            || !self
+                .assembler
+                .checkpoint_valid(gap_start_ms * 16, self.scan_ms * 16)
+        {
+            return Err(anyhow!("invalid bounded local replay checkpoint"));
+        }
+        Ok(resume)
+    }
 }
 
 pub(crate) struct ReplayBatch {
@@ -315,10 +373,7 @@ pub(crate) fn replay_local_with(
     cache: &Path,
     interrupt: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<ReplayBatch>> {
-    use super::{
-        recognition::{SegmenterConfig, UtteranceSegmenter, VadFrame},
-        transcript_assembly::SentenceAssembler,
-    };
+    use super::{recognition::LocalSegmenter, transcript_assembly::SentenceAssembler};
     if interrupt.load(Ordering::Acquire) {
         return Ok(None);
     }
@@ -331,8 +386,9 @@ pub(crate) fn replay_local_with(
         }
         None => LocalReplayState {
             scan_ms: gap.cursor_ms,
-            segmenter: UtteranceSegmenter::new(16_000, SegmenterConfig::default())
-                .map_err(|error| anyhow!("invalid replay segmenter: {error:?}"))?,
+            segmenter: ResumePoint::Silero {
+                resume_ms: gap.cursor_ms,
+            },
             assembler: SentenceAssembler::new(),
         },
     };
@@ -342,38 +398,15 @@ pub(crate) fn replay_local_with(
     if state.scan_ms < gap.cursor_ms || state.scan_ms >= limit {
         return Err(anyhow!("invalid local scan checkpoint"));
     }
-    if gap.local_state.is_some()
-        && (!state
-            .segmenter
-            .checkpoint_valid(gap.start_ms * 16, state.scan_ms * 16)
-            || !state
-                .assembler
-                .checkpoint_valid(gap.start_ms * 16, state.scan_ms * 16))
-    {
-        return Err(anyhow!("invalid bounded local replay checkpoint"));
-    }
-    let scan_start = state.scan_ms;
+    let scan_start = state.resume_ms(gap.cursor_ms, gap.start_ms)?;
     let end = limit.min(scan_start + 30_000);
     let offset = gap.epoch_offset_ms;
-    let mut vad = super::fsmn::FsmnSpeechDetector::new()?;
-    // Every durable block uses the same bounded VAD warmup, including without
-    // restart. The fixed-window detector never requires prefix ASR inference.
-    let warm_start = scan_start.saturating_sub(1080).max(gap.start_ms);
-    if warm_start < scan_start {
-        let warm = read_mix(
-            chunks,
-            warm_start.saturating_sub(offset),
-            scan_start.saturating_sub(offset),
-        )?;
-        for frame in warm.chunks_exact(480) {
-            vad.is_speech(frame)?;
-        }
-    }
-    let samples = read_mix(
+    let samples = read_local_mix(
         chunks,
         scan_start.saturating_sub(offset),
         end.saturating_sub(offset),
     )?;
+    let mut vad = LocalSegmenter::new()?;
     let worker = super::local_asr::LocalAsrWorker::start(cache)?;
     if interrupt.load(Ordering::Acquire) {
         return Ok(None);
@@ -384,18 +417,7 @@ pub(crate) fn replay_local_with(
             return Ok(None);
         }
         let start_sample = scan_start * 16 + (index * 480) as u64;
-        let mut padded = [0.0; 480];
-        padded[..frame.len()].copy_from_slice(frame);
-        let speech = vad.is_speech(&padded)?;
-        let segments = state
-            .segmenter
-            .push(VadFrame {
-                start_sample,
-                samples: frame,
-                speech,
-            })
-            .map_err(|error| anyhow!("replay segmentation: {error:?}"))?;
-        for segment in segments {
+        if let Some(segment) = vad.push(start_sample, frame)? {
             let result = infer_retained(&worker, segment, interrupt)?;
             if interrupt.load(Ordering::Acquire) {
                 return Ok(None);
@@ -404,8 +426,14 @@ pub(crate) fn replay_local_with(
         }
     }
     state.scan_ms = end;
+    let resume_ms = if end == limit {
+        end
+    } else {
+        vad.resume_at() / 16
+    };
+    state.segmenter = ResumePoint::Silero { resume_ms };
     if end == limit {
-        if let Some(segment) = state.segmenter.flush() {
+        if let Some(segment) = vad.flush()? {
             completed.extend(
                 state
                     .assembler
@@ -420,15 +448,12 @@ pub(crate) fn replay_local_with(
         return Ok(None);
     }
     let frontier = state
-        .segmenter
+        .assembler
         .pending_start()
-        .into_iter()
-        .chain(state.assembler.pending_start())
-        .min()
         .map(|sample| sample / 16)
-        .unwrap_or(end)
-        .max(gap.cursor_ms)
-        .min(end);
+        .unwrap_or(resume_ms)
+        .min(resume_ms)
+        .max(gap.cursor_ms);
     let results = completed
         .into_iter()
         .filter(|r| !r.text.trim().is_empty())
@@ -581,64 +606,38 @@ mod tests {
 
     #[test]
     fn checkpoint_preserves_forced_segment_overlap_and_sentence_assembly() {
-        fn run(restart: bool) -> Vec<(u64, u64, String)> {
-            use super::super::{
-                local_asr::LocalAsrResult,
-                recognition::{SegmenterConfig, UtteranceSegmenter, VadFrame},
-                transcript_assembly::SentenceAssembler,
-            };
-            let mut state = LocalReplayState {
-                scan_ms: 0,
-                segmenter: UtteranceSegmenter::new(16_000, SegmenterConfig::default()).unwrap(),
-                assembler: SentenceAssembler::new(),
-            };
-            let mut output = Vec::new();
-            for index in 0..1500 {
-                let segments = state
-                    .segmenter
-                    .push(VadFrame {
-                        start_sample: index * 480,
-                        samples: &[0.2; 480],
-                        speech: index < 1200,
-                    })
-                    .unwrap();
-                for segment in segments {
-                    output.extend(state.assembler.push(LocalAsrResult {
-                        start_sample: segment.start_sample,
-                        end_sample: segment.end_sample(),
-                        text: format!("continued phrase {}", segment.start_sample),
-                        forced_split: segment.forced_split,
-                    }));
-                }
-                if index == 999 {
-                    state.scan_ms = 30_000;
-                    assert!(state.segmenter.checkpoint_valid(0, 480_000));
-                    assert!(state.assembler.checkpoint_valid(0, 480_000));
-                    if restart {
-                        state =
-                            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
-                    }
-                }
-            }
-            if let Some(segment) = state.segmenter.flush() {
-                output.extend(state.assembler.push(LocalAsrResult {
-                    start_sample: segment.start_sample,
-                    end_sample: segment.end_sample(),
-                    text: "last phrase".into(),
-                    forced_split: segment.forced_split,
-                }));
-            }
-            if let Some(tail) = state.assembler.finish() {
-                output.push(tail);
-            }
-            output
-                .into_iter()
-                .map(|r| (r.start_sample, r.end_sample, r.text))
-                .collect()
-        }
-        let full = run(false);
-        assert!(!full.is_empty());
-        assert_eq!(full, run(true));
+        use super::super::{local_asr::LocalAsrResult, transcript_assembly::SentenceAssembler};
+        let mut assembler = SentenceAssembler::new();
+        assert!(assembler
+            .push(LocalAsrResult {
+                start_sample: 320000,
+                end_sample: 448000,
+                text: "请检查录音".into(),
+                forced_split: true
+            })
+            .is_empty());
+        let state = LocalReplayState {
+            scan_ms: 30_000,
+            segmenter: ResumePoint::Silero { resume_ms: 27_650 },
+            assembler,
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let mut restored = serde_json::from_str::<LocalReplayState>(&json).unwrap();
+        assert_eq!(restored.resume_ms(20_000, 0).unwrap(), 27_650);
+        assert!(restored.resume_ms(28_000, 0).is_err());
+        let results = restored.assembler.push(LocalAsrResult {
+            start_sample: 442400,
+            end_sample: 512000,
+            text: "录音是否完整。".into(),
+            forced_split: false,
+        });
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].text, "请检查录音是否完整。");
+        let mut legacy = serde_json::from_str::<serde_json::Value>(&json).unwrap();
+        legacy["segmenter"] = serde_json::json!({"expected_sample":480000,"active":{"start_sample":442400,"samples":[0.1]}});
+        let restored = serde_json::from_value::<LocalReplayState>(legacy).unwrap();
+        assert_eq!(restored.resume_ms(20_000, 0).unwrap(), 27_650);
+        assert_eq!(restored.assembler.pending_start(), Some(320000));
     }
 
     fn write_replay_fixture(

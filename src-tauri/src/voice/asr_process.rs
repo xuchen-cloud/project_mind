@@ -26,6 +26,10 @@ pub(crate) struct Process {
 
 impl Process {
     pub(crate) async fn start(cache: &Path) -> Result<Self> {
+        Self::launch(&serde_json::to_vec(cache)?).await
+    }
+
+    async fn launch(request: &[u8]) -> Result<Self> {
         #[cfg(test)]
         let executable = std::env::var_os("PROJECT_MIND_TEST_ASR_HELPER_BIN")
             .map(std::path::PathBuf::from)
@@ -34,10 +38,33 @@ impl Process {
         let executable = std::env::current_exe()?;
         let mut command = Command::new(executable);
         command.arg(FLAG);
-        let request = serde_json::to_vec(cache)?;
         let mut process = Self::spawn(&mut command)?;
-        process.exchange(&request, DEADLINE).await?;
+        process.exchange(request, DEADLINE).await?;
         Ok(process)
+    }
+
+    pub(super) async fn start_vad() -> Result<Self> {
+        #[cfg(not(test))]
+        return Self::launch(b"silero").await;
+        #[cfg(test)]
+        {
+            let mut child = tests::fixture("silero").await;
+            child.exchange(b"silero", DEADLINE).await?;
+            Ok(child)
+        }
+    }
+
+    pub(super) async fn detect(
+        &mut self,
+        samples: &[f32],
+    ) -> Result<super::recognition::Detection> {
+        let request = if samples.is_empty() {
+            vec![0] // EOF
+        } else {
+            samples.iter().flat_map(|v| v.to_le_bytes()).collect()
+        };
+        let response = self.exchange(&request, Duration::from_secs(3)).await?;
+        Ok(serde_json::from_slice(&response)?)
     }
 
     fn spawn(command: &mut Command) -> Result<Self> {
@@ -230,9 +257,22 @@ fn read_requests() -> Result<std::sync::mpsc::Receiver<Vec<u8>>> {
 
 fn execute() -> Result<()> {
     let receiver = read_requests()?;
-    let cache: std::path::PathBuf = serde_json::from_slice(&receiver.recv()?)?;
+    let request = receiver.recv()?;
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
+    if request == b"silero" {
+        let mut vad = match super::recognition::Silero::new() {
+            Ok(vad) => vad,
+            Err(error) => return respond(&mut output, Err(error)),
+        };
+        respond(&mut output, Ok(Vec::new()))?;
+        while let Ok(bytes) = receiver.recv() {
+            let result = vad.detect(&bytes).and_then(|d| Ok(serde_json::to_vec(&d)?));
+            respond(&mut output, result)?;
+        }
+        return Ok(());
+    }
+    let cache: std::path::PathBuf = serde_json::from_slice(&request)?;
     let recognizer = (|| {
         if !super::model_package::status(&cache).ready {
             bail!("SenseVoice model package is not verified");
@@ -288,6 +328,11 @@ mod tests {
         let mut output = stdout.lock();
         output.write_all(b"ASR_READY\n").unwrap();
         output.flush().unwrap();
+        if mode == "silero" {
+            drop(output);
+            execute().unwrap();
+            std::process::exit(0);
+        }
         if mode == "parent-loss" {
             let requests = read_requests().unwrap();
             requests.recv().unwrap();
@@ -315,7 +360,7 @@ mod tests {
         std::process::exit(0);
     }
 
-    async fn fixture(mode: &str) -> Process {
+    pub(super) async fn fixture(mode: &str) -> Process {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args([

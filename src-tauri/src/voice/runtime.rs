@@ -45,7 +45,6 @@ struct ActiveSession {
 
 enum PreparedRecognition {
     Local {
-        preview_enabled: bool,
         live_enabled: bool,
     },
     Paraformer {
@@ -231,8 +230,7 @@ impl VoiceRuntime {
             if let Some(recognition) = active.run.as_ref().and_then(|run| run.recognition.as_ref())
             {
                 match recognition {
-                    ActiveRecognition::Unavailable(_) => {}
-                    ActiveRecognition::Local(handle) => handle.set_preview_enabled(enabled),
+                    ActiveRecognition::Unavailable(_) | ActiveRecognition::Local(_) => {}
                     ActiveRecognition::Paraformer(handle) => handle.set_preview_enabled(enabled),
                 }
             }
@@ -794,7 +792,6 @@ fn prepare_recognition(db: &Database) -> Result<Option<PreparedRecognition>> {
     let settings = db.voice_settings_get()?;
     match settings.speech_profile {
         Some(SpeechProfile::SenseVoiceOnnx { .. }) => Ok(Some(PreparedRecognition::Local {
-            preview_enabled: settings.live_preview_enabled,
             live_enabled: settings.live_transcription_enabled
                 && !db.voice_live_transcription_suppressed()?,
         })),
@@ -1034,15 +1031,11 @@ fn build_capture_run(
                 .recognition_system
                 .ok_or_else(|| anyhow!("missing recognition system audio"))?;
             match prepared {
-                PreparedRecognition::Local {
-                    preview_enabled,
-                    live_enabled,
-                } => LiveLocalHandle::spawn_loading(
+                PreparedRecognition::Local { live_enabled } => LiveLocalHandle::spawn_loading(
                     || LocalAsrWorker::start(&crate::default_app_data_dir()?),
                     microphone,
                     system,
                     epoch_offset_ms,
-                    preview_enabled,
                     live_enabled,
                 )
                 .map(ActiveRecognition::Local),
@@ -1568,7 +1561,6 @@ mod tests {
                     queue().1,
                     queue().1,
                     0,
-                    true,
                     true,
                 )
                 .unwrap();

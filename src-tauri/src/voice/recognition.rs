@@ -1,8 +1,8 @@
-//! Recognition pipeline boundaries — VR-08, VR-09, VR-10.
-//!
-//! The segmenter consumes decisions from a real VAD adapter. It never guesses
-//! speech from amplitude and never changes the original source tracks.
-
+//! Local SenseVoice uses sherpa-onnx endpointing. Only the helper loads Silero.
+//! The parent retains original PCM for padding and durable recovery positions.
+use super::asr_process::Process;
+use anyhow::{anyhow, ensure, Result};
+use sherpa_onnx::{VadModelConfig, VoiceActivityDetector};
 use std::collections::VecDeque;
 
 #[derive(Debug)]
@@ -13,35 +13,6 @@ pub struct TranscriptSegment {
     pub text: String,
     pub language: Option<String>,
 }
-
-/// A real VAD model's decision over contiguous mono PCM.
-pub struct VadFrame<'a> {
-    pub start_sample: u64,
-    pub samples: &'a [f32],
-    pub speech: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct SegmenterConfig {
-    pub pre_roll_ms: u32,
-    pub tail_ms: u32,
-    pub min_speech_ms: u32,
-    pub max_segment_ms: u32,
-    pub overlap_ms: u32,
-}
-
-impl Default for SegmenterConfig {
-    fn default() -> Self {
-        Self {
-            pre_roll_ms: 250,
-            tail_ms: 450,
-            min_speech_ms: 100,
-            max_segment_ms: 10_000,
-            overlap_ms: 350,
-        }
-    }
-}
-
 #[derive(Debug, PartialEq)]
 pub struct UtteranceSegment {
     pub start_sample: u64,
@@ -55,336 +26,320 @@ impl UtteranceSegment {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum SegmenterError {
-    InvalidConfig,
-    EmptyFrame,
-    DiscontinuousFrame,
-    OversizedFrame,
-    PositionOverflow,
-}
+const MODEL: &[u8] = include_bytes!("../../resources/silero/silero_vad.onnx");
+const RATE: u64 = 16_000;
+const MAX_CONTINUOUS: u64 = RATE * 12;
+const LOOKBACK: u64 = RATE * 8 / 10;
+const PADDING: u64 = RATE / 4;
+const OVERLAP: u64 = RATE * 350 / 1000;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct ActiveUtterance {
-    start_sample: u64,
-    samples: Vec<f32>,
-    speech_samples: usize,
-    trailing_silence: usize,
+pub(super) struct Detection {
+    active: bool,
+    // Relative to the first input sample of this detector.
+    segment: Option<(u64, u64)>,
+    forced: bool,
 }
 
-/// Frame-aligned segmentation. Create a fresh instance for every capture epoch.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct UtteranceSegmenter {
-    pre_roll_samples: usize,
-    tail_samples: usize,
-    min_speech_samples: usize,
-    max_samples: usize,
-    overlap_samples: usize,
-    preview_delta_samples: usize,
-    preview_max_samples: usize,
-    expected_sample: Option<u64>,
-    pre_roll: VecDeque<f32>,
-    active: Option<ActiveUtterance>,
+pub(super) struct Silero {
+    detector: VoiceActivityDetector,
+    seen: u64,
+    active_since: Option<u64>,
 }
 
-impl UtteranceSegmenter {
-    pub(crate) fn checkpoint_valid(&self, start: u64, end: u64) -> bool {
-        self.max_samples == 160_000
-            && self.pre_roll.len() <= 4_000
-            && self.expected_sample == Some(end)
-            && self.active.as_ref().is_none_or(|active| {
-                active.start_sample >= start
-                    && active.samples.len() <= self.max_samples
-                    && active.start_sample + active.samples.len() as u64 == end
-            })
-    }
-
-    pub(crate) fn pending_start(&self) -> Option<u64> {
-        self.active.as_ref().map(|active| active.start_sample)
-    }
-
-    pub fn new(sample_rate: u32, config: SegmenterConfig) -> Result<Self, SegmenterError> {
-        let samples = |ms: u32| (u64::from(sample_rate) * u64::from(ms) / 1_000) as usize;
-        let max_samples = samples(config.max_segment_ms);
-        let pre_roll_samples = samples(config.pre_roll_ms);
-        let overlap_samples = samples(config.overlap_ms);
-        if sample_rate == 0
-            || max_samples == 0
-            || samples(config.tail_ms) == 0
-            || samples(config.min_speech_ms) == 0
-            || pre_roll_samples + overlap_samples >= max_samples
-        {
-            return Err(SegmenterError::InvalidConfig);
-        }
-        Ok(Self {
-            pre_roll_samples,
-            tail_samples: samples(config.tail_ms),
-            min_speech_samples: samples(config.min_speech_ms),
-            max_samples,
-            overlap_samples,
-            preview_delta_samples: samples(2_000),
-            preview_max_samples: samples(4_000),
-            expected_sample: None,
-            pre_roll: VecDeque::with_capacity(pre_roll_samples),
-            active: None,
-        })
-    }
-
-    /// Returns completed segments when an endpoint or safe maximum is reached.
-    pub fn push(&mut self, frame: VadFrame<'_>) -> Result<Vec<UtteranceSegment>, SegmenterError> {
-        if frame.samples.is_empty() {
-            return Err(SegmenterError::EmptyFrame);
-        }
-        if frame.samples.len() > self.max_samples - self.pre_roll_samples {
-            return Err(SegmenterError::OversizedFrame);
-        }
-        if self
-            .expected_sample
-            .is_some_and(|next| next != frame.start_sample)
-        {
-            return Err(SegmenterError::DiscontinuousFrame);
-        }
-        self.expected_sample = Some(
-            frame
-                .start_sample
-                .checked_add(frame.samples.len() as u64)
-                .ok_or(SegmenterError::PositionOverflow)?,
+impl Silero {
+    pub(super) fn new() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("silero_vad.onnx");
+        std::fs::write(&path, MODEL)?;
+        let mut config = VadModelConfig::default();
+        config.sample_rate = RATE as i32;
+        config.num_threads = 1;
+        config.silero_vad.model = Some(
+            path.to_str()
+                .ok_or_else(|| anyhow!("invalid Silero path"))?
+                .into(),
         );
+        config.silero_vad.threshold = 0.5;
+        config.silero_vad.min_silence_duration = 0.8;
+        config.silero_vad.min_speech_duration = 0.25;
+        config.silero_vad.window_size = 512;
+        config.silero_vad.max_speech_duration = 10.;
+        let detector = VoiceActivityDetector::create(&config, 20.)
+            .ok_or_else(|| anyhow!("Silero VAD failed to load"))?;
+        Ok(Self {
+            detector,
+            seen: 0,
+            active_since: None,
+        })
+    }
 
-        if self.active.is_none() {
-            if !frame.speech {
-                self.retain_pre_roll(frame.samples);
-                return Ok(Vec::new());
-            }
-            let start_sample = frame.start_sample - self.pre_roll.len() as u64;
-            self.active = Some(ActiveUtterance {
-                start_sample,
-                samples: self.pre_roll.drain(..).collect(),
-                speech_samples: 0,
-                trailing_silence: 0,
-            });
-        }
-
-        let mut completed = Vec::new();
-        let active = self.active.as_ref().expect("started above");
-        if active.samples.len() + frame.samples.len() > self.max_samples {
-            let overlap = active.samples.len().min(self.overlap_samples);
-            let continuation = active.samples[active.samples.len() - overlap..].to_vec();
-            let old = self.active.take().expect("active segment");
-            let trailing_silence = old.trailing_silence.min(overlap);
-            if let Some(segment) = Self::finish(old, self.min_speech_samples, true) {
-                completed.push(segment);
-            }
-            self.active = Some(ActiveUtterance {
-                start_sample: frame.start_sample - overlap as u64,
-                samples: continuation,
-                speech_samples: overlap - trailing_silence,
-                trailing_silence,
-            });
-        }
-        let active = self.active.as_mut().expect("active segment");
-        active.samples.extend_from_slice(frame.samples);
-        if frame.speech {
-            active.speech_samples += frame.samples.len();
-            active.trailing_silence = 0;
-        } else {
-            active.trailing_silence += frame.samples.len();
-            if active.trailing_silence >= self.tail_samples {
-                let old = self.active.take().expect("active segment");
-                self.retain_pre_roll(frame.samples);
-                if let Some(segment) = Self::finish(old, self.min_speech_samples, false) {
-                    completed.push(segment);
+    pub(super) fn detect(&mut self, bytes: &[u8]) -> Result<Detection> {
+        let eof = bytes == [0];
+        let mut forced = false;
+        if eof {
+            // Let the normal 800 ms endpoint settle at stop, just as it would
+            // between sentences. Only the detector sees zero extension. The
+            // emitted interval is clipped to actual input below.
+            for _ in 0..28 {
+                self.detector.accept_waveform(&[0.; 512]);
+                if !self.detector.is_empty() {
+                    break;
                 }
-                return Ok(completed);
+            }
+            self.detector.flush();
+        } else {
+            ensure!(
+                !bytes.is_empty() && bytes.len() <= 480 * 4 && bytes.len() % 4 == 0,
+                "invalid Silero frame"
+            );
+            let pcm = bytes
+                .chunks_exact(4)
+                .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
+                .collect::<Vec<_>>();
+            ensure!(pcm.iter().all(|v| v.is_finite()), "non-finite Silero input");
+            self.seen += pcm.len() as u64;
+            self.detector.accept_waveform(&pcm);
+            if self.detector.detected() {
+                let start = *self.active_since.get_or_insert(self.seen);
+                // sherpa's max_speech_duration changes thresholds, not a hard cap.
+                if self.seen - start >= MAX_CONTINUOUS {
+                    self.detector.flush();
+                    forced = true;
+                }
             }
         }
-        Ok(completed)
-    }
-
-    /// Pause/end drains speech; pure silence cannot create a Transcript.
-    pub fn flush(&mut self) -> Option<UtteranceSegment> {
-        self.pre_roll.clear();
-        self.expected_sample = None;
-        self.active
-            .take()
-            .and_then(|active| Self::finish(active, self.min_speech_samples, false))
-    }
-
-    /// A bounded copy for provisional captions. It never consumes the active
-    /// utterance or changes what will later be committed as a final segment.
-    pub fn preview(&self) -> Option<UtteranceSegment> {
-        self.active.as_ref().and_then(|active| {
-            (active.speech_samples >= self.min_speech_samples).then(|| UtteranceSegment {
-                start_sample: active.start_sample,
-                samples: active.samples.clone(),
-                forced_split: false,
-            })
-        })
-    }
-
-    /// Provisional recognition since the last preview's audio watermark.
-    pub fn preview_since(&self, last_end: Option<u64>) -> Option<UtteranceSegment> {
-        let active = self.active.as_ref()?;
-        if active.speech_samples < self.min_speech_samples {
-            return None;
+        let active = self.detector.detected();
+        if !active {
+            self.active_since = None;
         }
-        let end = active.start_sample + (active.samples.len() - active.trailing_silence) as u64;
-        let previous = last_end
-            .unwrap_or(active.start_sample)
-            .max(active.start_sample);
-        if end.saturating_sub(previous) < self.preview_delta_samples as u64 {
-            return None;
-        }
-        let start = previous
-            .saturating_sub(self.overlap_samples as u64)
-            .max(active.start_sample)
-            .max(end.saturating_sub(self.preview_max_samples as u64));
-        Some(UtteranceSegment {
-            start_sample: start,
-            samples: active.samples
-                [(start - active.start_sample) as usize..(end - active.start_sample) as usize]
-                .to_vec(),
-            forced_split: false,
-        })
-    }
-
-    fn retain_pre_roll(&mut self, samples: &[f32]) {
-        self.pre_roll.extend(samples.iter().copied());
-        while self.pre_roll.len() > self.pre_roll_samples {
-            self.pre_roll.pop_front();
-        }
-    }
-
-    fn finish(
-        active: ActiveUtterance,
-        min_speech_samples: usize,
-        forced_split: bool,
-    ) -> Option<UtteranceSegment> {
-        (active.speech_samples >= min_speech_samples).then_some(UtteranceSegment {
-            start_sample: active.start_sample,
-            samples: active.samples,
-            forced_split,
+        let segment = if !self.detector.is_empty() {
+            let speech = self
+                .detector
+                .front()
+                .ok_or_else(|| anyhow!("missing Silero segment"))?;
+            let start = u64::try_from(speech.start())?;
+            let end = if forced {
+                self.seen
+            } else {
+                (start + speech.samples().len() as u64).min(self.seen)
+            };
+            self.detector.pop();
+            if forced {
+                // Flush alone leaves Silero triggered. A short pause immediately
+                // after the cut could then produce an end before the new start.
+                self.detector.reset();
+                self.seen = 0;
+            }
+            ensure!(
+                self.detector.is_empty() && end > start,
+                "invalid Silero boundary"
+            );
+            Some((start, end))
+        } else {
+            None
+        };
+        Ok(Detection {
+            active,
+            segment,
+            forced,
         })
     }
 }
 
+pub(crate) struct LocalSegmenter {
+    process: Process,
+    runtime: tokio::runtime::Runtime,
+    origin: Option<u64>,
+    end: u64,
+    buffered: VecDeque<f32>,
+    continuation: Option<u64>,
+}
+
+impl LocalSegmenter {
+    pub fn new() -> Result<Self> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let process = runtime.block_on(Process::start_vad())?;
+        Ok(Self {
+            process,
+            runtime,
+            origin: None,
+            end: 0,
+            buffered: VecDeque::new(),
+            continuation: None,
+        })
+    }
+
+    // Audio before this position has either been emitted or confirmed silent.
+    pub fn resume_at(&self) -> u64 {
+        self.end - self.buffered.len() as u64
+    }
+
+    pub fn push(&mut self, start: u64, pcm: &[f32]) -> Result<Option<UtteranceSegment>> {
+        ensure!(
+            !pcm.is_empty() && pcm.len() <= 480,
+            "invalid local ASR frame"
+        );
+        if self.origin.is_none() {
+            self.origin = Some(start);
+            self.end = start;
+        }
+        ensure!(self.end == start, "discontinuous local ASR audio");
+        self.end = start
+            .checked_add(pcm.len() as u64)
+            .ok_or_else(|| anyhow!("ASR position overflow"))?;
+        self.buffered.extend(pcm);
+        self.update(pcm)
+    }
+
+    pub fn flush(&mut self) -> Result<Option<UtteranceSegment>> {
+        if self.origin.is_none() {
+            return Ok(None);
+        }
+        self.update(&[])
+    }
+
+    fn update(&mut self, pcm: &[f32]) -> Result<Option<UtteranceSegment>> {
+        let detection = self.runtime.block_on(self.process.detect(pcm))?;
+        let base = self.resume_at();
+        if let Some((start, end)) = detection.segment {
+            let origin = self.origin.unwrap();
+            let start = origin
+                .checked_add(start)
+                .ok_or_else(|| anyhow!("Silero start overflow"))?;
+            let end = origin
+                .checked_add(end)
+                .ok_or_else(|| anyhow!("Silero end overflow"))?;
+            ensure!(
+                start < end && end <= self.end && end > base,
+                "invalid Silero range"
+            );
+            let start = if self
+                .continuation
+                .take()
+                .is_some_and(|cut| start <= cut + PADDING)
+            {
+                base
+            } else {
+                start.saturating_sub(PADDING).max(base)
+            };
+            let end = if detection.forced {
+                end
+            } else {
+                (end + PADDING).min(self.end)
+            };
+            let samples = self
+                .buffered
+                .range((start - base) as usize..(end - base) as usize)
+                .copied()
+                .collect();
+            let keep = if detection.forced {
+                self.origin = Some(end);
+                self.continuation = Some(end);
+                end.saturating_sub(OVERLAP).max(base)
+            } else {
+                end
+            };
+            self.buffered.drain(..(keep - base) as usize);
+            return Ok(Some(UtteranceSegment {
+                start_sample: start,
+                samples,
+                forced_split: detection.forced,
+            }));
+        }
+        if !detection.active && self.buffered.len() > LOOKBACK as usize {
+            self.buffered
+                .drain(..self.buffered.len() - LOOKBACK as usize);
+        }
+        ensure!(
+            self.buffered.len() <= (MAX_CONTINUOUS + 2 * RATE) as usize,
+            "local VAD exceeded audio budget"
+        );
+        Ok(None)
+    }
+}
+
+impl Drop for LocalSegmenter {
+    fn drop(&mut self) {
+        if let Err(error) = self.runtime.block_on(self.process.stop()) {
+            eprintln!("Silero helper cleanup: {error:#}");
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn silence_does_not_advance_past_unconfirmed_audio_or_emit_text() {
+        let mut vad = LocalSegmenter::new().unwrap();
+        for i in 0..100 {
+            assert!(vad.push(32000 + i * 480, &[0.; 480]).unwrap().is_none());
+        }
+        assert!(vad.resume_at() > 32000 && vad.resume_at() < 80000);
+        assert!(vad.push(80001, &[0.; 480]).is_err());
+        assert!(vad.flush().unwrap().is_none());
+    }
 
     #[test]
-    fn preview_audio_advances_without_replaying_the_whole_utterance() {
-        let mut segmenter = UtteranceSegmenter::new(1_000, SegmenterConfig::default()).unwrap();
-        let mut watermark = None;
-        let mut recognized = 0;
-        for at in (0..8_000).step_by(100) {
-            segmenter
-                .push(VadFrame {
-                    start_sample: at,
-                    samples: &[0.5; 100],
-                    speech: true,
-                })
-                .unwrap();
-            if (at + 100) % 2_000 == 0 {
-                let preview = segmenter.preview_since(watermark).unwrap();
-                recognized += preview.samples.len();
-                watermark = Some(preview.end_sample());
+    #[ignore = "requires official test_wavs/zh.wav under PROJECT_MIND_TEST_MODEL_DIR"]
+    fn official_pause_boundaries_continuous_speech_and_stop_tail() {
+        fn segment(pcm: &[f32]) -> Vec<UtteranceSegment> {
+            let mut vad = LocalSegmenter::new().unwrap();
+            let mut result = Vec::new();
+            for (index, frame) in pcm.chunks(480).enumerate() {
+                result.extend(vad.push(index as u64 * 480, frame).unwrap());
             }
+            result.extend(vad.flush().unwrap());
+            result
         }
-        assert!(
-            recognized <= 9_050,
-            "8 seconds plus three 350ms overlaps: {recognized}"
-        );
-        assert!(
-            segmenter.preview_since(watermark).is_none(),
-            "unchanged audio must never run inference again"
-        );
-        // A short silence tail is not another two seconds of new speech.
-        segmenter
-            .push(VadFrame {
-                start_sample: 8_000,
-                samples: &[0.0; 100],
-                speech: false,
-            })
-            .unwrap();
-        assert!(segmenter.preview_since(watermark).is_none());
-    }
-
-    fn config() -> SegmenterConfig {
-        SegmenterConfig {
-            pre_roll_ms: 20,
-            tail_ms: 30,
-            min_speech_ms: 20,
-            max_segment_ms: 100,
-            overlap_ms: 10,
+        let source =
+            std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());
+        let wave =
+            sherpa_onnx::Wave::read(source.join("test_wavs/zh.wav").to_str().unwrap()).unwrap();
+        assert_eq!(wave.sample_rate(), 16000);
+        for (pause_ms, count) in [
+            (0, 1),
+            (200, 1),
+            (400, 1),
+            (500, 1),
+            (600, 1),
+            (800, 2),
+            (1000, 2),
+        ] {
+            let mut pcm = wave.samples().to_vec();
+            // Pause between 九点 and 至下午. All original speech is retained.
+            pcm.splice(52000..52000, std::iter::repeat_n(0., 16 * pause_ms));
+            let segments = segment(&pcm);
+            assert_eq!(segments.len(), count, "extra pause {pause_ms} ms");
+            assert!(segments
+                .windows(2)
+                .all(|s| s[0].end_sample() <= s[1].start_sample));
         }
-    }
-
-    fn push(segmenter: &mut UtteranceSegmenter, at: u64, speech: bool) -> Option<UtteranceSegment> {
-        segmenter
-            .push(VadFrame {
-                start_sample: at,
-                samples: &[0.5; 10],
-                speech,
-            })
-            .unwrap()
-            .into_iter()
-            .next()
+        let continuous = wave.samples()[16000..40000].repeat(20);
+        let segments = segment(&continuous);
+        assert_eq!(segments.len(), 3);
+        for pair in segments.windows(2) {
+            assert!(pair[0].forced_split);
+            assert_eq!(pair[0].end_sample() - pair[1].start_sample, OVERLAP);
+        }
+        for part in &segments {
+            assert_eq!(
+                part.samples,
+                continuous[part.start_sample as usize..part.end_sample() as usize]
+            );
+        }
+        let tail = segment(&wave.samples()[..73501]);
+        assert_eq!(tail.last().unwrap().end_sample(), 73501);
     }
 
     #[test]
-    fn retains_pre_roll_and_tail_without_emitting_pure_silence() {
-        let mut segmenter = UtteranceSegmenter::new(1_000, config()).unwrap();
-        for at in (0..100).step_by(10) {
-            assert!(push(&mut segmenter, at, false).is_none());
-        }
-        assert!(segmenter.flush().is_none());
-        for at in (100..150).step_by(10) {
-            assert!(push(&mut segmenter, at, at >= 120).is_none());
-        }
-        assert!(push(&mut segmenter, 150, false).is_none());
-        assert!(push(&mut segmenter, 160, false).is_none());
-        let segment = push(&mut segmenter, 170, false).unwrap();
-        assert_eq!(segment.start_sample, 100);
-        assert_eq!(segment.end_sample(), 180);
-        assert!(!segment.forced_split);
-    }
-
-    #[test]
-    fn force_split_stays_within_model_limit_and_keeps_overlap() {
-        let mut segmenter = UtteranceSegmenter::new(1_000, config()).unwrap();
-        let mut first = None;
-        for at in (0..110).step_by(10) {
-            first = push(&mut segmenter, at, true).or(first);
-        }
-        let first = first.unwrap();
-        assert_eq!(first.start_sample, 0);
-        assert_eq!(first.end_sample(), 100);
-        assert!(first.forced_split);
-        let second = segmenter.flush().unwrap();
-        assert_eq!(second.start_sample, 90);
-        assert_eq!(second.end_sample(), 110);
-    }
-
-    #[test]
-    fn default_segment_limit_keeps_live_recognition_under_twelve_seconds() {
-        assert!(SegmenterConfig::default().max_segment_ms <= 12_000);
-        assert!(SegmenterConfig::default().tail_ms <= 500);
-    }
-
-    #[test]
-    fn rejects_gaps_without_inserting_fake_silence() {
-        let mut segmenter = UtteranceSegmenter::new(1_000, config()).unwrap();
-        push(&mut segmenter, 0, true);
-        push(&mut segmenter, 10, true);
+    fn model_bytes_are_the_pinned_release() {
+        use sha2::{Digest, Sha256};
         assert_eq!(
-            segmenter.push(VadFrame {
-                start_sample: 30,
-                samples: &[0.0; 10],
-                speech: false
-            }),
-            Err(SegmenterError::DiscontinuousFrame)
+            format!("{:x}", Sha256::digest(MODEL)),
+            "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
         );
-        assert_eq!(segmenter.flush().unwrap().end_sample(), 20);
     }
 }
