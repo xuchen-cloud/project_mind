@@ -149,7 +149,7 @@ describe("VoiceRecordPanel", () => {
       expect(screen.queryByText("安排下周会议。")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "定位到 0:07" }));
       expect(mocks.seek).toHaveBeenCalledWith(7);
-      expect(screen.getByRole("button", { name: "定位到 0:07" }).closest("li")).toHaveAttribute("aria-current", "true");
+      expect(screen.getByRole("button", { name: "定位到 0:07" })).toHaveAttribute("aria-current", "true");
       fireEvent.keyDown(input, { key: "Escape" });
       expect(screen.getByText("安排下周会议。")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "收起录音详情" }));
@@ -158,6 +158,90 @@ describe("VoiceRecordPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "展开录音详情" }));
       expect(screen.getByRole("tab", { name: "转写原文" })).toHaveAttribute("aria-selected", "true");
       expect(mocks.created).toHaveBeenCalledTimes(1);
+    });
+
+    it("句子本身支持点击和键盘定位，选择原文不会改变播放位置", async () => {
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "s1", startMs: 7000, endMs: 9000, text: "周五发布。" },
+      ], nextCursor: null });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "转写原文" }));
+      const sentence = await screen.findByRole("button", { name: "定位到 0:07" });
+      expect(sentence.tagName).toBe("SPAN");
+      expect(sentence).toHaveTextContent("周五发布。");
+      expect(sentence).toHaveAttribute("tabindex", "0");
+      expect(screen.getByRole("region", { name: "语音转写" })).not.toHaveTextContent("0:07");
+      fireEvent.click(sentence);
+      expect(mocks.seek).toHaveBeenLastCalledWith(7);
+      expect(sentence).toHaveAttribute("aria-current", "true");
+      expect(sentence.closest("li")).not.toHaveAttribute("aria-current");
+      mocks.seek.mockClear();
+      fireEvent.keyDown(sentence, { key: "Enter" });
+      fireEvent.keyDown(sentence, { key: " " });
+      expect(mocks.seek).toHaveBeenCalledTimes(2);
+      expect(mocks.seek).toHaveBeenLastCalledWith(7);
+      mocks.seek.mockClear();
+      const selection = window.getSelection()!;
+      const range = document.createRange();
+      range.selectNodeContents(sentence);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      try {
+        expect(selection.toString()).toBe("周五发布。");
+        fireEvent.click(sentence);
+        expect(mocks.seek).not.toHaveBeenCalled();
+      } finally {
+        selection.removeAllRanges();
+      }
+    });
+
+    it("连续说话人的姓名仅在轮次开头显示，跨页延续且过滤后保留姓名", async () => {
+      mocks.diarizationGet.mockResolvedValue({ sessionId: "session-one", revision: 1, status: "ready", error: null,
+        speakers: [{ id: 1, name: "小明", contactId: null, association: null, voiceprintReady: false },
+          { id: 2, name: "小红", contactId: null, association: null, voiceprintReady: false }],
+        turns: [{ startMs: 1000, endMs: 10000, speakerId: 1 }, { startMs: 10000, endMs: 16000, speakerId: 2 },
+          { startMs: 16000, endMs: 19000, speakerId: 1 }] });
+      mocks.transcriptList.mockResolvedValueOnce({ segments: [
+        { id: "s1", startMs: 1000, endMs: 3000, text: "安排会议。" },
+        { id: "s2", startMs: 4000, endMs: 6000, text: "周五发布。" },
+      ], nextCursor: { startMs: 4000, id: "s2" } }).mockResolvedValue({ segments: [
+        { id: "s3", startMs: 7000, endMs: 9000, text: "准备材料。" },
+        { id: "s4", startMs: 10000, endMs: 13000, text: "我来确认。" },
+        { id: "s5", startMs: 16000, endMs: 18000, text: "谢谢。" },
+      ], nextCursor: null });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "转写原文" }));
+      await screen.findByText("周五发布。");
+      const transcript = screen.getByRole("region", { name: "语音转写" });
+      await waitFor(() => expect(transcript.querySelectorAll("strong")).toHaveLength(1));
+      expect(transcript.querySelector("strong")).toHaveTextContent("小明");
+      fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+      await screen.findByText("谢谢。");
+      expect(Array.from(transcript.querySelectorAll("strong"), node => node.textContent)).toEqual(["小明：", "小红：", "小明："]);
+      expect(transcript).not.toHaveTextContent(/0:0[147]/);
+      fireEvent.click(screen.getByRole("button", { name: "搜索原文" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "搜索原文" }), { target: { value: "周五" } });
+      expect(transcript.querySelectorAll("strong")).toHaveLength(1);
+      expect(transcript.querySelector("strong")).toHaveTextContent("小明");
+      const sentence = screen.getByRole("button", { name: "定位到 0:04" });
+      expect(sentence.querySelector("mark")).toHaveTextContent("周五");
+      expect(sentence).toHaveTextContent("周五发布。");
+      expect(screen.queryByText("安排会议。")).toBeNull();
+    });
+
+    it("同名的两位说话人分段展示，复制发言时保留姓名分隔符", async () => {
+      mocks.diarizationGet.mockResolvedValue({ status: "ready",
+        speakers: [{ id: 1, name: "小林" }, { id: 2, name: "小林" }],
+        turns: [{ startMs: 0, endMs: 2000, speakerId: 1 }, { startMs: 2000, endMs: 4000, speakerId: 2 }] });
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "s1", startMs: 0, endMs: 2000, text: "周五可以吗？" },
+        { id: "s2", startMs: 2000, endMs: 4000, text: "可以。" },
+      ], nextCursor: null });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "转写原文" }));
+      await screen.findByText("可以。");
+      await waitFor(() => expect(screen.getAllByRole("listitem").map(item => item.textContent))
+        .toEqual(["小林：周五可以吗？", "小林：可以。"]));
     });
 
     it("按引用毫秒打开原文、回到完整记录，复制到正文只写入纪要", async () => {
@@ -206,7 +290,15 @@ describe("VoiceRecordPanel", () => {
       fireEvent.click(await screen.findByRole("button", { name: "生成纪要" }));
       await waitFor(() => expect(mocks.minutesGenerate).toHaveBeenCalled());
       fireEvent.mouseDown(screen.getByRole("tab", { name: "转写原文" }));
-      expect(await screen.findByRole("button", { name: "定位到 1:01" })).toBeDisabled();
+      const unavailable = await screen.findByRole("button", { name: "定位到 1:01" });
+      expect(unavailable.tagName).toBe("SPAN");
+      expect(unavailable).toHaveAttribute("aria-disabled", "true");
+      expect(unavailable).not.toHaveAttribute("disabled");
+      expect(unavailable).toHaveTextContent("声音缺失");
+      fireEvent.click(unavailable);
+      fireEvent.keyDown(unavailable, { key: "Enter" });
+      fireEvent.keyDown(unavailable, { key: " " });
+      expect(mocks.seek).not.toHaveBeenCalled();
       expect(screen.getByText("声音缺失")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
       expect(await screen.findByText("补充材料")).toBeVisible();
