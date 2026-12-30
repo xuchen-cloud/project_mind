@@ -303,7 +303,7 @@ fn local_loopback_inserts_sixty_ms_of_silence_before_an_isolated_packet() {
         discontinuity: false,
         ..FIRST
     };
-    clock.begin_batch(packet.started, packet.now, PACKET_FRAMES);
+    clock.begin_batch(packet.started, packet.now, PACKET_FRAMES, false);
     assert_eq!(clock.place(packet, 480), Ok(3360));
 }
 
@@ -316,7 +316,7 @@ fn local_batch_keeps_short_silence_and_buffered_packets_contiguous() {
         discontinuity: false,
         ..FIRST
     };
-    clock.begin_batch(packet.started, packet.now, 960);
+    clock.begin_batch(packet.started, packet.now, 960, false);
     assert_eq!(clock.place(packet, 480), Ok(2880));
     assert_eq!(clock.place(packet, 3360), Ok(3360));
 }
@@ -330,7 +330,7 @@ fn local_batches_keep_one_hour_of_pcm_contiguous_and_short_silence_afterwards() 
             discontinuity: false,
             ..FIRST
         };
-        clock.begin_batch(packet.started, packet.now, PACKET_FRAMES);
+        clock.begin_batch(packet.started, packet.now, PACKET_FRAMES, false);
         assert_eq!(
             clock.place(packet, i * PACKET_FRAMES),
             Ok(i * PACKET_FRAMES)
@@ -341,7 +341,7 @@ fn local_batches_keep_one_hour_of_pcm_contiguous_and_short_silence_afterwards() 
         discontinuity: false,
         ..FIRST
     };
-    clock.begin_batch(packet.started, packet.now, PACKET_FRAMES);
+    clock.begin_batch(packet.started, packet.now, PACKET_FRAMES, false);
     assert_eq!(
         clock.place(packet, 360_000 * PACKET_FRAMES),
         Ok(360_006 * PACKET_FRAMES)
@@ -597,7 +597,7 @@ fn flagged_loopback_inside_a_batch_does_not_move_the_first_or_following_packet()
             }
             let mut packet = timed(t, t + 10, false);
             packet.timestamp_error = t == 0;
-            clock.begin_batch(STARTED, packet.now, 480);
+            clock.begin_batch(STARTED, packet.now, 480, false);
             cursor = clock.place(packet, cursor).unwrap() + 480;
         }
         let (now, times) = if middle {
@@ -605,12 +605,20 @@ fn flagged_loopback_inside_a_batch_does_not_move_the_first_or_following_packet()
         } else {
             (95, &[50, 60][..])
         };
-        clock.begin_batch(STARTED, STARTED + now * 10_000, times.len() as u64 * 480);
+        clock.begin_batch(
+            STARTED,
+            STARTED + now * 10_000,
+            times.len() as u64 * 480,
+            middle,
+        );
         for &t in times {
             let placed = clock.place(timed(t, now, t == 50), cursor).unwrap();
             assert_eq!(placed, t * 48);
             cursor = placed + 480;
         }
+        // The next drain is still 25 ms late, with no new discontinuity.
+        clock.begin_batch(STARTED, STARTED + 1_050_000, 480, false);
+        assert_eq!(clock.place(timed(70, 105, false), cursor), Ok(70 * 48));
     }
 }
 
@@ -676,4 +684,58 @@ fn one_tick_early_after_each_lost_period_does_not_accumulate_skew_over_an_hour()
     }
     assert_eq!(missing, 60 * 480);
     assert_eq!(next, 3600 * RATE);
+}
+
+#[test]
+fn loopback_batch_with_slightly_early_qpc_only_inserts_the_measured_gap() {
+    for early_ticks in [0, 105, 208, 1000] {
+        let mut clock = PacketClock::default();
+        let mut cursor = 0;
+        for t in [0, 10] {
+            let mut packet = timed(t, t + 10, false);
+            packet.timestamp_error = t == 0;
+            clock.begin_batch(STARTED, packet.now, 480, false);
+            cursor = clock.place(packet, cursor).unwrap() + 480;
+        }
+        clock.begin_batch(STARTED, STARTED + 800_000, 3 * 480, true);
+        for t in [20, 60, 70] {
+            let mut packet = timed(t, 80, t == 60);
+            packet.timestamp -= early_ticks;
+            let at = clock.place(packet, cursor).unwrap();
+            assert_eq!(at, t * 48);
+            cursor = at + 480;
+        }
+    }
+}
+
+#[test]
+fn frozen_or_backwards_qpc_cannot_replace_the_last_progressing_anchor() {
+    for bad in [1..3, 20..21] {
+        let mut clock = PacketClock::default();
+        for i in 0..bad.end + 2 {
+            let mut packet = timed(i * 10, (i + 1) * 10, i == bad.end);
+            if bad.contains(&i) {
+                packet.timestamp = STARTED;
+            }
+            let cursor = i * 480;
+            assert_eq!(clock.place(packet, cursor), Ok(cursor));
+        }
+    }
+}
+
+#[test]
+fn invalid_loopback_head_does_not_consume_a_later_discontinuity() {
+    for now in [70, 95] {
+        let mut clock = PacketClock::default();
+        assert_eq!(clock.place(timed(0, 10, false), 0), Ok(0));
+        let mut cursor = 480;
+        clock.begin_batch(STARTED, STARTED + now * 10_000, 1440, true);
+        for t in [10, 50, 60] {
+            let mut packet = timed(t, now, t == 50);
+            packet.timestamp_error = t == 10;
+            let at = clock.place(packet, cursor).unwrap();
+            assert_eq!(at, t * 48);
+            cursor = at + 480;
+        }
+    }
 }

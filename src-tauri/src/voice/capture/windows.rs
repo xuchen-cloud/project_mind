@@ -195,6 +195,7 @@ impl Track {
     fn drain(&mut self, started: u64, frequency: i64) -> Result<()> {
         let mut batch = Vec::new();
         let mut batch_frames = 0_u64;
+        let mut gap_inside = false;
         unsafe {
             while self
                 .capture
@@ -247,6 +248,7 @@ impl Track {
                         self.output.source
                     ));
                 }
+                gap_inside |= !batch.is_empty() && timing.discontinuity;
                 batch.push((timing, samples, flags));
             }
         }
@@ -255,7 +257,7 @@ impl Track {
         if self.output.source == AudioSource::System && !batch.is_empty() {
             self.output
                 .clock
-                .begin_batch(started, qpc(frequency)?, batch_frames);
+                .begin_batch(started, qpc(frequency)?, batch_frames, gap_inside);
         }
         for (timing, samples, flags) in batch {
             self.output.write(timing, flags, &samples)?;

@@ -29,13 +29,18 @@ struct QpcAnchor {
     start_sample: u64,
 }
 
+enum BatchHead {
+    ArrivalEstimate(u64),
+    BeforeDiscontinuity,
+}
+
 #[derive(Default)]
 pub(super) struct PacketClock {
     stream_offset: u64,
     mode: ClockMode,
     last_end: Option<u64>,
     last_qpc: Option<QpcAnchor>,
-    batch_position: Option<u64>,
+    batch_head: Option<BatchHead>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -80,10 +85,14 @@ impl PacketClock {
         self.last_end.is_some() && packet.discontinuity
     }
 
-    /// One arrival anchor for all packets drained together. Subtract the whole
-    /// batch before placing its first packet, never each packet independently.
-    pub(super) fn begin_batch(&mut self, started: u64, now: u64, frames: u64) {
-        self.batch_position = Some(samples(now.saturating_sub(started)).saturating_sub(frames));
+    /// Arrival minus PCM duration can locate a continuous loopback batch.
+    /// This estimate would move a gap inside the batch ahead of its first PCM.
+    pub(super) fn begin_batch(&mut self, started: u64, now: u64, frames: u64, gap_inside: bool) {
+        self.batch_head = Some(if gap_inside {
+            BatchHead::BeforeDiscontinuity
+        } else {
+            BatchHead::ArrivalEstimate(samples(now.saturating_sub(started)).saturating_sub(frames))
+        });
     }
 
     // DATA_DISCONTINUITY describes the boundary with the previous packet.
@@ -98,6 +107,10 @@ impl PacketClock {
         let resume = self.last_end.is_some_and(|end| next_sample > end);
         let interrupted = self.is_interruption(packet);
         let timestamp = packet.recent_qpc();
+        // Frozen or regressing metadata does not relocate an earlier anchor
+        // to PCM that was actually captured later.
+        let advancing =
+            timestamp.filter(|&t| self.last_qpc.as_ref().is_none_or(|last| t > last.timestamp));
         let reported = if interrupted {
             let at = timestamp
                 .and_then(|t| self.project_qpc(packet.started, t))
@@ -139,21 +152,25 @@ impl PacketClock {
             // Anchor once per continuous run. Advancing by delivered frames keeps
             // buffered packets contiguous even when drained at the same instant.
             self.mode = ClockMode::Local;
-            if let Some(arrival) = self.batch_position {
-                // An arrival estimate includes any gap *inside* the batch.
-                // Do not move its head past a known earlier packet time.
-                timestamp
-                    .and_then(|t| self.project_qpc(packet.started, t))
-                    .filter(|&at| at >= next_sample)
-                    .map_or(arrival, |at| arrival.min(at))
-                    .max(self.stream_offset)
-            } else if self.last_end.is_some() && !resume {
-                next_sample
-            } else {
-                samples(packet.now.saturating_sub(packet.started))
-                    .saturating_sub(frames)
-                    .max(self.stream_offset)
-            }
+            let position = match self.batch_head {
+                Some(ref head) => {
+                    let projected = advancing.and_then(|t| self.project_qpc(packet.started, t));
+                    match *head {
+                        // Let the flagged packet locate and report its own gap.
+                        BatchHead::BeforeDiscontinuity => projected.unwrap_or(next_sample),
+                        // A delayed drain must not add another gap when the
+                        // packet time still follows the accepted PCM.
+                        BatchHead::ArrivalEstimate(arrival) => projected
+                            .filter(|&at| {
+                                next_sample.saturating_sub(at) <= TIMING_TOLERANCE_SAMPLES
+                            })
+                            .map_or(arrival, |at| arrival.min(at)),
+                    }
+                }
+                None if self.last_end.is_some() && !resume => next_sample,
+                None => samples(packet.now.saturating_sub(packet.started)).saturating_sub(frames),
+            };
+            position.max(self.stream_offset)
         });
         // A measured discontinuity can be shorter than the normal 10 ms
         // tolerance. Never replay audio or fill over existing loopback silence.
@@ -165,9 +182,9 @@ impl PacketClock {
             };
         // The arrival estimate only locates the head of the batch. Subsequent
         // packets continue from the actual cursor, including any correction.
-        self.batch_position = None;
+        self.batch_head = None;
         self.last_end = Some(start + frames);
-        if let Some(timestamp) = timestamp {
+        if let Some(timestamp) = advancing {
             self.last_qpc = Some(QpcAnchor {
                 timestamp,
                 start_sample: start,

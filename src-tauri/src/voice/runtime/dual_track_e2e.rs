@@ -107,13 +107,28 @@ fn recovered_wasapi_pcm_round_trips_through_both_wav_writers_and_local_mixer() {
             .chunks_exact(4)
             .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
             .collect::<Vec<_>>();
-        assert!(samples == pcm, "ASR and stored PCM differ for {source:?}");
+        assert!(
+            pcm.iter()
+                .flat_map(|s| s.to_le_bytes())
+                .eq(wav[44..].iter().copied()),
+            "ASR input and stored PCM differ for {source:?}"
+        );
         let mut timeline = SourceTimeline::new(source, 12, 0, 48_000, 2).unwrap();
         saved.extend(replay.push(timeline.stamp(0, samples).unwrap()).unwrap());
     }
     assert!(!saved.is_empty());
-    assert!(streamed == saved);
-    assert_eq!(live.finish(), replay.finish());
+    // Filter accumulation order differs between partial callbacks and a
+    // single WAV buffer. Keep positions, length and the raw bytes above exact.
+    let check_mix = |a: &[f32], b: &[f32]| {
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6));
+    };
+    assert_eq!(streamed.len(), saved.len());
+    for ((start, block), (at, from_disk)) in streamed.iter().zip(&saved) {
+        assert_eq!(start, at);
+        check_mix(block, from_disk);
+    }
+    check_mix(&live.finish(), &replay.finish());
 }
 
 #[test]
