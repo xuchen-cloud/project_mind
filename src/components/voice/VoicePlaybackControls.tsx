@@ -1,10 +1,14 @@
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play, RotateCcw, RotateCw } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { VoicePlayer } from '../../lib/voice-player';
 import type { VoicePlaybackChunk } from '../../lib/voice-types';
 import { desktopApi } from '../../services/desktopApi';
-import { Button, RangeInput } from '../../ui/components';
+import { Button, RangeInput, Tooltip } from '../../ui/components';
+import { useControlTooltips } from '../../ui/components/Tooltip';
+import { useModernLayout } from '../../state/layout-mode';
+import { formatTime } from './voice-time';
 import './voice-record.css';
+import './voice-transport.css';
 
 export interface VoicePlaybackHandle { seek(milliseconds: number): void }
 interface Props {
@@ -13,18 +17,18 @@ interface Props {
   visible: boolean;
   sourceTimeMs?: number | null;
   sourceNavigationKey?: string;
+  onPositionChange?: (milliseconds: number) => void;
   onAvailability(ready: boolean, durationMs: number): void;
-}
-
-function formatTime(milliseconds: number) {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 /** Owns frame updates so playback never rerenders Transcript or speaker editors. */
 export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(function VoicePlaybackControls(
-  { sessionId, chunks, visible, sourceTimeMs, sourceNavigationKey, onAvailability }, ref,
+  { sessionId, chunks, visible, sourceTimeMs, sourceNavigationKey, onAvailability, onPositionChange }, ref,
 ) {
+  const modern = useModernLayout();
+  const tooltips = useControlTooltips();
+  const positionCallback = useRef(onPositionChange);
+  positionCallback.current = onPositionChange;
   const playerRef = useRef<VoicePlayer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const [ready, setReady] = useState(false);
@@ -58,6 +62,7 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
     positionRef.current = 0;
     appliedSource.current = null;
     setPositionMs(0);
+    positionCallback.current?.(0);
     setPlaying(false);
     setReady(false);
     setDurationMs(0);
@@ -96,9 +101,11 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
   function seek(milliseconds: number) {
     const player = playerRef.current;
     if (!player) return;
-    positionRef.current = milliseconds;
-    setPositionMs(milliseconds);
-    void Promise.resolve(player.seek(milliseconds / 1000)).catch(cause => reportError('音频定位失败', cause));
+    const next = Math.max(0, Math.min(milliseconds, durationMs));
+    positionRef.current = next;
+    setPositionMs(next);
+    positionCallback.current?.(next);
+    void Promise.resolve(player.seek(next / 1000)).catch(cause => reportError('音频定位失败', cause));
   }
   useImperativeHandle(ref, () => ({ seek }));
 
@@ -121,10 +128,16 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
-    const tick = () => {
+    let lastReport: number | undefined;
+    const tick = (timestamp: number) => {
+      lastReport ??= timestamp;
       const next = (playerRef.current?.position ?? 0) * 1000;
       positionRef.current = next;
       setPositionMs(next);
+      if (timestamp - lastReport >= 200 || next >= durationMs) {
+        lastReport = timestamp;
+        positionCallback.current?.(next);
+      }
       if (next >= durationMs) {
         playerRef.current?.pause();
         setPlaying(false);
@@ -143,6 +156,7 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
       player.pause();
       positionRef.current = player.position * 1000;
       setPositionMs(positionRef.current);
+      positionCallback.current?.(positionRef.current);
       setPlaying(false);
       return;
     }
@@ -155,7 +169,34 @@ export const VoicePlaybackControls = forwardRef<VoicePlaybackHandle, Props>(func
   }
 
   return <>
-    {durationMs > 0 ? <div className="voice-playback">
+    {durationMs > 0 && modern ? <div className="voice-transport">
+      <div className="voice-transport-actions">
+        <Tooltip label={playing ? '暂停录音' : '播放录音'}><Button variant="layout" size="layout" type="button" className="voice-transport-play" aria-label={playing ? '暂停录音' : '播放录音'}
+          title={tooltips ? undefined : playing ? '暂停录音' : '播放录音'} onClick={toggle} disabled={!ready}>
+          {playing ? <Pause size={16} fill="currentColor" aria-hidden="true" /> : <Play size={16} fill="currentColor" aria-hidden="true" />}
+        </Button></Tooltip>
+        <Tooltip label="快退 10 秒"><Button variant="layout" size="layout" type="button" className="voice-transport-skip" aria-label="快退 10 秒" title={tooltips ? undefined : "快退 10 秒"} disabled={!ready}
+          onClick={() => seek(positionRef.current - 10000)}><RotateCcw size={20} strokeWidth={1.7} aria-hidden="true"><text x="12" y="15" stroke="none" fill="currentColor" fontSize="8" fontWeight="600" textAnchor="middle">10</text></RotateCcw></Button></Tooltip>
+        <Tooltip label="快进 10 秒"><Button variant="layout" size="layout" type="button" className="voice-transport-skip" aria-label="快进 10 秒" title={tooltips ? undefined : "快进 10 秒"} disabled={!ready}
+          onClick={() => seek(positionRef.current + 10000)}><RotateCw size={20} strokeWidth={1.7} aria-hidden="true"><text x="12" y="15" stroke="none" fill="currentColor" fontSize="8" fontWeight="600" textAnchor="middle">10</text></RotateCw></Button></Tooltip>
+      </div>
+      <div className="voice-transport-timeline">
+        <span className="voice-transport-time">{formatTime(positionMs)}</span>
+        <RangeInput min={0} max={Math.max(1, durationMs)} step={100} value={Math.min(positionMs, durationMs)}
+          aria-label="录音进度" aria-valuetext={`${formatTime(Math.min(positionMs, durationMs))} / ${formatTime(durationMs)}`}
+          onChange={event => seek(Number(event.target.value))} />
+        <span className="voice-transport-time">{formatTime(durationMs)}</span>
+      </div>
+      <select className="voice-transport-speed" aria-label="播放倍速" title="播放倍速" value={speed}
+        onChange={event => {
+          const next = Number(event.target.value);
+          speedRef.current = next;
+          setSpeed(next);
+          playerRef.current?.setSpeed(next);
+        }}>
+        {[0.75, 1, 1.25, 1.5, 2].map(value => <option key={value} value={value}>{value}×</option>)}
+      </select>
+    </div> : durationMs > 0 ? <div className="voice-playback">
       <div className="voice-playback-controls flex min-w-0 flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="secondary" aria-label={playing ? '暂停录音' : '播放录音'}
           leadingIcon={playing ? <Pause size={14} /> : <Play size={14} />} onClick={toggle} disabled={!ready}>

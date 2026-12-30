@@ -86,7 +86,7 @@ pub(crate) fn kick(
                     return Ok(());
                 };
                 let result = (|| -> Result<()> {
-                    let input = worker.active(|| db.voice_minutes_input(&session_id))?;
+                    let input = worker.active(|| db.voice_minutes_job_input(job_id, &session_id))?;
                     if input.segments.is_empty() {
                         return Ok(());
                     }

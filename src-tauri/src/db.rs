@@ -1747,7 +1747,21 @@ impl Database {
         }))
     }
 
+    #[cfg(test)]
     pub fn voice_minutes_input(&self, session_id: &str) -> Result<VoiceMinutesInput> {
+        self.voice_minutes_input_with_mode(session_id, false)
+    }
+
+    pub(crate) fn voice_minutes_job_input(&self, job_id: i64, session_id: &str) -> Result<VoiceMinutesInput> {
+        let request_key: String = self.conn.query_row(
+            "SELECT request_key FROM voice_minutes_jobs WHERE id = ?1 AND session_id = ?2",
+            params![job_id, session_id],
+            |row| row.get(0),
+        )?;
+        self.voice_minutes_input_with_mode(session_id, request_key.starts_with("manual:"))
+    }
+
+    fn voice_minutes_input_with_mode(&self, session_id: &str, regenerate: bool) -> Result<VoiceMinutesInput> {
         self.voice_session_get(session_id)?
             .ok_or_else(|| anyhow!("voice session not found"))?;
         let current = self.conn.query_row(
@@ -1759,7 +1773,7 @@ impl Database {
             "SELECT rowid, start_ms, text FROM voice_transcript_segments WHERE session_id = ?1 AND rowid > ?2 ORDER BY start_ms, id"
         )?;
         let rows = statement
-            .query_map(params![session_id, current.1], |row| {
+            .query_map(params![session_id, if regenerate { 0 } else { current.1 }], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
@@ -1779,7 +1793,7 @@ impl Database {
         Ok(VoiceMinutesInput {
             expected_version: u64::try_from(current.0)?,
             source_max_rowid: max_rowid,
-            previous_content: (current.0 > 0).then_some(current.2),
+            previous_content: (!regenerate && current.0 > 0).then_some(current.2),
             segments,
         })
     }
@@ -1796,7 +1810,19 @@ impl Database {
         if request_key.trim().is_empty() {
             return Err(anyhow!("minutes request key is required"));
         }
-        if self.voice_minutes_input(session_id)?.segments.is_empty() {
+        self.voice_session_get(session_id)?
+            .ok_or_else(|| anyhow!("voice session not found"))?;
+        let regenerate = request_key.starts_with("manual:");
+        let has_segments: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM voice_transcript_segments WHERE session_id = ?1
+                AND (?2 OR rowid > COALESCE((SELECT source_max_rowid FROM voice_minutes WHERE session_id = ?1), 0)))",
+            params![session_id, regenerate],
+            |row| row.get(0),
+        )?;
+        if !has_segments {
+            if regenerate {
+                return Err(anyhow!("暂无转写内容，无法重新生成会议纪要"));
+            }
             return Ok(false);
         }
         let changed = self.conn.execute(
@@ -9257,6 +9283,73 @@ ALTER TABLE agent_operation_receipts DROP COLUMN undo_operation_id;
         assert_eq!(snapshot.status, "pending");
         assert_eq!(snapshot.version, 0);
         assert_eq!(snapshot.title, "原始标题");
+    }
+
+    #[test]
+    fn voice_minutes_manual_regenerates_consumed_transcript_without_previous_content() {
+        let (_harness, mut database) = setup_database();
+        let session = database.voice_session_create(
+            &RecordTarget::Workspace, "regenerate-request", "regenerate-session", "语音记录",
+        ).unwrap();
+        database.voice_transcript_append_final(
+            &session.session_id, "local:1", 1_000, 2_000, "已有转写", None,
+        ).unwrap();
+        let original = database.voice_minutes_input(&session.session_id).unwrap();
+        database.voice_minutes_apply(
+            &session.session_id, 0, original.source_max_rowid, "旧版无时间引用纪要", "旧纪要",
+        ).unwrap();
+        assert!(!database.voice_minutes_enqueue(&session.session_id, "auto:1").unwrap());
+        assert!(database.voice_minutes_enqueue(&session.session_id, "manual:1").unwrap());
+        assert!(!database.voice_minutes_enqueue(&session.session_id, "manual:1").unwrap());
+        let (job, _) = database.voice_minutes_claim_next().unwrap().unwrap();
+        let input = database.voice_minutes_job_input(job, &session.session_id).unwrap();
+        assert_eq!(input.expected_version, 1);
+        assert_eq!(input.source_max_rowid, original.source_max_rowid);
+        assert_eq!(input.previous_content, None);
+        assert_eq!(input.segments.len(), 1);
+        assert_eq!(input.segments[0].start_ms, 1_000);
+        assert_eq!(input.segments[0].text, "已有转写");
+        database.voice_minutes_apply(
+            &session.session_id, input.expected_version, input.source_max_rowid,
+            "新版 [00:01] 纪要", "新纪要",
+        ).unwrap();
+        database.voice_minutes_finish_job(job, None).unwrap();
+        assert!(!database.voice_minutes_enqueue(&session.session_id, "manual:1").unwrap());
+        assert!(database.voice_minutes_input(&session.session_id).unwrap().segments.is_empty());
+        assert!(database.voice_minutes_apply(
+            &session.session_id, input.expected_version, input.source_max_rowid,
+            "过期纪要", "过期标题",
+        ).is_err());
+        database.voice_transcript_append_final(
+            &session.session_id, "local:2", 2_000, 3_000, "新增转写", None,
+        ).unwrap();
+        assert!(database.voice_minutes_enqueue(&session.session_id, "auto:2").unwrap());
+        let (auto_job, _) = database.voice_minutes_claim_next().unwrap().unwrap();
+        let incremental = database.voice_minutes_job_input(auto_job, &session.session_id).unwrap();
+        assert_eq!(incremental.previous_content.as_deref(), Some("新版 [00:01] 纪要"));
+        assert_eq!(incremental.segments.len(), 1);
+        assert_eq!(incremental.segments[0].text, "新增转写");
+    }
+
+    #[test]
+    fn voice_minutes_manual_without_transcript_preserves_existing_snapshot() {
+        let (_harness, mut database) = setup_database();
+        let session = database.voice_session_create(
+            &RecordTarget::Workspace, "empty-request", "empty-session", "语音记录",
+        ).unwrap();
+        database.voice_minutes_apply(
+            &session.session_id, 0, 0, "保留的历史纪要", "历史纪要",
+        ).unwrap();
+        let target = VoiceRecordLookup::Workspace { record_id: session.workspace_note_id.unwrap() };
+        let before = database.voice_minutes_get(&target).unwrap().unwrap();
+        let error = database.voice_minutes_enqueue(&session.session_id, "manual:empty").unwrap_err();
+        assert!(error.to_string().contains("暂无转写内容"));
+        assert!(!database.voice_minutes_has_pending().unwrap());
+        let after = database.voice_minutes_get(&target).unwrap().unwrap();
+        assert_eq!(after.version, before.version);
+        assert_eq!(after.content, before.content);
+        assert_eq!(after.generated_at, before.generated_at);
+        assert_eq!(after.status, before.status);
     }
 
     #[test]

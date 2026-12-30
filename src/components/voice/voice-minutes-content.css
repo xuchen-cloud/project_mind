@@ -1,0 +1,62 @@
+.voice-minutes-content {
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+
+.voice-minutes-content > :first-child { margin-top: 0; }
+.voice-minutes-content > :last-child { margin-bottom: 0; }
+.voice-minutes-content h4 {
+  margin: 24px 0 8px;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.voice-minutes-content p { margin: 0 0 10px; white-space: pre-wrap; }
+.voice-minutes-content strong { font-weight: 600; }
+.voice-minutes-content ul,
+.voice-minutes-content ol { margin: 8px 0 14px; padding-left: 22px; }
+.voice-minutes-content ul { list-style: disc; }
+.voice-minutes-content ol { list-style: decimal; }
+.voice-minutes-content li { margin: 5px 0; padding-left: 2px; }
+.voice-minutes-content li::marker { color: var(--color-text-soft); }
+.voice-minutes-content li > p { margin-bottom: 4px; }
+.voice-minutes-content li > ul,
+.voice-minutes-content li > ol { margin-top: 4px; margin-bottom: 4px; }
+.voice-minutes-content .voice-minutes-content__task { list-style: none; position: relative; }
+.voice-minutes-content__task-status {
+  position: absolute;
+  top: 4px;
+  left: -22px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--color-bg-muted);
+  color: var(--color-text-soft);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.voice-minutes-content blockquote { margin: 12px 0; padding-left: 14px; border-left: 2px solid var(--color-border-strong); color: var(--color-text-muted); }
+.voice-minutes-content code { font-size: .92em; white-space: pre-wrap; }
+.voice-minutes-content pre { margin: 12px 0; white-space: pre-wrap; }
+.voice-minutes-content hr { margin: 20px 0; border: 0; border-top: 1px solid var(--color-border); }
+
+.voice-minutes-content .voice-minutes-content__citation {
+  display: inline-flex;
+  margin-inline: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  line-height: 1.5;
+  vertical-align: baseline;
+}
+.voice-minutes-content__citation::before { content: attr(data-voice-citation); }
+.voice-minutes-content .voice-minutes-content__citation:hover { background: var(--color-bg-hover); color: var(--color-text); }
