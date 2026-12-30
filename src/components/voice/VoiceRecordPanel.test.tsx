@@ -244,6 +244,73 @@ describe("VoiceRecordPanel", () => {
         .toEqual(["小林：周五可以吗？", "小林：可以。"]));
     });
 
+    it("无说话人的短句跨页自然合段，句子定位独立且长停顿另起一段", async () => {
+      mocks.transcriptList.mockResolvedValueOnce({ segments: [
+        { id: "first", startMs: 1000, endMs: 2000, text: "先确认计划。" },
+      ], nextCursor: { startMs: 1000, id: "first" } }).mockResolvedValue({ segments: [
+        { id: "second", startMs: 2200, endMs: 3000, text: "再安排发布。" },
+        { id: "later", startMs: 6100, endMs: 7000, text: "休息后继续。" },
+      ], nextCursor: null });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "转写原文" }));
+      const first = await screen.findByRole("button", { name: "定位到 0:01" });
+      fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+      const second = await screen.findByRole("button", { name: "定位到 0:02" });
+      const later = screen.getByRole("button", { name: "定位到 0:06" });
+      expect(first.closest("li")).toBe(second.closest("li"));
+      expect(later.closest("li")).not.toBe(first.closest("li"));
+      expect(screen.getByRole("region", { name: "语音转写" }).querySelectorAll("li")).toHaveLength(2);
+      fireEvent.click(second);
+      expect(mocks.seek).toHaveBeenLastCalledWith(2.2);
+      expect(second).toHaveAttribute("aria-current", "true");
+      expect(first).not.toHaveAttribute("aria-current");
+      expect(later).not.toHaveAttribute("aria-current");
+      fireEvent.change(screen.getByRole("slider", { name: "录音进度" }), { target: { value: "1500" } });
+      expect(mocks.seek).toHaveBeenLastCalledWith(1.5);
+      expect(first).toHaveAttribute("aria-current", "true");
+      expect(second).not.toHaveAttribute("aria-current");
+      expect(later).not.toHaveAttribute("aria-current");
+    });
+
+    it("连续讲话优先在句末换段，长时间没有标点也不会一直拼接", async () => {
+      const lines = ["第一句。", "第二句。", "第三句。", "接下来，", "我们继续。", "录音".repeat(40), "转写".repeat(40), "下一段。"];
+      mocks.transcriptList.mockResolvedValue({
+        segments: lines.map((text, i) => ({ id: String(i), startMs: i * 1000, endMs: i * 1000 + 900, text })),
+        nextCursor: null,
+      });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "转写原文" }));
+      await screen.findByText("下一段。");
+      const paragraphs = screen.getByRole("region", { name: "语音转写" }).querySelectorAll("li");
+      expect(Array.from(paragraphs, item => item.textContent)).toEqual([
+        lines.slice(0, 5).join(""), lines.slice(5, 7).join(""), lines[7],
+      ]);
+    });
+
+    it("空说话人识别结果不显示未确定，搜索时不跨未命中句合段", async () => {
+      mocks.diarizationGet.mockResolvedValue({ sessionId: "session-one", revision: 1, status: "ready", error: null,
+        speakers: [], turns: [] });
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "first", startMs: 1000, endMs: 2000, text: "确认计划。" },
+        { id: "middle", startMs: 2200, endMs: 3000, text: "准备材料。" },
+        { id: "last", startMs: 3200, endMs: 4000, text: "确认发布。" },
+      ], nextCursor: null });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "转写原文" }));
+      await screen.findByText("确认发布。");
+      await waitFor(() => expect(mocks.diarizationGet).toHaveBeenCalled());
+      const transcript = screen.getByRole("region", { name: "语音转写" });
+      expect(transcript).not.toHaveTextContent("未确定");
+      expect(transcript.querySelector("strong")).toBeNull();
+      expect(transcript.querySelectorAll("li")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "搜索原文" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "搜索原文" }), { target: { value: "确认" } });
+      expect(screen.queryByText("准备材料。")).toBeNull();
+      expect(screen.getByRole("button", { name: "定位到 0:01" }).closest("li"))
+        .not.toBe(screen.getByRole("button", { name: "定位到 0:03" }).closest("li"));
+      expect(transcript.querySelectorAll("li")).toHaveLength(2);
+    });
+
     it("按引用毫秒打开原文、回到完整记录，复制到正文只写入纪要", async () => {
       mocks.minutesGet.mockResolvedValue({ sessionId: "session-one", version: 2, status: "ready",
         content: "## 摘要\n周五 9:30 发布。[[t:17321]]" });
