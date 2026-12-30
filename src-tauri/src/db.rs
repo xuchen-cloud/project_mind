@@ -1453,7 +1453,10 @@ impl Database {
             .collect::<Result<Vec<_>>>()?;
         Ok(Some(VoicePlaybackSnapshot {
             capture_warning: self.conn.query_row(
-                "SELECT reason FROM voice_timeline_events WHERE session_id=?1 AND kind='capture_warning' ORDER BY id DESC LIMIT 1",
+                "SELECT reason FROM voice_timeline_events
+                 WHERE session_id=?1 AND kind='capture_warning'
+                 ORDER BY (reason GLOB 'storage_fault:*' OR reason GLOB 'capture_fault:*') DESC,
+                          id DESC LIMIT 1",
                 [&session_id], |row| row.get(0),
             ).optional()?,
             recognition_error: self.voice_recognition_error(&session_id, None)?,

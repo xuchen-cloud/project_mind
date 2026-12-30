@@ -70,6 +70,53 @@ fn wait_update(
 }
 
 #[test]
+fn recovered_wasapi_pcm_round_trips_through_both_wav_writers_and_local_mixer() {
+    use crate::voice::live_local::Mixer;
+    let out = crate::voice::capture::recovered_tracks();
+    let root = tempfile::tempdir().unwrap();
+    let mut live = Mixer::local_at(0);
+    let mut replay = Mixer::local_at(0);
+    let mut streamed = Vec::new();
+    let mut saved = Vec::new();
+    for (source, raw, asr, frames) in [
+        (
+            AudioSource::Microphone,
+            out.microphone,
+            out.recognition_microphone,
+            3 * 480 + 4156,
+        ),
+        (
+            AudioSource::System,
+            out.system,
+            out.recognition_system,
+            12 * 480,
+        ),
+    ] {
+        let writer = WriterHandle::spawn(root.path().into(), "wasapi".into(), source, 12, raw);
+        let mut asr = asr.unwrap();
+        let mut pcm = Vec::new();
+        while let Ok(frame) = asr.try_next() {
+            pcm.extend_from_slice(&frame.samples);
+            streamed.extend(live.push(frame).unwrap());
+        }
+        let chunks = writer.finish().unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].sample_count, frames);
+        let wav = std::fs::read(root.path().join(&chunks[0].relative_path)).unwrap();
+        let samples = wav[44..]
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect::<Vec<_>>();
+        assert!(samples == pcm, "ASR and stored PCM differ for {source:?}");
+        let mut timeline = SourceTimeline::new(source, 12, 0, 48_000, 2).unwrap();
+        saved.extend(replay.push(timeline.stamp(0, samples).unwrap()).unwrap());
+    }
+    assert!(!saved.is_empty());
+    assert!(streamed == saved);
+    assert_eq!(live.finish(), replay.finish());
+}
+
+#[test]
 #[ignore = "requires official SenseVoice package and built helper; set PROJECT_MIND_TEST_MODEL_DIR and PROJECT_MIND_TEST_ASR_HELPER_BIN"]
 fn official_dual_raw_tracks_survive_live_switches_stop_and_restarted_replay_once() {
     let model = std::path::PathBuf::from(std::env::var("PROJECT_MIND_TEST_MODEL_DIR").unwrap());

@@ -60,13 +60,16 @@ impl PacketWriter {
                 self.source, self.next_sample, self.sequence
             )
         })?;
-        if !was_local && self.clock.uses_local_time() {
+        if !interrupted && !was_local && self.clock.uses_local_time() {
             packet(LOCAL_CLOCK, &[u8::from(self.source == AudioSource::System)])?;
         }
-        if interrupted {
+        if interrupted && position > self.next_sample {
             super::discontinuity(self.source, self.next_sample, position - self.next_sample)?;
+            self.sequence += (position - self.next_sample).div_ceil(480);
+            self.next_sample = position;
+        } else {
+            self.silence_to(position)?;
         }
-        self.silence_to(position)?;
         self.send(samples)
     }
 }

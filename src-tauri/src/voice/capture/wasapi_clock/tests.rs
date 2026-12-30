@@ -375,7 +375,7 @@ fn microphone_discontinuity_at_packet_67516_keeps_pcm_and_preserves_the_short_ga
     // The reported QPC is 675.2465744 s after session start. Do not read
     // the foreign absolute device frame as ~490 seconds of missing sound.
     let start = clock.place(LONG_MIC, next).unwrap();
-    assert_eq!(start, 32_411_835);
+    assert_eq!(start, 32_411_836);
     let following = PacketTime {
         timestamp: LONG_MIC.timestamp + PACKET_TICKS,
         now: LONG_MIC.now + PACKET_TICKS,
@@ -524,4 +524,156 @@ fn hour_of_repeated_discontinuities_never_shifts_the_clean_track_or_counts_a_gap
     }
     assert_eq!(gaps, 60 * 3 * 480);
     assert_eq!(mic_next, 3_600 * RATE);
+}
+
+#[test]
+fn flagged_fractional_period_is_not_hidden_by_normal_clock_jitter_allowance() {
+    for (gap_ticks, expected_frames) in [(50_000, 240), (99_999, 480)] {
+        let mut clock = PacketClock::default();
+        let first = PacketTime {
+            now: STARTED + PACKET_TICKS,
+            started: STARTED,
+            timestamp: STARTED,
+            device_frame: 0,
+            discontinuity: false,
+            ..LONG_MIC
+        };
+        let flagged = PacketTime {
+            timestamp: first.timestamp + PACKET_TICKS + gap_ticks,
+            now: first.now + PACKET_TICKS + gap_ticks,
+            device_frame: PACKET_FRAMES + expected_frames,
+            discontinuity: true,
+            ..first
+        };
+        assert_eq!(clock.place(first, 0), Ok(0));
+        assert_eq!(
+            clock.place(flagged, PACKET_FRAMES),
+            Ok(PACKET_FRAMES + expected_frames)
+        );
+    }
+}
+
+#[test]
+fn a_flag_does_not_relabel_earlier_qpc_skew_as_lost_pcm() {
+    let mut clock = PacketClock::default();
+    let first = PacketTime {
+        started: STARTED,
+        timestamp: STARTED + 50_000,
+        now: STARTED + 150_000,
+        device_frame: 0,
+        discontinuity: false,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(first, 0), Ok(0));
+    let second = PacketTime {
+        timestamp: first.timestamp + PACKET_TICKS,
+        now: first.now + PACKET_TICKS,
+        device_frame: 480,
+        discontinuity: true,
+        ..first
+    };
+    assert_eq!(clock.place(second, 480), Ok(480));
+}
+
+fn timed(ms: u64, now_ms: u64, discontinuity: bool) -> PacketTime {
+    PacketTime {
+        started: STARTED,
+        timestamp: STARTED + ms * 10_000,
+        now: STARTED + now_ms * 10_000,
+        device_frame: ms * 48,
+        discontinuity,
+        ..LONG_MIC
+    }
+}
+
+#[test]
+fn flagged_loopback_inside_a_batch_does_not_move_the_first_or_following_packet() {
+    for middle in [true, false] {
+        let mut clock = PacketClock::default();
+        let mut cursor = 0;
+        for t in [0, 10] {
+            if middle && t == 10 {
+                break;
+            }
+            let mut packet = timed(t, t + 10, false);
+            packet.timestamp_error = t == 0;
+            clock.begin_batch(STARTED, packet.now, 480);
+            cursor = clock.place(packet, cursor).unwrap() + 480;
+        }
+        let (now, times) = if middle {
+            (70, &[10, 50, 60][..])
+        } else {
+            (95, &[50, 60][..])
+        };
+        clock.begin_batch(STARTED, STARTED + now * 10_000, times.len() as u64 * 480);
+        for &t in times {
+            let placed = clock.place(timed(t, now, t == 50), cursor).unwrap();
+            assert_eq!(placed, t * 48);
+            cursor = placed + 480;
+        }
+    }
+}
+
+#[test]
+fn device_counter_origin_is_not_reused_after_a_discontinuity() {
+    let mut clock = PacketClock::default();
+    let mut cursor = 0;
+    for (t, device_frame) in [(0, 0), (10, 480), (40, 3840), (50, 4320), (60, 4800)] {
+        let mut packet = timed(t, 100, t == 40);
+        packet.device_frame = device_frame;
+        if t == 0 {
+            packet.timestamp = 1;
+        }
+        let pos = clock.place(packet, cursor).unwrap();
+        assert_eq!(pos, t * 48);
+        cursor = pos + 480;
+    }
+}
+
+#[test]
+fn a_bad_timestamp_before_a_discontinuity_preserves_the_prior_clock_anchor() {
+    for sign in [-1i64, 1] {
+        let mut clock = PacketClock::default();
+        for i in 0..=67_516 {
+            let timestamp =
+                (LONG_MIC.started as i64 + i * 100_000 + sign * (i * 865_744 / 67_516)) as u64;
+            let packet = PacketTime {
+                timestamp,
+                now: timestamp + 121_115,
+                timestamp_error: i == 0 || i == 67_515,
+                discontinuity: i == 67_516,
+                ..LONG_MIC
+            };
+            let cursor = i as u64 * 480;
+            assert_eq!(clock.place(packet, cursor), Ok(cursor));
+        }
+    }
+}
+
+#[test]
+fn one_tick_early_after_each_lost_period_does_not_accumulate_skew_over_an_hour() {
+    let mut clock = PacketClock::default();
+    let mut next = 0;
+    let mut missing = 0;
+    for i in 0..360_000 {
+        let flagged = i % 6000 == 1501;
+        if i % 6000 == 1500 {
+            missing += 480;
+            continue;
+        }
+        let timestamp = STARTED + i * PACKET_TICKS - u64::from(flagged);
+        let packet = PacketTime {
+            started: STARTED,
+            timestamp,
+            now: timestamp + 121_115,
+            timestamp_error: i == 0,
+            discontinuity: flagged,
+            ..LONG_MIC
+        };
+        let at = clock.place(packet, next).unwrap();
+        assert_eq!(at, i * 480);
+        next = at + 480;
+    }
+    assert_eq!(missing, 60 * 480);
+    assert_eq!(next, 3600 * RATE);
 }

@@ -894,7 +894,7 @@ mod tests {
                     1000,
                     2,
                     false,
-                    None,
+                    Some("第二段原音存在补零"),
                 )
                 .unwrap();
             assert_eq!(ended.lifecycle, "ended");
@@ -904,8 +904,35 @@ mod tests {
                     .unwrap()
                     .capture_warning
                     .as_deref(),
-                Some(fault.unwrap_or("原音存在补零"))
+                Some(fault.unwrap_or("第二段原音存在补零"))
             );
+            let warnings: i64 = db.conn.query_row(
+                "SELECT count(*) FROM voice_timeline_events WHERE session_id='diarization' AND kind='capture_warning'",
+                [], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(warnings, 2);
+            if fault.is_some() {
+                for reason in [
+                    "capture_fault: latest device fault",
+                    "capture_fault_extra: soft notice",
+                    "storage_fault_extra: soft notice",
+                    "CAPTURE_FAULT: soft notice",
+                ] {
+                    db.conn.execute(
+                        "INSERT INTO voice_timeline_events(session_id, epoch, kind, media_position_ms, reason, created_at)
+                         VALUES ('diarization', 3, 'capture_warning', 1000, ?1, ?2)",
+                        params![reason, now_iso()],
+                    ).unwrap();
+                    assert_eq!(
+                        db.voice_playback_get(&target)
+                            .unwrap()
+                            .unwrap()
+                            .capture_warning
+                            .as_deref(),
+                        Some("capture_fault: latest device fault"),
+                    );
+                }
+            }
             drop(root);
         }
     }

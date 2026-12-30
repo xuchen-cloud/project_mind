@@ -53,22 +53,20 @@ pub(super) fn pcm(source: AudioSource, samples: &[f32]) -> Result<()> {
     for (slot, sample) in bytes.chunks_exact_mut(4).zip(samples) {
         slot.copy_from_slice(&sample.to_le_bytes());
     }
-    packet(
-        match source {
-            AudioSource::Microphone => MIC,
-            AudioSource::System => SYSTEM,
-        },
-        &bytes[..samples.len() * 4],
-    )
+    packet(source_tag(source), &bytes[..samples.len() * 4])
+}
+
+fn source_tag(source: AudioSource) -> u8 {
+    match source {
+        AudioSource::Microphone => MIC,
+        AudioSource::System => SYSTEM,
+    }
 }
 
 // A fixed payload keeps the control stream bounded independently of recording length.
 fn discontinuity(source: AudioSource, at_sample: u64, padded_frames: u64) -> Result<()> {
     let mut bytes = [0; 17];
-    bytes[0] = match source {
-        AudioSource::Microphone => MIC,
-        AudioSource::System => SYSTEM,
-    };
+    bytes[0] = source_tag(source);
     bytes[1..9].copy_from_slice(&at_sample.to_le_bytes());
     bytes[9..17].copy_from_slice(&padded_frames.to_le_bytes());
     packet(DISCONTINUITY, &bytes)
@@ -98,6 +96,15 @@ impl Track {
         if bytes.is_empty() || bytes.len() % 8 != 0 {
             bail!("invalid WASAPI stereo packet");
         }
+        let samples = bytes
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        self.push_samples(epoch, samples)
+    }
+
+    fn push_samples(&mut self, epoch: u64, samples: Vec<f32>) -> Result<()> {
+        let frames = (samples.len() / 2) as u64;
         let ns = (u128::from(self.next) * 1_000_000_000 / u128::from(RATE)) as u64;
         let frame = AudioFrame {
             source: self.source,
@@ -109,10 +116,7 @@ impl Track {
             media_position_ns: ns,
             sample_rate: RATE as u32,
             channels: 2,
-            samples: bytes
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-                .collect(),
+            samples,
         };
         self.raw
             .try_push(frame.clone())
@@ -122,7 +126,7 @@ impl Track {
             asr.try_push_recognition(frame);
         }
         self.sequence += 1;
-        self.next += (bytes.len() / 8) as u64;
+        self.next += frames;
         Ok(())
     }
 }
@@ -251,7 +255,12 @@ impl WindowsCaptureSession {
         for (name, frames) in ["麦克风", "系统音频"].into_iter().zip(self.padded_frames) {
             if frames > 0 {
                 let ms = frames as f64 * 1000.0 / RATE as f64;
-                tracks.push(format!("{name} {} 毫秒", (ms * 10.0).round() / 10.0));
+                let tenths = (ms * 10.0).round();
+                tracks.push(if tenths == 0.0 {
+                    format!("{name} 不足 0.1 毫秒")
+                } else {
+                    format!("{name} {} 毫秒", tenths / 10.0)
+                });
             }
         }
         (!tracks.is_empty()).then(|| {
@@ -337,7 +346,6 @@ async fn supervise(
             .send(Ok(()))
             .map_err(|_| anyhow!("WASAPI startup cancelled"))?;
         diagnostic(pid, "both tracks ready");
-        let mut reported = [false; 2];
         loop {
             let (kind, len) = timeout(Duration::from_secs(3), read_packet(&mut output, &mut bytes))
                 .await
@@ -356,22 +364,23 @@ async fn supervise(
                     };
                     let at = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
                     let padded = u64::from_le_bytes(bytes[9..17].try_into().unwrap());
-                    if at != tracks[index].next || at.checked_add(padded).is_none() {
+                    if padded == 0
+                        || padded > super::wasapi_clock::MAX_INTERRUPTION_FRAMES
+                        || at != tracks[index].next
+                        || at.checked_add(padded).is_none()
+                    {
                         bail!("invalid WASAPI discontinuity position");
                     }
                     padded_frames[index] = padded_frames[index]
                         .checked_add(padded)
                         .context("WASAPI discontinuity total overflow")?;
-                    if !reported[index] {
-                        diagnostic(
-                            pid,
-                            if index == 0 {
-                                "microphone discontinuity"
-                            } else {
-                                "system discontinuity"
-                            },
-                        );
-                        reported[index] = true;
+                    // The helper sends one bounded run instead of up to 200
+                    // synchronous pipe writes while it also owns the other device.
+                    let mut remaining = padded;
+                    while remaining > 0 {
+                        let frames = remaining.min(480);
+                        tracks[index].push_samples(epoch, vec![0.; frames as usize * 2])?;
+                        remaining -= frames;
                     }
                 }
                 LOCAL_CLOCK if len == 1 => diagnostic(
@@ -476,4 +485,4 @@ fn diagnostic(pid: u32, event: &'static str) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
