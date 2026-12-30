@@ -19,22 +19,33 @@ function currentSegment(segments: VoiceTranscriptSegment[], ms: number) {
 export type TranscriptSpeaker = { key: string; name: string };
 type Turn = { speaker?: TranscriptSpeaker; parts: VoiceTranscriptSegment[] };
 
-// Keep the original boundaries for seeks. Unidentified segments and gaps in
-// search results must not turn unrelated speech into a continuous sentence.
+// Keep streaming paragraphs stable by breaking only at segment boundaries.
+// Prefer a pause or a sentence ending, but also bound unpunctuated speech.
+function startsParagraph(turn: Turn, next: VoiceTranscriptSegment, length: number) {
+  const previous = turn.parts[turn.parts.length - 1];
+  if (next.startMs - previous.endMs >= 2500 || length >= 160) return true;
+  return (length >= 90 || turn.parts.length >= 4) && /[。！？.!?…][”’」』"']*\s*$/u.test(previous.text);
+}
+
+// Keep each original segment for seeking. Omitted search results split turns.
 function groupTurns(segments: VoiceTranscriptSegment[], labels: Map<string, TranscriptSpeaker>, pattern: RegExp | null) {
   const turns: Turn[] = [];
   let last: Turn | undefined;
+  let length = 0;
   for (const segment of segments) {
     if (pattern && !pattern.test(segment.text)) {
       last = undefined;
       continue;
     }
-    const speaker = labels.get(segment.id);
-    if (!last || !speaker?.key || last.speaker?.key !== speaker.key) {
+    const label = labels.get(segment.id);
+    const speaker = label?.key ? label : undefined;
+    if (!last || last.speaker?.key !== speaker?.key || (!speaker && startsParagraph(last, segment, length))) {
       last = { speaker, parts: [] };
       turns.push(last);
+      length = 0;
     }
     last.parts.push(segment);
+    length += segment.text.length;
   }
   return turns;
 }
