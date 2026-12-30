@@ -5,6 +5,9 @@ const TICKS_PER_SECOND: u64 = 10_000_000;
 // Keep the existing 10 ms shared-mode jitter allowance.
 const TIMING_TOLERANCE_SAMPLES: u64 = RATE / 100;
 const TOLERANCE_TICKS: u64 = TICKS_PER_SECOND / 100;
+// Match the capture worker's deadline for a missing microphone or a stalled
+// drain. A discontinuity must never manufacture an unbounded run of silence.
+const MAX_INTERRUPTION_TICKS: u64 = 2 * TICKS_PER_SECOND;
 
 fn samples(ticks: u64) -> u64 {
     (u128::from(ticks) * u128::from(RATE) / u128::from(TICKS_PER_SECOND)) as u64
@@ -23,6 +26,7 @@ pub(super) struct PacketClock {
     stream_offset: u64,
     mode: ClockMode,
     last_end: Option<u64>,
+    last_qpc_end: Option<u64>,
     batch_position: Option<u64>,
 }
 
@@ -32,7 +36,7 @@ enum PositionError {
     InvalidDevicePosition,
 }
 
-// Only verified audio continuity failures may leave the clock as capture faults.
+// Reject overlapping PCM and interruptions whose timing cannot be recovered.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum TimingFault {
     Late(u64),
@@ -50,27 +54,44 @@ pub(super) struct PacketTime {
     pub timestamp_error: bool,
 }
 
+impl PacketTime {
+    fn recent_qpc_sample(self) -> Option<u64> {
+        if self.timestamp_error
+            || self.timestamp < self.started
+            || self.timestamp > self.now
+            || self.now - self.timestamp > MAX_INTERRUPTION_TICKS
+        {
+            return None;
+        }
+        Some(samples(self.timestamp - self.started))
+    }
+}
+
 impl PacketClock {
+    pub(super) fn is_interruption(&self, packet: PacketTime) -> bool {
+        self.last_end.is_some() && packet.discontinuity
+    }
+
     /// One arrival anchor for all packets drained together. Subtract the whole
     /// batch before placing its first packet, never each packet independently.
     pub(super) fn begin_batch(&mut self, started: u64, now: u64, frames: u64) {
         self.batch_position = Some(samples(now.saturating_sub(started)).saturating_sub(frames));
     }
 
-    // Timing metadata can be unusable even when GetBuffer returned valid PCM.
-    // A discontinuity after our first packet is a separate, real loss signal.
+    // DATA_DISCONTINUITY describes the boundary with the previous packet.
+    // GetBuffer still supplied PCM. Never infer the gap from device_frame
+    // across this boundary: the device counter may have changed its origin.
     pub(super) fn place(
         &mut self,
         packet: PacketTime,
         next_sample: u64,
     ) -> Result<u64, TimingFault> {
-        if self.last_end.is_some() && packet.discontinuity {
-            return Err(TimingFault::Interrupted);
-        }
-
         let frames = u64::from(packet.frames);
         let resume = self.last_end.is_some_and(|end| next_sample > end);
-        let reported = if self.mode == ClockMode::Local || packet.timestamp_error {
+        let interrupted = self.is_interruption(packet);
+        let reported = if interrupted {
+            Some(self.recover_position(packet, next_sample)?)
+        } else if self.mode == ClockMode::Local || packet.timestamp_error {
             None
         } else {
             match self.position(
@@ -105,14 +126,42 @@ impl PacketClock {
                     .max(self.stream_offset)
             }
         });
-        let start = if position > next_sample + TIMING_TOLERANCE_SAMPLES {
-            position
-        } else {
-            next_sample
-        };
+        // A flagged gap of exactly one shared-mode period is significant.
+        // Preserve the existing inclusive jitter allowance for unflagged PCM.
+        let gap = position.saturating_sub(next_sample);
+        let start =
+            if gap > TIMING_TOLERANCE_SAMPLES || (interrupted && gap == TIMING_TOLERANCE_SAMPLES) {
+                position
+            } else {
+                next_sample
+            };
         self.batch_position = self.batch_position.map(|position| position + frames);
         self.last_end = Some(start + frames);
+        self.last_qpc_end = packet.recent_qpc_sample().map(|at| at + frames);
         Ok(start)
+    }
+
+    fn recover_position(&self, packet: PacketTime, next_sample: u64) -> Result<u64, TimingFault> {
+        let qpc = packet.recent_qpc_sample().ok_or(TimingFault::Interrupted)?;
+        let position = match (&self.mode, self.last_qpc_end, self.last_end) {
+            // A fallback clock may already have drifted away from session QPC.
+            // Only add the new gap. The loopback writer may have covered part
+            // of it, so anchor this to the previous PCM end, not next_sample.
+            (ClockMode::Local | ClockMode::Device, Some(previous), Some(end)) => {
+                if previous.saturating_sub(qpc) > TIMING_TOLERANCE_SAMPLES {
+                    return Err(TimingFault::Interrupted);
+                }
+                end + qpc.saturating_sub(previous)
+            }
+            _ => qpc,
+        };
+        if position.saturating_sub(next_sample) > samples(MAX_INTERRUPTION_TICKS) {
+            return Err(TimingFault::Interrupted);
+        }
+        if next_sample.saturating_sub(position) > TIMING_TOLERANCE_SAMPLES {
+            return Err(TimingFault::Late(position));
+        }
+        Ok(position)
     }
 
     fn confirmed_late(&self, packet: PacketTime, position: u64, next_sample: u64) -> bool {

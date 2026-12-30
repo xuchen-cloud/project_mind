@@ -347,3 +347,181 @@ fn local_batches_keep_one_hour_of_pcm_contiguous_and_short_silence_afterwards() 
         Ok(360_006 * PACKET_FRAMES)
     );
 }
+
+// Reported 0x1 packet. The preceding callback is synthetic, since the log
+// records the written cursor but not the preceding packet's timestamp.
+const LONG_MIC: PacketTime = PacketTime {
+    started: 50_077_200_940_313,
+    now: 50_083_953_527_172,
+    timestamp: 50_083_953_406_057,
+    device_frame: 55_938_240,
+    frames: 480,
+    discontinuity: true,
+    timestamp_error: false,
+};
+
+#[test]
+fn microphone_discontinuity_at_packet_67516_keeps_pcm_and_preserves_the_short_gap() {
+    let mut clock = PacketClock::default();
+    let next = 32_407_680;
+    let previous = PacketTime {
+        timestamp: LONG_MIC.started + 67_515 * PACKET_TICKS,
+        now: LONG_MIC.started + 67_516 * PACKET_TICKS,
+        device_frame: LONG_MIC.device_frame - PACKET_FRAMES,
+        discontinuity: false,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(previous, next - 480), Ok(next - 480));
+    // The reported QPC is 675.2465744 s after session start. Do not read
+    // the foreign absolute device frame as ~490 seconds of missing sound.
+    let start = clock.place(LONG_MIC, next).unwrap();
+    assert_eq!(start, 32_411_835);
+    let following = PacketTime {
+        timestamp: LONG_MIC.timestamp + PACKET_TICKS,
+        now: LONG_MIC.now + PACKET_TICKS,
+        device_frame: LONG_MIC.device_frame + PACKET_FRAMES,
+        discontinuity: false,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(following, start + 480), Ok(start + 480));
+}
+
+#[test]
+fn local_pcm_clock_does_not_turn_existing_drift_into_a_gap_on_a_flagged_packet() {
+    let mut clock = PacketClock::default();
+    let next = 32_407_680;
+    // Already on the PCM clock after an unreliable timestamp earlier in the run.
+    let setup = PacketTime {
+        now: LONG_MIC.started + 67_515 * PACKET_TICKS,
+        timestamp_error: true,
+        discontinuity: false,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(setup, next - 960), Ok(next - 960));
+    let previous = PacketTime {
+        timestamp: LONG_MIC.timestamp - PACKET_TICKS,
+        now: LONG_MIC.now - PACKET_TICKS,
+        discontinuity: false,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(previous, next - 480), Ok(next - 480));
+    // The same absolute report, but adjacent QPCs prove the 86 ms skew
+    // already existed. A continuous microphone must not gain 86 ms of zeros.
+    assert_eq!(clock.place(LONG_MIC, next), Ok(next));
+    // A subsequent true one-packet gap is preserved even in PCM clock mode.
+    let gap = PacketTime {
+        now: LONG_MIC.now + 2 * PACKET_TICKS,
+        timestamp: LONG_MIC.timestamp + 2 * PACKET_TICKS,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(gap, next + 480), Ok(next + 960));
+}
+
+#[test]
+fn flagged_packets_reject_unreliable_or_unbounded_time_and_keep_the_old_cursor() {
+    let mut clock = PacketClock::default();
+    let start = LONG_MIC.started;
+    let first = PacketTime {
+        now: start + PACKET_TICKS,
+        timestamp: start,
+        device_frame: 0,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(first, 0), Ok(0));
+    let valid = PacketTime {
+        now: start + 2 * PACKET_TICKS,
+        timestamp: start + PACKET_TICKS,
+        device_frame: 480,
+        ..first
+    };
+    for invalid in [
+        PacketTime {
+            timestamp_error: true,
+            ..valid
+        },
+        PacketTime {
+            timestamp: FIRST.timestamp,
+            ..valid
+        },
+        PacketTime {
+            timestamp: valid.now + 1,
+            ..valid
+        },
+        PacketTime {
+            now: start + 3 * TICKS_PER_SECOND,
+            ..valid
+        },
+        PacketTime {
+            timestamp: start + 3 * TICKS_PER_SECOND,
+            now: start + 3 * TICKS_PER_SECOND + PACKET_TICKS,
+            ..valid
+        },
+    ] {
+        assert_eq!(clock.place(invalid, 480), Err(TimingFault::Interrupted));
+    }
+    assert_eq!(clock.place(valid, 480), Ok(480));
+    assert_eq!(clock.place(valid, 1920), Err(TimingFault::Late(480)));
+}
+
+#[test]
+fn flagged_loopback_resume_only_fills_remaining_silence_once() {
+    let mut clock = PacketClock::default();
+    let start = LONG_MIC.started;
+    let first = PacketTime {
+        now: start + PACKET_TICKS,
+        timestamp: start,
+        ..LONG_MIC
+    };
+    assert_eq!(clock.place(first, 0), Ok(0));
+    let resumed = PacketTime {
+        now: start + 60 * TICKS_PER_SECOND + PACKET_TICKS,
+        timestamp: start + 60 * TICKS_PER_SECOND,
+        ..first
+    };
+    let cursor = 60 * RATE - 4_800;
+    assert_eq!(clock.place(resumed, cursor), Ok(60 * RATE));
+    let following = PacketTime {
+        now: resumed.now + PACKET_TICKS,
+        timestamp: resumed.timestamp + PACKET_TICKS,
+        discontinuity: false,
+        ..resumed
+    };
+    assert_eq!(clock.place(following, 60 * RATE + 480), Ok(60 * RATE + 480));
+}
+
+#[test]
+fn hour_of_repeated_discontinuities_never_shifts_the_clean_track_or_counts_a_gap_twice() {
+    let mut mic = PacketClock::default();
+    let mut system = PacketClock::default();
+    let mut mic_next = 0;
+    let mut gaps = 0;
+    for i in 0..360_000 {
+        let time = LONG_MIC.started + i * PACKET_TICKS;
+        let packet = PacketTime {
+            now: time + PACKET_TICKS,
+            timestamp: time,
+            device_frame: i * 480,
+            discontinuity: false,
+            ..LONG_MIC
+        };
+        let clean_next = i * 480;
+        assert_eq!(system.place(packet, clean_next), Ok(clean_next));
+        // Each minute omit three microphone callbacks, then send a flagged
+        // packet followed by a second flag on a fully contiguous callback.
+        let minute_frame = i % 6000;
+        if (1500..1503).contains(&minute_frame) {
+            continue;
+        }
+        let mic_packet = PacketTime {
+            discontinuity: matches!(minute_frame, 1503 | 1504),
+            device_frame: 31_128_326_880 + clean_next,
+            ..packet
+        };
+        let placed = mic.place(mic_packet, mic_next).unwrap();
+        assert_eq!(placed, clean_next);
+        gaps += placed - mic_next;
+        mic_next = placed + 480;
+    }
+    assert_eq!(gaps, 60 * 3 * 480);
+    assert_eq!(mic_next, 3_600 * RATE);
+}

@@ -4,8 +4,8 @@ pub use super::wasapi_process::{
     WindowsCaptureFault, WindowsCaptureOutputs, WindowsCaptureSession,
 };
 use super::{
-    wasapi_clock::{PacketClock, PacketTime, TimingFault, RATE},
-    wasapi_process::{self as wire, packet, pcm},
+    wasapi_clock::{PacketClock, PacketTime, RATE},
+    wasapi_process::{self as wire, packet, PacketWriter},
     AudioSource,
 };
 use anyhow::{anyhow, Context, Result};
@@ -120,11 +120,8 @@ struct Track {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     device_id: String,
-    source: AudioSource,
+    output: PacketWriter,
     started: bool,
-    clock: PacketClock,
-    next_sample: u64,
-    sequence: u64,
     last_packet: Instant,
 }
 impl Drop for Track {
@@ -182,11 +179,8 @@ impl Track {
                 client,
                 capture,
                 device_id: device_id(&device)?,
-                source,
+                output: PacketWriter::new(source),
                 started: false,
-                clock: PacketClock::default(),
-                next_sample: 0,
-                sequence: 0,
                 last_packet: Instant::now(),
             })
         }
@@ -194,25 +188,7 @@ impl Track {
     fn stop(&mut self) -> Result<()> {
         if std::mem::take(&mut self.started) {
             unsafe { self.client.Stop() }
-                .with_context(|| format!("WASAPI {:?} Stop", self.source))?;
-        }
-        Ok(())
-    }
-    fn send(&mut self, samples: &[f32]) -> Result<()> {
-        for chunk in samples.chunks(480 * usize::from(CHANNELS)) {
-            pcm(self.source, chunk)?;
-            self.next_sample += chunk.len() as u64 / u64::from(CHANNELS);
-            self.sequence += 1;
-        }
-        Ok(())
-    }
-    fn silence_to(&mut self, sample: u64) -> Result<()> {
-        while self.next_sample < sample {
-            self.send(&vec![
-                0.0;
-                (sample - self.next_sample).min(480) as usize
-                    * usize::from(CHANNELS)
-            ])?;
+                .with_context(|| format!("WASAPI {:?} Stop", self.output.source))?;
         }
         Ok(())
     }
@@ -223,7 +199,7 @@ impl Track {
             while self
                 .capture
                 .GetNextPacketSize()
-                .with_context(|| format!("WASAPI {:?} GetNextPacketSize", self.source))?
+                .with_context(|| format!("WASAPI {:?} GetNextPacketSize", self.output.source))?
                 > 0
             {
                 let (mut data, mut frames, mut flags, mut device_frame, mut timestamp) =
@@ -236,24 +212,24 @@ impl Track {
                         Some(&mut device_frame),
                         Some(&mut timestamp),
                     )
-                    .with_context(|| format!("WASAPI {:?} GetBuffer", self.source))?;
+                    .with_context(|| format!("WASAPI {:?} GetBuffer", self.output.source))?;
                 // Silent WASAPI packets can have a null data pointer. Never dereference it.
                 let samples = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                     vec![0.0; frames as usize * 2]
                 } else if data.is_null() {
-                    self.capture
-                        .ReleaseBuffer(frames)
-                        .with_context(|| format!("WASAPI {:?} ReleaseBuffer", self.source))?;
+                    self.capture.ReleaseBuffer(frames).with_context(|| {
+                        format!("WASAPI {:?} ReleaseBuffer", self.output.source)
+                    })?;
                     return Err(anyhow!(
                         "WASAPI {:?} returned a null audio buffer (frames={frames}, flags={flags:#x})",
-                        self.source
+                        self.output.source
                     ));
                 } else {
                     std::slice::from_raw_parts(data.cast::<f32>(), frames as usize * 2).to_vec()
                 };
                 self.capture
                     .ReleaseBuffer(frames)
-                    .with_context(|| format!("WASAPI {:?} ReleaseBuffer", self.source))?;
+                    .with_context(|| format!("WASAPI {:?} ReleaseBuffer", self.output.source))?;
                 let now = qpc(frequency)?;
                 let timing = PacketTime {
                     started,
@@ -268,7 +244,7 @@ impl Track {
                 if batch_frames > RATE * 2 {
                     return Err(anyhow!(
                         "WASAPI {:?} capture backlog exceeds two seconds",
-                        self.source
+                        self.output.source
                     ));
                 }
                 batch.push((timing, samples, flags));
@@ -276,42 +252,13 @@ impl Track {
         }
         // Loopback omits silent periods. Microphone callbacks are continuous:
         // a delayed wakeup alone must not insert zeros into microphone PCM.
-        if self.source == AudioSource::System && !batch.is_empty() {
-            self.clock
+        if self.output.source == AudioSource::System && !batch.is_empty() {
+            self.output
+                .clock
                 .begin_batch(started, qpc(frequency)?, batch_frames);
         }
         for (timing, samples, flags) in batch {
-            let PacketTime {
-                now,
-                timestamp,
-                device_frame,
-                frames,
-                ..
-            } = timing;
-            let was_local = self.clock.uses_local_time();
-            let position = self.clock.place(timing, self.next_sample)
-                    .map_err(|fault| {
-                        let reason = match fault {
-                            TimingFault::Interrupted => "audio timeline interrupted".into(),
-                            TimingFault::Late(position) => format!("late audio packet at {position}"),
-                        };
-                        anyhow!(
-                            "{:?} {reason} (now_qpc_100ns={now}, next_sample={}, frames={frames}, flags={flags:#x}, sequence={}, qpc_100ns={timestamp}, start_qpc_100ns={started}, device_frame={device_frame})",
-                            self.source, self.next_sample, self.sequence
-                        )
-                    })?;
-            if !was_local && self.clock.uses_local_time() {
-                packet(
-                    wire::LOCAL_CLOCK,
-                    &[if self.source == AudioSource::Microphone {
-                        0
-                    } else {
-                        1
-                    }],
-                )?;
-            }
-            self.silence_to(position)?;
-            self.send(&samples)?;
+            self.output.write(timing, flags, &samples)?;
             self.last_packet = Instant::now();
         }
         Ok(())
@@ -340,7 +287,7 @@ fn run(stop: &AtomicBool) -> Result<()> {
         mic.client.Start().context("WASAPI Microphone Start")?;
         mic.started = true;
         packet(wire::OPEN, &[])?;
-        sys.clock = PacketClock::new(started, qpc(frequency)?);
+        sys.output.clock = PacketClock::new(started, qpc(frequency)?);
         sys.client.Start().context("WASAPI System Start")?;
         sys.started = true;
     }
@@ -358,7 +305,8 @@ fn run(stop: &AtomicBool) -> Result<()> {
         sys.drain(started, frequency)?;
         // Render endpoints may emit no callbacks while silent. Leave 100 ms for packet delivery.
         let elapsed = qpc(frequency)?.saturating_sub(started);
-        sys.silence_to(elapsed.saturating_sub(1_000_000) * RATE / 10_000_000)?;
+        sys.output
+            .silence_to(elapsed.saturating_sub(1_000_000) * RATE / 10_000_000)?;
         if mic.last_packet.elapsed() > Duration::from_secs(2) {
             return Err(anyhow!("Windows microphone stopped delivering audio"));
         }
@@ -367,7 +315,7 @@ fn run(stop: &AtomicBool) -> Result<()> {
                 let device = unsafe {
                     devices
                         .GetDefaultAudioEndpoint(
-                            if track.source == AudioSource::Microphone {
+                            if track.output.source == AudioSource::Microphone {
                                 eCapture
                             } else {
                                 eRender
@@ -375,17 +323,20 @@ fn run(stop: &AtomicBool) -> Result<()> {
                             eConsole,
                         )
                         .with_context(|| {
-                            format!("WASAPI {:?} check GetDefaultAudioEndpoint", track.source)
+                            format!(
+                                "WASAPI {:?} check GetDefaultAudioEndpoint",
+                                track.output.source
+                            )
                         })?
                 };
                 if device_id(&device)? != track.device_id
                     || unsafe { device.GetState() }
-                        .with_context(|| format!("WASAPI {:?} GetState", track.source))?
+                        .with_context(|| format!("WASAPI {:?} GetState", track.output.source))?
                         != DEVICE_STATE_ACTIVE
                 {
                     return Err(anyhow!(
                         "Windows {:?} default audio device changed or disconnected",
-                        track.source
+                        track.output.source
                     ));
                 }
             }

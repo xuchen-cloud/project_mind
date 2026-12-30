@@ -18,8 +18,75 @@ fn helper_fixture() {
         thread::sleep(Duration::from_secs(8));
     }
     packet(READY, &[]).unwrap();
+    if mode == "recovered" {
+        use super::super::wasapi_clock::PacketTime;
+        // The last 10 ms before the reported packet plus its 86.5744 ms
+        // offset. Rebase both tracks to zero to keep the pipe fixture small.
+        let mut mic = PacketWriter::new(AudioSource::Microphone);
+        let mut system = PacketWriter::new(AudioSource::System);
+        let first = PacketTime {
+            started: 10_000_000,
+            now: 10_121_115,
+            timestamp: 10_000_000,
+            device_frame: 55_937_760,
+            frames: 480,
+            discontinuity: true,
+            timestamp_error: false,
+        };
+        mic.write(first, 1, &[0.25; 960]).unwrap();
+        for i in 0..12 {
+            let packet = PacketTime {
+                now: first.now + i * 100_000,
+                timestamp: first.timestamp + i * 100_000,
+                device_frame: i * 480,
+                discontinuity: false,
+                ..first
+            };
+            system.write(packet, 0, &[-0.5; 960]).unwrap();
+        }
+        for i in 0..2 {
+            let packet = PacketTime {
+                now: first.now + 965_744 + i * 100_000,
+                timestamp: first.timestamp + 965_744 + i * 100_000,
+                device_frame: 55_938_240 + i * 480,
+                discontinuity: i == 0,
+                ..first
+            };
+            mic.write(
+                packet,
+                u32::from(i == 0),
+                &[if i == 0 { 0.5 } else { 0.75 }; 960],
+            )
+            .unwrap();
+        }
+        input.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [STOP]);
+        packet(DONE, &[]).unwrap();
+        std::process::exit(0);
+    }
     pcm(AudioSource::Microphone, &[0.25; 960]).unwrap();
     pcm(AudioSource::System, &[-0.5; 480]).unwrap();
+    if mode == "continuity" {
+        discontinuity(AudioSource::Microphone, 480, 48).unwrap();
+        pcm(AudioSource::Microphone, &[0.0; 96]).unwrap();
+        pcm(AudioSource::Microphone, &[0.5; 96]).unwrap();
+        discontinuity(AudioSource::System, 240, 96).unwrap();
+        pcm(AudioSource::System, &[0.0; 192]).unwrap();
+        discontinuity(AudioSource::System, 336, 48).unwrap();
+        pcm(AudioSource::System, &[0.0; 96]).unwrap();
+    }
+    if mode == "unmeasured" {
+        discontinuity(AudioSource::Microphone, 480, 0).unwrap();
+    }
+    if mode == "bad_notice" {
+        discontinuity(AudioSource::Microphone, 479, 48).unwrap();
+    }
+    if mode == "bad_source" {
+        packet(DISCONTINUITY, &[0; 17]).unwrap();
+    }
+    if mode == "short_notice" {
+        packet(DISCONTINUITY, &[MIC]).unwrap();
+    }
     if mode == "stream" {
         for i in 1..=2000 {
             let value = i as f32 / 2048.0;
@@ -60,7 +127,11 @@ fn start(mode: &str) -> Result<(WindowsCaptureSession, WindowsCaptureOutputs)> {
     WindowsCaptureSession::spawn(
         command,
         12,
-        if mode == "stream" { 1999 } else { 4 },
+        match mode {
+            "stream" => 1999,
+            "recovered" => 16,
+            _ => 4,
+        },
         true,
         if mode == "startup" {
             Duration::from_millis(900)
@@ -192,4 +263,113 @@ fn closed_and_full_asr_queues_do_not_drop_or_repeat_raw_packets() {
         out.system.try_next(),
         Err(super::super::AudioReceiveError::Closed)
     );
+}
+
+#[test]
+fn continuity_notice_preserves_all_consumers_and_survives_stop() {
+    let (mut capture, mut out) = start("continuity").unwrap();
+    capture.stop().unwrap();
+    let warning = capture.continuity_warning().unwrap();
+    assert!(warning.contains("麦克风 1 毫秒"), "{warning}");
+    assert!(warning.contains("系统音频 3 毫秒"), "{warning}");
+    assert!(warning.contains("已继续采集"), "{warning}");
+    assert!(!warning.contains("capture_fault"));
+    for (sequence, start, value, count) in [
+        (0, 0, 0.25, 960),
+        (1, 480, 0.0, 96),
+        (2, 528, 0.5, 96),
+        (3, 576, 0.75, 120),
+    ] {
+        let raw = out.microphone.try_next().unwrap();
+        assert_eq!((raw.sequence, raw.start_sample), (sequence, start));
+        assert_eq!(raw.samples, vec![value; count]);
+        assert_eq!(raw, out.activity_microphone.try_next().unwrap());
+        assert_eq!(
+            raw,
+            out.recognition_microphone
+                .as_mut()
+                .unwrap()
+                .try_next()
+                .unwrap()
+        );
+    }
+    for (sequence, start, value, count) in
+        [(0, 0, -0.5, 480), (1, 240, 0.0, 192), (2, 336, 0.0, 96)]
+    {
+        let raw = out.system.try_next().unwrap();
+        assert_eq!((raw.sequence, raw.start_sample), (sequence, start));
+        assert_eq!(raw.samples, vec![value; count]);
+        assert_eq!(raw, out.activity_system.try_next().unwrap());
+        assert_eq!(
+            raw,
+            out.recognition_system.as_mut().unwrap().try_next().unwrap()
+        );
+    }
+    assert!(out.faults.try_recv().is_err());
+}
+
+#[test]
+fn unmeasured_notice_does_not_invent_missing_audio() {
+    let (mut capture, mut out) = start("unmeasured").unwrap();
+    capture.stop().unwrap();
+    assert!(capture.continuity_warning().is_none());
+    assert!(out.faults.try_recv().is_err());
+    assert_eq!(out.microphone.try_next().unwrap().start_sample, 0);
+    assert_eq!(out.microphone.try_next().unwrap().start_sample, 480);
+}
+
+#[test]
+fn malformed_continuity_notice_is_fatal() {
+    for mode in ["bad_notice", "bad_source", "short_notice"] {
+        let (mut capture, mut out) = start(mode).unwrap();
+        assert!(out
+            .faults
+            .blocking_recv()
+            .unwrap()
+            .contains("discontinuity"));
+        assert!(capture.stop().is_err());
+        assert!(capture.continuity_warning().is_none());
+    }
+}
+
+#[test]
+fn recovered_microphone_packet_and_next_pcm_reach_both_writers_and_asr_once() {
+    let (mut capture, mut out) = start("recovered").unwrap();
+    capture.stop().unwrap();
+    assert!(out.faults.try_recv().is_err());
+    let warning = capture.continuity_warning().expect("preserve measured gap");
+    assert!(warning.contains("麦克风 86.6 毫秒"), "{warning}");
+    assert!(!warning.contains("系统音频"));
+    for (raw, activity, asr, expected) in [
+        (
+            &mut out.microphone,
+            &mut out.activity_microphone,
+            out.recognition_microphone.as_mut().unwrap(),
+            [
+                vec![0.25; 960],
+                vec![0.; 4155 * 2],
+                vec![0.5; 960],
+                vec![0.75; 960],
+            ]
+            .concat(),
+        ),
+        (
+            &mut out.system,
+            &mut out.activity_system,
+            out.recognition_system.as_mut().unwrap(),
+            vec![-0.5; 12 * 960],
+        ),
+    ] {
+        let mut actual = Vec::new();
+        while let Ok(frame) = raw.try_next() {
+            assert_eq!(frame.start_sample as usize * 2, actual.len());
+            assert_eq!(frame, activity.try_next().unwrap());
+            assert_eq!(frame, asr.try_next().unwrap());
+            actual.extend(frame.samples);
+        }
+        assert_eq!(actual.len(), expected.len());
+        assert!(actual == expected);
+        assert!(activity.try_next().is_err());
+        assert!(asr.try_next().is_err());
+    }
 }

@@ -19,6 +19,9 @@ use tokio::{
     time::timeout,
 };
 
+mod output;
+pub(super) use output::PacketWriter;
+
 #[cfg(windows)]
 pub(super) const FLAG: &str = "--voice-wasapi-helper";
 pub(super) const START: u8 = 1;
@@ -28,6 +31,7 @@ pub(super) const READY: u8 = b'R';
 pub(super) const DONE: u8 = b'D';
 pub(super) const LOCAL_CLOCK: u8 = b'L';
 pub(super) const FAULT: u8 = b'E';
+const DISCONTINUITY: u8 = b'C';
 const MIC: u8 = b'M';
 const SYSTEM: u8 = b'S';
 const LIMIT: usize = 480 * 2 * 4;
@@ -56,6 +60,18 @@ pub(super) fn pcm(source: AudioSource, samples: &[f32]) -> Result<()> {
         },
         &bytes[..samples.len() * 4],
     )
+}
+
+// A fixed payload keeps the control stream bounded independently of recording length.
+fn discontinuity(source: AudioSource, at_sample: u64, padded_frames: u64) -> Result<()> {
+    let mut bytes = [0; 17];
+    bytes[0] = match source {
+        AudioSource::Microphone => MIC,
+        AudioSource::System => SYSTEM,
+    };
+    bytes[1..9].copy_from_slice(&at_sample.to_le_bytes());
+    bytes[9..17].copy_from_slice(&padded_frames.to_le_bytes());
+    packet(DISCONTINUITY, &bytes)
 }
 
 pub type WindowsCaptureFault = String;
@@ -117,8 +133,9 @@ enum Shutdown {
 }
 
 pub struct WindowsCaptureSession {
+    padded_frames: [u64; 2],
     stop: Option<oneshot::Sender<Shutdown>>,
-    finished: mpsc::Receiver<Result<()>>,
+    finished: mpsc::Receiver<Result<[u64; 2]>>,
 }
 
 impl WindowsCaptureSession {
@@ -175,13 +192,22 @@ impl WindowsCaptureSession {
         thread::Builder::new()
             .name("voice-wasapi-owner".into())
             .spawn(move || {
+                // Only the owner updates these totals. Hand them back with the
+                // normal drain acknowledgement, without locking the audio path.
+                let mut padded_frames = [0; 2];
                 let result = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .map_err(anyhow::Error::from)
                     .and_then(|rt| {
-                        let result =
-                            rt.block_on(supervise(command, epoch, [mic, sys], &ready, request));
+                        let result = rt.block_on(supervise(
+                            command,
+                            epoch,
+                            [mic, sys],
+                            &ready,
+                            request,
+                            &mut padded_frames,
+                        ));
                         rt.shutdown_background();
                         result
                     });
@@ -190,9 +216,10 @@ impl WindowsCaptureSession {
                     let _ = ready.send(Err(detail.clone()));
                     let _ = fault.try_send(detail);
                 }
-                let _ = done.send(result);
+                let _ = done.send(result.map(|_| padded_frames));
             })?;
         let mut session = Self {
+            padded_frames: [0; 2],
             stop: Some(stop),
             finished,
         };
@@ -218,6 +245,23 @@ impl WindowsCaptureSession {
             }
         }
     }
+
+    pub(crate) fn continuity_warning(&self) -> Option<String> {
+        let mut tracks = Vec::new();
+        for (name, frames) in ["麦克风", "系统音频"].into_iter().zip(self.padded_frames) {
+            if frames > 0 {
+                let ms = frames as f64 * 1000.0 / RATE as f64;
+                tracks.push(format!("{name} {} 毫秒", (ms * 10.0).round() / 10.0));
+            }
+        }
+        (!tracks.is_empty()).then(|| {
+            format!(
+                "音频短暂断续后已继续采集。为保持两路同步，已补入静音（{}）。",
+                tracks.join("、")
+            )
+        })
+    }
+
     pub fn stop(&mut self) -> Result<()> {
         self.shutdown(Shutdown::Drain)
     }
@@ -226,9 +270,11 @@ impl WindowsCaptureSession {
             return Ok(());
         };
         let _ = stop.send(request);
-        self.finished
+        self.padded_frames = self
+            .finished
             .recv_timeout(GRACE + Duration::from_secs(2))
-            .context("WASAPI owner did not confirm shutdown")?
+            .context("WASAPI owner did not confirm shutdown")??;
+        Ok(())
     }
 }
 impl Drop for WindowsCaptureSession {
@@ -243,6 +289,7 @@ async fn supervise(
     mut tracks: [Track; 2],
     ready: &mpsc::Sender<Result<(), String>>,
     mut stop: oneshot::Receiver<Shutdown>,
+    padded_frames: &mut [u64; 2],
 ) -> Result<()> {
     crate::office_process::configure(&mut command);
     let mut child = command
@@ -290,6 +337,7 @@ async fn supervise(
             .send(Ok(()))
             .map_err(|_| anyhow!("WASAPI startup cancelled"))?;
         diagnostic(pid, "both tracks ready");
+        let mut reported = [false; 2];
         loop {
             let (kind, len) = timeout(Duration::from_secs(3), read_packet(&mut output, &mut bytes))
                 .await
@@ -297,6 +345,35 @@ async fn supervise(
             match kind {
                 MIC => tracks[0].push(epoch, &bytes[..len])?,
                 SYSTEM => tracks[1].push(epoch, &bytes[..len])?,
+                DISCONTINUITY => {
+                    if len != 17 {
+                        bail!("invalid WASAPI discontinuity packet length");
+                    }
+                    let index = match bytes[0] {
+                        MIC => 0,
+                        SYSTEM => 1,
+                        _ => bail!("invalid WASAPI discontinuity source"),
+                    };
+                    let at = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
+                    let padded = u64::from_le_bytes(bytes[9..17].try_into().unwrap());
+                    if at != tracks[index].next || at.checked_add(padded).is_none() {
+                        bail!("invalid WASAPI discontinuity position");
+                    }
+                    padded_frames[index] = padded_frames[index]
+                        .checked_add(padded)
+                        .context("WASAPI discontinuity total overflow")?;
+                    if !reported[index] {
+                        diagnostic(
+                            pid,
+                            if index == 0 {
+                                "microphone discontinuity"
+                            } else {
+                                "system discontinuity"
+                            },
+                        );
+                        reported[index] = true;
+                    }
+                }
                 LOCAL_CLOCK if len == 1 => diagnostic(
                     pid,
                     if bytes[0] == 0 {
