@@ -162,7 +162,7 @@ export function WorkspaceOverviewSidebar({
     { label: "移动到…", icon: FolderInput, disabled: !canMove, onSelect: () => {
       setRecordContextMenu(null); openMove({ kind: "record", id: recordContextRecord.id });
     } },
-    ...(onDeleteRecord ? [{ label: "删除", icon: Trash2, tone: "danger" as const, onSelect: () => {
+    ...(onDeleteRecord ? [{ label: "删除记录", icon: Trash2, tone: "danger" as const, onSelect: () => {
       setRecordContextMenu(null); void runRecordAction(() => onDeleteRecord(recordContextRecord), "删除记录失败");
     } }] : []),
   ] : [];

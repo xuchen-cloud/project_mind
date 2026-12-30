@@ -127,3 +127,49 @@ it('explains loading, placeholder defaults, and pending saves without losing the
  await waitFor(()=>expect(input.setModelBlock).toHaveBeenLastCalledWith('正在保存模型选择，请稍候'));
  await act(async()=>finish({ok:true}));
 });
+
+it('uses the opaque host menu surface even when WebView blur is unavailable', async () => {
+  const sheet = document.createElement('style');
+  sheet.textContent = (await import('./host.css?raw')).default;
+  const portal = document.createElement('div');
+  portal.className = 'dsh-ui-host dsh-ui-portals';
+  document.head.append(sheet);
+  document.body.append(portal);
+  try {
+    for (const dark of [false, true]) {
+      portal.toggleAttribute('data-ds-dark-theme', dark);
+      const style = getComputedStyle(portal);
+      expect(style.getPropertyValue('--dsw-menu-surface-fill').trim()).toBe('var(--dsw-alias-bg-layer-2)');
+      expect(style.getPropertyValue('--dsw-menu-backdrop-filter').trim()).toBe('none');
+    }
+  } finally {
+    sheet.remove();
+    portal.remove();
+  }
+});
+
+
+it('shows provider names only in headings while retaining complete model names for access and hover', async () => {
+  const input = props();
+  input.loadCatalog.mockResolvedValue({ ...catalog, groups: catalog.groups.map(group => ({ ...group, models: group.models.map(model => ({ ...model, name: 'Shared model' })) })) });
+  render(<ModelPicker {...input} />);
+  fireEvent.click(await screen.findByRole('button', { name: '选择模型：Shared model' }));
+  for (const provider of ['默认配置', '备用配置']) {
+    const row = screen.getByRole('menuitem', { name: `${provider} / Shared model` });
+    expect(row.querySelector('.mind-model-option__name')).toHaveTextContent('Shared model');
+    expect(row.querySelector('.mind-model-option')).toHaveAttribute('title', `${provider} / Shared model`);
+    expect(row.querySelector('.mind-model-option__provider')).toHaveTextContent(`${provider} /`);
+  }
+  const selected = screen.getByRole('menuitem', { name: '默认配置 / Shared model' });
+  const other = screen.getByRole('menuitem', { name: '备用配置 / Shared model' });
+  expect(selected.querySelector('svg')).not.toBeNull();
+  expect(other.querySelector('svg')).toBeNull();
+  const trigger = screen.getByRole('button', { name: '选择模型：Shared model' });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  expect(selected).toHaveFocus();
+  fireEvent.keyDown(selected, { key: 'ArrowDown' });
+  expect(other).toHaveFocus();
+  fireEvent.keyDown(other, { key: 'Tab' });
+  await waitFor(() => expect(input.selectModel).toHaveBeenCalledWith({ sessionId: 'one', provider: 'mind-profile-2', model: 'beta' }));
+});

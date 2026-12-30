@@ -11,7 +11,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ChevronDown, ChevronUp, Check, Pencil, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Check, Flag, Pencil, Trash2 } from "lucide-react";
 
 import { useDismissOnOutside } from "../../hooks/useDismissOnOutside";
 import { useMotionPresence } from "../../hooks/useMotionPresence";
@@ -31,7 +31,7 @@ import type {
   TodoRecord,
   TodoTagUpdateHandler,
 } from "../../lib/types";
-import { ActionContextMenu, Button, IconButton, ListPinIndicator, type ContextMenuAction } from "../../ui/components";
+import { ActionContextMenu, Button, IconButton, Tooltip, ListPinIndicator, type ContextMenuAction } from "../../ui/components";
 import { cn } from "../../ui/lib/cn";
 import { commitListLayoutChange } from "../../ui/listLayoutMotion";
 import {
@@ -417,11 +417,19 @@ export function TodoListItem({
         } as CSSProperties
       }
       onContextMenu={(event) => {
-        if (shouldIgnoreContextMenuTarget(event.target)) {
+        if (ignoreTodoMenuTarget(event.target)) {
           return;
         }
         event.preventDefault();
         onOpenContextMenu(todo.id, event.clientX, event.clientY);
+      }}
+      onKeyDown={event => {
+        if (!isContextMenuKey(event) || ignoreTodoMenuTarget(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = event.target instanceof HTMLElement ? event.target : event.currentTarget;
+        const rect = target.getBoundingClientRect();
+        onOpenContextMenu(todo.id, rect.left, rect.bottom);
       }}
       onPointerMove={handleCardPointerMove}
       onPointerLeave={handleCardPointerLeave}
@@ -436,6 +444,14 @@ export function TodoListItem({
                   value={todo.content}
                   progress={modern ? { finished: finishedSubItems.length, total: sortedProgresses.length, expanded, onToggle: () => commitExpanded() } : undefined}
                   dueDate={todo.dueDate}
+                  metadataAction={modern && !cardEditing && expanded ? <Tooltip label={priorityLabel}>
+                    <ShadcnButton variant="layout" size="layout" type="button" className="todo-task-priority"
+                      aria-label={`编辑优先级，${priorityLabel}`} title={priorityLabel}
+                      style={{ color: priorityColorValue(todo.priority) }}
+                      onClick={event => { event.stopPropagation(); setCardEditing(true); }}>
+                      <Flag size={14} aria-hidden="true" />
+                    </ShadcnButton>
+                  </Tooltip> : undefined}
                   editable={allowInlineEdit}
                   onError={onError}
                   internalReferenceContext={internalReferenceContext}
@@ -474,8 +490,6 @@ export function TodoListItem({
               {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </IconButton>}
             {pinned ? <ListPinIndicator className="todo-card__pin" /> : null}
-            {modern && !cardEditing && expanded && <ShadcnButton variant="layout" size="layout" type="button" className="todo-task-priority"
-              aria-label={`编辑优先级，${priorityLabel}`} onClick={() => setCardEditing(true)}>{priorityLabel}</ShadcnButton>}
             {!cardEditing ? <span className="todo-card__priority-mark" role="img" aria-label={priorityLabel} title={priorityLabel} /> : null}
           </div>
 
@@ -785,12 +799,21 @@ function TodoHistoryProgressItem({
         .filter(Boolean)
         .join(" ")}
       onContextMenu={(event) => {
-        if (progressContextActions.length === 0 || shouldIgnoreContextMenuTarget(event.target)) {
+        event.stopPropagation();
+        if (progressContextActions.length === 0 || ignoreTodoMenuTarget(event.target)) {
           return;
         }
         event.preventDefault();
-        event.stopPropagation();
         setContextMenu({ x: event.clientX, y: event.clientY });
+      }}
+      onKeyDown={event => {
+        if (!isContextMenuKey(event)) return;
+        event.stopPropagation();
+        if (progressContextActions.length === 0 || ignoreTodoMenuTarget(event.target)) return;
+        event.preventDefault();
+        const target = event.target instanceof HTMLElement ? event.target : event.currentTarget;
+        const rect = target.getBoundingClientRect();
+        setContextMenu({ x: rect.left, y: rect.bottom });
       }}
     >
       <div className="flex min-w-0 items-start gap-2">
@@ -865,4 +888,12 @@ function TodoHistoryProgressItem({
 
 function normalizeProgressDraft(value: string) {
   return value.replace(/\r?\n+/gu, " ");
+}
+
+function ignoreTodoMenuTarget(target: EventTarget | null) {
+  return shouldIgnoreContextMenuTarget(target) || (target instanceof Element && Boolean(target.closest('[role="menu"], select')));
+}
+
+function isContextMenuKey(event: { key: string; shiftKey: boolean; defaultPrevented: boolean; nativeEvent: { isComposing: boolean } }) {
+  return !event.defaultPrevented && !event.nativeEvent.isComposing && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey));
 }

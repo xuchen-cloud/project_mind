@@ -833,7 +833,7 @@ export function ProjectOverviewPage({
                       },
                     },
                     {
-                      label: "删除",
+                      label: "删除记录",
                       icon: Trash2,
                       tone: "danger",
                       onSelect: () => {

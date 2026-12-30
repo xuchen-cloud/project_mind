@@ -819,7 +819,7 @@ describe("TodoRail", () => {
     expect(onDeleteTodo).toHaveBeenCalledWith(4);
   });
 
-  it("updates todo priority from the context menu inline buttons", async () => {
+  it("updates todo priority from the context menu in one click", async () => {
     const user = userEvent.setup();
     const onUpdatePriority = vi.fn(async () => undefined);
 
@@ -830,7 +830,7 @@ describe("TodoRail", () => {
       clientY: 72,
     });
 
-    await user.click(screen.getByRole("button", { name: "P1 · 紧急且重要" }));
+    await user.click(screen.getByRole("menuitem", { name: "紧急且重要" }));
 
     expect(onUpdatePriority).toHaveBeenCalledWith(4, "urgent_important");
   });

@@ -13,6 +13,7 @@ describe("ActionContextMenu", () => {
   it("keeps the entry origin at the clamped pointer position", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 240 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 160 });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(42);
 
     render(
       <ActionContextMenu
@@ -220,7 +221,7 @@ describe("ActionContextMenu", () => {
     const onClose = vi.fn();
     const onBold = vi.fn();
 
-    const { container } = render(
+    render(
       <ActionContextMenu
         x={24}
         y={32}
@@ -264,7 +265,7 @@ describe("ActionContextMenu", () => {
     );
 
     const featuredItem = screen.getByRole("menuitem", { name: "正文" });
-    expect(container.querySelector(".context-menu__panel")?.className).toContain("w-[11rem]");
+    expect(featuredItem.closest(".context-menu__panel")).toHaveStyle({ width: "176px" });
     expect(featuredItem.dataset.featured).toBe("true");
     expect(featuredItem.dataset.selected).toBe("true");
     expect(screen.getByRole("group", { name: "文本格式" })).toBeInTheDocument();
@@ -437,6 +438,7 @@ describe("ActionContextMenu", () => {
     );
 
     const menu = screen.getByRole("menu", { name: "测试菜单" });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(176);
     const formatItem = screen.getByRole("menuitem", { name: "格式" });
     vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(rect({ left: 392, top: 32, right: 688, bottom: 80 }));
     vi.spyOn(formatItem, "getBoundingClientRect").mockReturnValue(rect({ left: 404, top: 40, right: 688, bottom: 78 }));
@@ -479,6 +481,7 @@ describe("ActionContextMenu", () => {
     );
 
     const menu = screen.getByRole("menu", { name: "测试菜单" });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(236);
     const styleItem = screen.getByRole("menuitem", { name: "样式" });
     Object.defineProperty(styleItem, "offsetTop", {
       configurable: true,
@@ -532,4 +535,45 @@ it("returns keyboard focus to the invoking row on Escape", async () => {
   await user.keyboard("{Escape}");
   expect(close).toHaveBeenCalledOnce();
   expect(row).toHaveFocus();
+});
+
+it("keeps quick actions and submenus reachable and returns one level at a time", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  render(<ActionContextMenu x={45} y={80} onClose={onClose} actions={[
+    { type: "quick-actions", actions: [{ key: "copy", label: "复制", onSelect: vi.fn() }] },
+    { type: "submenu", label: "样式", actions: [
+      { label: "禁用", disabled: true, onSelect: vi.fn() },
+      { label: "正文", onSelect: vi.fn() },
+      { label: "标题", onSelect: vi.fn() },
+    ] },
+    { label: "删除记录", tone: "danger", onSelect: vi.fn() },
+  ]} />);
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("button", { name: "复制" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}{ArrowRight}");
+  expect(screen.getByRole("menuitem", { name: "正文" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "标题" })).toHaveFocus();
+  await user.keyboard("{ArrowLeft}");
+  const parent = screen.getByRole("menuitem", { name: "样式" });
+  expect(parent).toHaveFocus();
+  expect(parent).toHaveAttribute("aria-expanded", "false");
+  await user.keyboard("{Enter}{Escape}");
+  expect(onClose).not.toHaveBeenCalled();
+  expect(parent).toHaveFocus();
+  expect(screen.getByRole("separator")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("bounds wide menus to the viewport and measures the rendered height", () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 260 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 300 });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(168);
+  render(<ActionContextMenu wide x={259} y={296} onClose={vi.fn()} actions={[
+    { type: "scroll-actions", actions: [{label: "多行标题", onSelect: vi.fn()}] },
+  ]} />);
+  const panel = screen.getByRole("menu").parentElement;
+  expect(panel).toHaveStyle({ width: "236px", left: "12px", top: "120px" });
 });

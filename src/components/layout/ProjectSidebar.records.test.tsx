@@ -252,8 +252,14 @@ describe("ProjectSidebar records", () => {
       />,
     );
 
+    const row = screen.getByRole("button", { name: /Kickoff Review/ });
+    row.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.getByRole("menu", { name: "记录操作" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(row).toHaveFocus();
     fireEvent.contextMenu(screen.getByText("Kickoff Review"));
-    await user.click(screen.getByRole("menuitem", { name: /删除/ }));
+    await user.click(screen.getByRole("menuitem", { name: "删除记录" }));
 
     expect(onDeleteRecord).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }));
   });

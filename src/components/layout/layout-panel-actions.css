@@ -103,12 +103,24 @@
   clip-path: inset(50%);
 }
 .mind-modern .todo-rail .todo-task-priority {
-  margin-left: var(--space-24);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-  color: var(--color-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border-radius: var(--radius-4);
 }
-.mind-modern .todo-rail .todo-task-priority:hover,
+.mind-modern .todo-rail .todo-task-priority:is(:hover, :focus-visible) {
+  background: var(--color-bg-hover);
+}
+.mind-modern .todo-rail .todo-task-priority:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.mind-modern .todo-rail .todo-task-meta .todo-task-priority svg { width: 14px; height: 14px; }
+
 .mind-modern .todo-rail .todo-task-meta__progress:hover { color: var(--color-accent); }
 .mind-modern .todo-rail .todo-card .todo-inline-content {
   font-size: var(--type-body-size);

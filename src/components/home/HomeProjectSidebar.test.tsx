@@ -216,12 +216,16 @@ it("keeps modern filters tucked away and exposes project switching", async () =>
   expect(screen.queryByRole("group",{name:"正文字号"})).toBeNull();
 });
 
-it("opens modern record actions with the keyboard without activating the record", async () => {
+it.each([{ key: "F10", shiftKey: true }, { key: "ContextMenu" }])("opens modern record actions with $key without activating the record", async keys => {
   useLayoutMode.setState({ mode: "modern" });
   const { onOpenRecord } = setup();
   const row = within(screen.getByRole("region", { name: "项目记录列表" })).getByRole("button", { name: "记录 1" });
   row.focus();
-  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  fireEvent.keyDown(row, keys);
   expect(await screen.findByRole("menuitem", { name: "置顶" })).toBeInTheDocument();
+  const menu = screen.getByRole("menu", { name: "记录操作" });
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(row).toHaveFocus();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   expect(onOpenRecord).not.toHaveBeenCalled();
 });

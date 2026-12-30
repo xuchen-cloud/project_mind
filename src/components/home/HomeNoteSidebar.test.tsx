@@ -96,3 +96,17 @@ it("project notes host the shared file panel independently of record search", ()
 });
 
 });
+
+it.each([{ key: "F10", shiftKey: true }, { key: "ContextMenu" }])("opens record actions with $key and returns focus on Escape", keys => {
+  const onOpenRecord = vi.fn();
+  render(<HomeNoteSidebar workspaceRoot="/workspace" records={records} activeRecordId={2} onOpenRecord={onOpenRecord} onOpenWorkspace={vi.fn()} onCreateRecord={vi.fn()} />);
+  const row = screen.getByRole("button", { name: "旧记录" });
+  row.focus();
+  fireEvent.keyDown(row, keys);
+  expect(screen.getByRole("menu", { name: "记录操作" })).toHaveFocus();
+  expect(screen.getByRole("menuitem", { name: "删除记录" })).toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(row).toHaveFocus();
+  expect(onOpenRecord).not.toHaveBeenCalled();
+});

@@ -24,7 +24,7 @@ import type { WorkspaceStatusSnapshot } from "../../lib/types";
 import { RecordConflictActions } from "./RecordConflictActions";
 
 import { useModernLayout } from "../../state/layout-mode";
-import { formatDateTime, formatHomeDate } from "../../lib/formatters";
+import { formatDateTime, formatHomeDate, formatRecentTime } from "../../lib/formatters";
 import { colorKeyForTagLabel } from "../../lib/tags";
 import { projectMindApi } from "../../services/projectMindApi";
 import { Button, IconButton, ListPinIndicator, TextField } from "../../ui/components";
@@ -569,7 +569,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
             </span>
           ) : (
             <div className="project-history-record__meta">
-              <span>{homepage ? (modern ? formatHomeDate(record.updatedAt, true) : formatHomeTimestamp(record.updatedAt)) : `更新于 ${formatDateTime(record.updatedAt)}`}</span>
+              {homepage && modern ? <time dateTime={record.updatedAt} title={formatHomeDate(record.updatedAt, true)}>{formatRecentTime(record.updatedAt)}</time> : <span>{homepage ? formatHomeTimestamp(record.updatedAt) : `更新于 ${formatDateTime(record.updatedAt)}`}</span>}
             </div>
           )}
           {!homepage || editing ? renderRecordActions() : null}
@@ -762,7 +762,7 @@ export function RecordListItem<TRecord extends RecordListItemRecord>({
         >
           {renderHeaderStack()}
           {openingFocusPage ? <span role="status" className="sr-only">正在打开记录…</span> : null}
-          {homepage ? <HomeRecordPreview html={record.contentHtml} markdown={record.contentMarkdown} active={active} /> : <CollapsibleRecordContent>
+          {homepage ? <HomeRecordPreview html={record.contentHtml} markdown={record.contentMarkdown} active={active} hideEmpty={modern && record.isVoice} /> : <CollapsibleRecordContent>
             <RichTextViewer
               html={record.contentHtml}
               markdown={record.contentMarkdown}

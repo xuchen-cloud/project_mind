@@ -1,6 +1,6 @@
 import { Button as ShadcnButton } from "../../ui/shadcn/button";
 import { ListChecks } from "lucide-react";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { splitContactMentionText, type ContactMentionTarget } from "../../lib/contactMentions";
 import type { InternalReferenceTarget } from "../../lib/internalReferences";
@@ -39,6 +39,7 @@ export function TodoInlineContentEditor({
   value,
   progress,
   dueDate,
+  metadataAction,
   editable,
   onSave,
   onError,
@@ -51,6 +52,7 @@ export function TodoInlineContentEditor({
   value: string;
   progress?: { finished: number; total: number; expanded: boolean; onToggle: () => void };
   dueDate?: string | null;
+  metadataAction?: ReactNode;
   editable: boolean;
   /** Publishes canonical content before resolving; the mutation owner reports request errors. */
   onSave: (content: string, dueDate?: string | null) => Promise<unknown> | void;
@@ -444,10 +446,11 @@ export function TodoInlineContentEditor({
         onOpenContactMention={onOpenContactMention ?? contactMentionOptions.onOpenContact}
       />
       {progress ? (
-        contacts.length || displayDueDate || progress.total ? <span className="todo-task-meta">
+        contacts.length || displayDueDate || progress.total || metadataAction ? <span className="todo-task-meta">
           {contacts.map(contact => <InternalReferenceInlineText key={contact.key} value={contact.token}
             variant="todo-contact" onOpenContactMention={onOpenContactMention ?? contactMentionOptions.onOpenContact} />)}
           {displayDueDate && <TodoDueDate value={displayDueDate} />}
+          {metadataAction}
           {progress.total > 0 && <ShadcnButton variant="layout" size="layout" type="button" className="todo-task-meta__progress"
             aria-expanded={progress.expanded}
             aria-label={`${progress.expanded ? "收起" : "展开"}子任务，已完成 ${progress.finished} / ${progress.total}`}

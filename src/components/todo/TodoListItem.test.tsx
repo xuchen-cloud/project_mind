@@ -59,6 +59,17 @@ describe("TodoListItem", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
+  it("keeps expanded priority next to the due date and opens priority editing without starting title editing", async () => {
+    useLayoutMode.setState({ mode: "modern" });
+    const user = userEvent.setup();
+    renderItem({ dueDate: "2026-12-30" }, { expanded: true, allowInlineEdit: true });
+    const priority = screen.getByRole("button", { name: "编辑优先级，P3 · 不紧急但重要" });
+    expect(priority.closest(".todo-task-meta")?.querySelector(".todo-due-date")).toBeInTheDocument();
+    await user.click(priority);
+    expect(screen.getByRole("button", { name: "P3 · 不紧急但重要" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("does not render the old priority dot button", () => {
     renderItem();
 
@@ -126,6 +137,46 @@ describe("TodoListItem", () => {
     });
 
     expect(onOpenContextMenu).toHaveBeenCalledWith(7, 120, 48);
+  });
+
+  it("opens the task menu from a focused non-input control with keyboard shortcuts", () => {
+    const onOpenContextMenu = vi.fn();
+    renderItem({}, { onOpenContextMenu });
+    const control = screen.getByRole("button", { name: "标记为已完成" });
+    vi.spyOn(control, "getBoundingClientRect").mockReturnValue({ left: 24, bottom: 60 } as DOMRect);
+    fireEvent.keyDown(control, { key: "F10", shiftKey: true });
+    fireEvent.keyDown(control, { key: "ContextMenu" });
+    expect(onOpenContextMenu.mock.calls).toEqual([[7, 24, 60], [7, 24, 60]]);
+  });
+
+  it("keeps subitem context menus local and restores their focused opener on Escape", () => {
+    const onOpenContextMenu = vi.fn();
+    renderItem({ progresses: [{ id: 31, todoId: 7, todoRevision: 1, content: "子项", progressDate: "2026-04-05", createdAt: "2026-04-05", status: "unfinished", completedAt: null, orderIndex: 0 }] }, { onOpenContextMenu });
+    const control = screen.getByRole("button", { name: "标记子项完成" });
+    control.focus();
+    fireEvent.keyDown(control, { key: "F10", shiftKey: true });
+    const menu = screen.getByRole("menu", { name: "Todo 子项操作" });
+    expect(onOpenContextMenu).not.toHaveBeenCalled();
+    fireEvent.contextMenu(menu);
+    expect(onOpenContextMenu).not.toHaveBeenCalled();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(control).toHaveFocus();
+    fireEvent.contextMenu(control, { clientX: 30, clientY: 40 });
+    expect(screen.getByRole("menu", { name: "Todo 子项操作" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Todo 子项操作" }), { key: "Escape" });
+    fireEvent.keyDown(control, { key: "ContextMenu" });
+    expect(screen.getByRole("menu", { name: "Todo 子项操作" })).toBeInTheDocument();
+    expect(onOpenContextMenu).not.toHaveBeenCalled();
+  });
+
+  it("preserves native editing context-menu keys", async () => {
+    const onOpenContextMenu = vi.fn();
+    renderItem({}, { onOpenContextMenu, allowInlineEdit: true });
+    fireEvent.click(screen.getByRole("button", { name: todo.content }));
+    const editor = screen.getByRole("textbox");
+    fireEvent.keyDown(editor, { key: "F10", shiftKey: true });
+    fireEvent.contextMenu(editor);
+    expect(onOpenContextMenu).not.toHaveBeenCalled();
   });
 
   it("does not render an empty tag editor by default", () => {

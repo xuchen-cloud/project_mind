@@ -344,7 +344,7 @@ it("opens record actions and commits trimmed names, while Escape, IME and unchan
   fireEvent.keyDown(input, { key: "Enter" });
   expect(props.onRenameRecord).toHaveBeenCalledExactlyOnceWith(records[0], "新名称");
   fireEvent.contextMenu(recordList().getByRole("button", { name: /Needle 标题/ }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "删除记录" }));
   expect(props.onDeleteRecord).toHaveBeenCalledExactlyOnceWith(records[0]);
 });
 
@@ -359,7 +359,7 @@ it("reports rejected record rename and delete operations", async () => {
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(useFeedbackStore.getState().toasts).toEqual(expect.arrayContaining([expect.objectContaining({ tone: "error", detail: "rename failed" })])));
   fireEvent.contextMenu(recordList().getByRole("button", { name: /Needle 标题/ }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "删除记录" }));
   await waitFor(() => expect(useFeedbackStore.getState().toasts).toEqual(expect.arrayContaining([expect.objectContaining({ tone: "error", detail: "delete failed" })])));
 });
 
@@ -430,4 +430,18 @@ it("opens compact record actions from the keyboard and keeps rename outside butt
   fireEvent.keyDown(input, { key: "Enter" });
   expect(props.onOpenRecord).not.toHaveBeenCalled();
   expect(props.onRenameRecord).not.toHaveBeenCalled();
+});
+
+it.each([{ key: "F10", shiftKey: true }, { key: "ContextMenu" }])("returns focus to the workspace record after dismissing $key actions", keys => {
+  const props = sidebarProps({ section: "records", records });
+  render(<WorkspaceOverviewSidebar {...props} />);
+  const row = recordList().getByRole("button", { name: "Needle 标题" });
+  row.focus();
+  fireEvent.keyDown(row, keys);
+  const menu = screen.getByRole("menu", { name: "记录操作" });
+  expect(menu).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(row).toHaveFocus();
+  expect(props.onOpenRecord).not.toHaveBeenCalled();
 });

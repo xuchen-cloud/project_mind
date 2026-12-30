@@ -59,7 +59,13 @@ export function ModelPicker({ sessionId, locked, useProjection, loadCatalog, sel
   for (const provider of catalog?.groups ?? []) {
     if (!provider.models.length) continue;
     items.push({ type: 'label', id: provider.id, text: provider.name });
-    for (const option of provider.models) items.push({ id: selectionId({ provider: provider.id, model: option.id }), label: `${provider.name} / ${option.name || option.id}`, disabled: saving });
+    for (const option of provider.models) {
+      const name = option.name || option.id;
+      items.push({ id: selectionId({ provider: provider.id, model: option.id }),
+        label: <span className="mind-model-option" title={`${provider.name} / ${name}`}>
+          <span className="mind-model-option__provider">{provider.name} /</span>{' '}<span className="mind-model-option__name">{name}</span>
+        </span>, disabled: saving });
+    }
   }
   if (!loading && !catalog?.groups.some(provider => provider.models.length) && !error)
     items.push({ type: 'label', id: 'empty', text: '请先在模型设置中添加可用模型' });
