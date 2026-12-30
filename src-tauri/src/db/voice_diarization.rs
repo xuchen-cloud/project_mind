@@ -19,6 +19,7 @@ impl Database {
         active_ms: u64,
         capture_epoch: u64,
         auto_diarization: bool,
+        continuity_warning: Option<&str>,
     ) -> Result<PersistedVoiceSession> {
         let tx = self.conn.unchecked_transaction()?;
         let session = self.voice_session_transition(
@@ -29,9 +30,10 @@ impl Database {
             active_ms,
             capture_epoch,
         )?;
-        if let Some(reason) = pause_reason.filter(|r| {
-            r.starts_with("storage_fault:") || r.starts_with("capture_fault:")
-        }) {
+        if let Some(reason) = pause_reason
+            .filter(|r| r.starts_with("storage_fault:") || r.starts_with("capture_fault:"))
+            .or(continuity_warning)
+        {
             tx.execute(
                 "INSERT INTO voice_timeline_events(session_id, epoch, kind, media_position_ms, reason, created_at)
                  VALUES (?1, ?2, 'capture_warning', ?3, ?4, ?5)",
@@ -798,18 +800,141 @@ mod tests {
         .unwrap();
         db.conn.execute_batch("CREATE TRIGGER reject_diarization BEFORE INSERT ON voice_diarization BEGIN SELECT RAISE(ABORT,'enqueue failed'); END;").unwrap();
         assert!(db
-            .voice_session_save_stopped("atomic", session.revision, "ended", None, 1000, 1, true)
+            .voice_session_save_stopped(
+                "atomic",
+                session.revision,
+                "ended",
+                None,
+                1000,
+                1,
+                true,
+                Some("原音存在补零")
+            )
             .is_err());
         let unchanged = db.voice_session_get("atomic").unwrap().unwrap();
         assert_eq!(unchanged.lifecycle, session.lifecycle);
         assert_eq!(unchanged.revision, session.revision);
         assert!(!db.voice_diarization_has_pending().unwrap());
+        let warnings: i64 = db.conn.query_row(
+            "SELECT count(*) FROM voice_timeline_events WHERE session_id='atomic' AND kind='capture_warning'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(warnings, 0);
         db.conn
             .execute_batch("DROP TRIGGER reject_diarization")
             .unwrap();
-        db.voice_session_save_stopped("atomic", session.revision, "ended", None, 1000, 1, true)
-            .unwrap();
+        db.voice_session_save_stopped(
+            "atomic",
+            session.revision,
+            "ended",
+            None,
+            1000,
+            1,
+            true,
+            Some("原音存在补零"),
+        )
+        .unwrap();
         assert!(db.voice_diarization_has_pending().unwrap());
+        let warnings: i64 = db.conn.query_row(
+            "SELECT count(*) FROM voice_timeline_events WHERE session_id='atomic' AND kind='capture_warning'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(warnings, 1);
+    }
+
+    #[test]
+    fn continuity_warning_survives_pause_and_end_with_fault_priority() {
+        for fault in [
+            None,
+            Some("capture_fault: device lost"),
+            Some("storage_fault: disk full"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut db = Database::open(&root.path().join("db.sqlite"), root.path(), None).unwrap();
+            let session = db
+                .voice_session_create(
+                    &RecordTarget::Workspace,
+                    "diarization",
+                    "diarization",
+                    "Voice",
+                )
+                .unwrap();
+            let target = VoiceRecordLookup::Workspace {
+                record_id: session.workspace_note_id.unwrap(),
+            };
+            let paused = db
+                .voice_session_save_stopped(
+                    "diarization",
+                    session.revision,
+                    "paused",
+                    fault.or(Some("manual")),
+                    1000,
+                    1,
+                    false,
+                    Some("原音存在补零"),
+                )
+                .unwrap();
+            assert_eq!(paused.pause_reason.as_deref(), fault.or(Some("manual")));
+            let resumed = db
+                .voice_session_transition(
+                    "diarization",
+                    paused.revision,
+                    "recording",
+                    None,
+                    1000,
+                    2,
+                )
+                .unwrap();
+            let ended = db
+                .voice_session_save_stopped(
+                    "diarization",
+                    resumed.revision,
+                    "ended",
+                    Some("manual"),
+                    1000,
+                    2,
+                    false,
+                    Some("第二段原音存在补零"),
+                )
+                .unwrap();
+            assert_eq!(ended.lifecycle, "ended");
+            assert_eq!(
+                db.voice_playback_get(&target)
+                    .unwrap()
+                    .unwrap()
+                    .capture_warning
+                    .as_deref(),
+                Some(fault.unwrap_or("第二段原音存在补零"))
+            );
+            let warnings: i64 = db.conn.query_row(
+                "SELECT count(*) FROM voice_timeline_events WHERE session_id='diarization' AND kind='capture_warning'",
+                [], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(warnings, 2);
+            if fault.is_some() {
+                for reason in [
+                    "capture_fault: latest device fault",
+                    "capture_fault_extra: soft notice",
+                    "storage_fault_extra: soft notice",
+                    "CAPTURE_FAULT: soft notice",
+                ] {
+                    db.conn.execute(
+                        "INSERT INTO voice_timeline_events(session_id, epoch, kind, media_position_ms, reason, created_at)
+                         VALUES ('diarization', 3, 'capture_warning', 1000, ?1, ?2)",
+                        params![reason, now_iso()],
+                    ).unwrap();
+                    assert_eq!(
+                        db.voice_playback_get(&target)
+                            .unwrap()
+                            .unwrap()
+                            .capture_warning
+                            .as_deref(),
+                        Some("capture_fault: latest device fault"),
+                    );
+                }
+            }
+            drop(root);
+        }
     }
 
     fn setup() -> (tempfile::TempDir, Database, VoiceRecordLookup) {

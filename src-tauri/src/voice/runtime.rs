@@ -700,6 +700,7 @@ fn save_stopped_session(db: &Database, active: &mut ActiveSession) -> Result<()>
         db.voice_saved_duration_ms(id)?,
         active.persisted.capture_epoch,
         auto_diarization,
+        saved.continuity_warning.as_deref(),
     )?;
     active.pending_save = None;
     Ok(())
@@ -1150,6 +1151,7 @@ struct StoppedRun {
     manifests: Vec<AudioChunkManifest>,
     results: Vec<Result<RecognitionUpdate>>,
     storage_error: Option<String>,
+    continuity_warning: Option<String>,
 }
 
 fn stop_capture_run(run: Option<CaptureRun>) -> Result<StoppedRun> {
@@ -1158,13 +1160,22 @@ fn stop_capture_run(run: Option<CaptureRun>) -> Result<StoppedRun> {
             manifests: Vec::new(),
             results: Vec::new(),
             storage_error: None,
+            continuity_warning: None,
         });
     };
     let mut storage_error = None;
+    #[cfg(target_os = "windows")]
+    let mut continuity_warning = None;
+    #[cfg(not(target_os = "windows"))]
+    let continuity_warning = None;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(mut capture) = run.capture.take() {
         if let Err(error) = capture.stop() {
             storage_error = Some(format!("capture_fault: {error}"));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            continuity_warning = capture.continuity_warning();
         }
         drop(capture);
     }
@@ -1200,6 +1211,7 @@ fn stop_capture_run(run: Option<CaptureRun>) -> Result<StoppedRun> {
     Ok(StoppedRun {
         manifests,
         storage_error,
+        continuity_warning,
         results,
     })
 }
@@ -1561,6 +1573,35 @@ mod tests {
             },
             fault_send,
         )
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn continuity_warning_is_saved_without_changing_user_stop_reason() {
+        for phase in ["paused", "ending"] {
+            let root = tempfile::tempdir().unwrap();
+            let mut db =
+                Database::open(&root.path().join("voice.sqlite"), root.path(), None).unwrap();
+            let (mut runtime, _faults) = stopped_capture_runtime(&mut db, root.path(), false, 0);
+            let active = runtime.active.as_mut().unwrap();
+            stop_for_save(active, phase, "user").unwrap();
+            let saved = active.pending_save.as_mut().unwrap();
+            saved.continuity_warning = Some("原音存在补零".into());
+            assert!(saved.storage_error.is_none());
+            save_stopped_session(&db, active).unwrap();
+            assert_eq!(active.persisted.pause_reason.as_deref(), Some("user"));
+            assert_eq!(
+                active.persisted.lifecycle,
+                if phase == "ending" { "ended" } else { "paused" }
+            );
+            let playback = db
+                .voice_playback_get(&super::super::contracts::VoiceRecordLookup::Workspace {
+                    record_id: active.persisted.workspace_note_id.unwrap(),
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(playback.capture_warning.as_deref(), Some("原音存在补零"));
+        }
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]

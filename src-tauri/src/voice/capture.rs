@@ -7,6 +7,8 @@ mod preflight;
 mod wasapi_clock;
 #[cfg(any(test, target_os = "windows"))]
 mod wasapi_process;
+#[cfg(test)]
+pub(crate) use wasapi_process::tests::recovered_tracks;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
