@@ -1,5 +1,5 @@
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Volume2 } from "lucide-react";
+import { ChevronDown, ChevronUp, CopyPlus, RefreshCw, Search, Volume2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { VoiceRecordLookup, VoiceTranscriptCursor, VoiceTranscriptPage, VoiceSpeaker, VoiceSpeakerTurn } from "../../lib/voice-types";
@@ -9,7 +9,13 @@ import { voiceApi } from "../../services/voiceApi";
 import { desktopApi } from "../../services/desktopApi";
 import { projectMindApi } from "../../services/projectMindApi";
 import { ContactMentionPicker } from "../contact/ContactMentionPicker";
-import { Button, SurfaceCard, TextField } from "../../ui/components";
+import { Button, IconButton, SearchField, SurfaceCard, TextField } from "../../ui/components";
+import { useModernLayout } from "../../state/layout-mode";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "../../ui/shadcn/tabs";
+import { HomeSidebarList } from "../home/HomeSidebarList";
+import { VoiceMinutesContent, plainMinutes } from "./VoiceMinutesContent";
+import { formatTime } from "./voice-time";
+import { VoiceTranscriptRows } from "./VoiceTranscriptRows";
 import { VoicePlaybackControls, type VoicePlaybackHandle } from "./VoicePlaybackControls";
 
 export interface VoiceRecordPanelProps {
@@ -19,12 +25,6 @@ export interface VoiceRecordPanelProps {
   sourceNavigationKey?: string;
   onMinutesCommitted?: () => void;
   onCopyMinutes?: (content: string) => Promise<void>;
-}
-
-function formatTime(milliseconds: number) {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 type SpeakerInterval = { turn: VoiceSpeakerTurn; maxEnd: number; left: SpeakerInterval | null; right: SpeakerInterval | null };
@@ -82,11 +82,14 @@ function SpeakerContactSelector({ speaker, busy, onLink }: { speaker: VoiceSpeak
   </div>;
 }
 
-export function VoiceRecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, sourceNavigationKey, onMinutesCommitted, onCopyMinutes }: VoiceRecordPanelProps) {
+export function VoiceRecordPanel(props: VoiceRecordPanelProps) {
+  return <RecordPanel key={JSON.stringify(props.target)} {...props} />;
+}
+
+function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, sourceNavigationKey, onMinutesCommitted, onCopyMinutes }: VoiceRecordPanelProps) {
   const queryClient = useQueryClient();
-  const targetKey = JSON.stringify(requestedTarget);
-  // Keep observation lifetimes stable when parents recreate the same lookup.
-  const target = useMemo(() => requestedTarget, [targetKey]);
+  // The keyed panel owns one target for its entire observation lifetime.
+  const [target] = useState(requestedTarget);
   const voiceReads = useMemo(() => ({
     active: false,
     visible: false,
@@ -231,7 +234,24 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
     setReady(available);
     setTotalMs(duration);
   }, []);
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const modern = useModernLayout();
+  const [classicOpen, setTranscriptOpen] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const [expanded, setExpanded] = useState(true);
+  const [search, setSearch] = useState<string | null>(null);
+  const [citation, setCitation] = useState<number | null>(null);
+  const active = selected ?? (recording ? "transcript" : "minutes");
+  const transcriptOpen = modern ? expanded && active === "transcript" : classicOpen;
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const transcriptTab = useRef<HTMLButtonElement>(null);
+  const transcriptScroll = useRef<HTMLDivElement>(null);
+  const position = useRef(0);
+  const listener = useRef<((ms: number) => void) | null>(null);
+  const onPositionChange = useCallback((ms: number) => {
+    position.current = ms;
+    listener.current?.(ms);
+  }, []);
+  const detailsId = useId();
   const transcriptId = useId();
   const [minutesError, setMinutesError] = useState<string | null>(null);
   const [generatingMinutes, setGeneratingMinutes] = useState(false);
@@ -249,8 +269,8 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
     retry: false,
   });
   const minutesBusy = generatingMinutes || ["pending", "running"].includes(minutesQuery.data?.status ?? "");
-  const displayedMinutes = minutesQuery.data?.status === "running" && minutesQuery.data.preview
-    ? minutesQuery.data.preview : minutesQuery.data?.content;
+  const preview = minutesQuery.data?.status === "running" && minutesQuery.data.preview;
+  const displayedMinutes = preview || minutesQuery.data?.content;
   useEffect(() => {
     const version = minutesQuery.data?.version;
     if (version == null) return;
@@ -290,9 +310,12 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
       void refreshAfterVoiceRead("voice-minutes");
     }
   }, [recoveryProgress, hasRecoveredTranscript, refreshAfterVoiceRead, voiceReads]);
+  // Start at the exact cited millisecond, even beyond the first page. Keep
+  // ordinary history (and its live append cursor) in its own query.
+  const from = modern ? citation : null;
   const transcriptQuery = useInfiniteQuery({
-    queryKey: ["voice-transcript", target],
-    initialPageParam: null as VoiceTranscriptCursor | null,
+    queryKey: from == null ? ["voice-transcript", target] : ["voice-transcript", target, from],
+    initialPageParam: (from == null ? null : { startMs: from, id: "" }) as VoiceTranscriptCursor | null,
     queryFn: async ({ pageParam }) => {
       const page = await voiceApi.transcriptList({ target, after: pageParam, limit: 100 });
       if (!page) throw new Error("语音记录不存在");
@@ -333,8 +356,8 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
       }
       return null;
     },
-    enabled: transcriptOpen && visible && recording && !!transcriptQuery.data && !transcriptQuery.hasNextPage,
-    refetchInterval: transcriptOpen && visible && recording ? 1_000 : false,
+    enabled: from == null && transcriptOpen && visible && recording && !!transcriptQuery.data && !transcriptQuery.hasNextPage,
+    refetchInterval: from == null && transcriptOpen && visible && recording ? 1_000 : false,
     retry: false,
   });
 
@@ -405,7 +428,7 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
     setCopyingMinutes(true);
     setMinutesError(null);
     try {
-      await onCopyMinutes(minutesQuery.data.content);
+      await onCopyMinutes(plainMinutes(minutesQuery.data.content));
     } catch (error) {
       setMinutesError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -413,17 +436,94 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
     }
   };
 
+  const speakers = ended ? <section aria-label="说话人区分" className={modern ? "voice-speakers" : "mt-4 border-t border-border pt-3"}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {!modern && <h3 className="text-body font-medium text-text">说话人</h3>}
+      {!diarizationQuery.isPending && (!diarizationQuery.data || ["not_started", "failed"].includes(diarizationQuery.data.status)) ? (
+        speakerModelQuery.data?.ready ? <Button size="sm" variant="secondary" disabled={speakerBusy} onClick={() => void startDiarization()}>{speakerBusy ? "提交中…" : diarizationQuery.data?.status === "failed" ? "重试说话人区分" : "开始区分说话人"}</Button>
+          : <p className="mt-2 text-caption text-text-muted">请前往设置 → 语音记录，下载并启用说话人区分。</p>
+      ) : null}
+    </div>
+    {diarizationQuery.isPending ? <p className="mt-2 text-caption text-text-muted">正在读取说话人状态…</p> : null}
+    {["pending", "running"].includes(diarizationQuery.data?.status ?? "") ? <p role="status" className="mt-2 text-caption text-text-muted">{diarizationQuery.data?.status === "running" ? "正在本地区分说话人…" : "等待本地区分说话人（本地转写优先）"}</p> : null}
+    {diarizationQuery.data?.status === "ready" ? <div className="mt-2 grid gap-2">
+      {diarizationQuery.data.speakers.length === 0 ? <p className="text-caption text-text-muted">未检测到说话人</p> : null}
+      <p className="text-caption text-text-muted">{modern ? "修改名称会同步更新本次录音的说话人标签。" : "名称用于此录音的全部转写标签，不修改原始转写；一段可能包含多位说话人。"}</p>
+      {diarizationQuery.data.speakers.map((speaker) => <div key={`${diarizationQuery.data?.sessionId}:${speaker.id}`} className="voice-speaker flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-caption text-text-muted"><span>说话人{speaker.id}的名称</span><TextField value={speakerDrafts[speaker.id] ?? speaker.name} onChange={(event) => setSpeakerDrafts((current) => ({ ...current, [speaker.id]: event.target.value }))} /></label>
+        <Button size="sm" variant="secondary" disabled={speakerBusy || speakerDrafts[speaker.id] === undefined} onClick={() => void renameSpeaker(speaker.id, speakerDrafts[speaker.id] ?? speaker.name)} aria-label={`保存说话人${speaker.id}`}>{modern ? "保存" : `保存说话人${speaker.id}`}</Button>
+        <SpeakerContactSelector speaker={speaker} busy={speakerBusy} onLink={(contactId) => linkSpeakerContact(speaker.id, contactId)} />
+      </div>)}
+    </div> : null}
+    {speakerError || diarizationQuery.data?.error || diarizationQuery.error || speakerModelQuery.error ? <p role="alert" className="mt-2 text-caption text-danger">{speakerError || diarizationQuery.data?.error || String(diarizationQuery.error ?? speakerModelQuery.error)}</p> : null}
+    {diarizationQuery.isError ? <Button size="sm" variant="secondary" onClick={() => void diarizationQuery.refetch()}>重新读取说话人状态</Button> : null}
+  </section> : null;
+  const transcript = <>
+    {playbackQuery.data?.recognitionError ? <p role="alert" className="mb-2 text-caption text-danger">本次录音的转写曾中断，可能缺少部分内容。{playbackQuery.data.recognitionError}</p> : null}
+    {transcriptQuery.isPending ? <p className="text-body text-text-muted">正在加载转写…</p> : null}
+    {liveTranscriptQuery.isError ? <p role="alert" className="text-body text-danger">转写更新失败：{String(liveTranscriptQuery.error)}</p> : null}
+    {transcriptQuery.isError ? <p role="alert" className="text-body text-danger">转写加载失败：{String(transcriptQuery.error)}</p> : null}
+    {!transcriptQuery.isPending && !transcriptQuery.isError && segments.length === 0 ? (
+      <p className="text-body text-text-muted">暂无转写。</p>
+    ) : null}
+    {modern ? <VoiceTranscriptRows segments={segments} labels={speakerLabels} query={search ?? ""}
+      availableMs={ready ? totalMs : -1} position={position} listener={listener} seek={seek} /> : (
+      <ol className="grid gap-1">
+        {segments.map((segment) => (
+          <li key={segment.id}>
+            <Button variant="layout" size="layout" type="button" className="w-full min-w-0 whitespace-normal rounded-[var(--radius-6)] px-2 py-1.5 text-left [overflow-wrap:anywhere] text-body text-text hover:bg-bg-hover disabled:cursor-not-allowed disabled:text-text-muted"
+              disabled={!ready || segment.startMs > totalMs}
+              onClick={() => seek(segment.startMs)}
+              title={segment.startMs > totalMs ? "对应音频尚不可用" : undefined}>
+              <span className="mr-2 font-mono text-caption tabular-nums text-text-muted">{formatTime(segment.startMs)}</span>
+              {diarizationQuery.data?.status === "ready" ? <span className="mr-2 text-caption text-text-muted">{speakerLabels.get(segment.id)}</span> : null}
+              {segment.text}
+            </Button>
+          </li>
+        ))}
+      </ol>
+    )}
+    {transcriptQuery.hasNextPage ? (
+      <Button type="button" size="sm" variant="secondary" className="mt-2"
+        disabled={transcriptQuery.isFetchingNextPage}
+        onClick={() => void transcriptQuery.fetchNextPage()}>
+        {transcriptQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
+      </Button>
+    ) : null}
+  </>;
+
+  const player = (
+    <VoicePlaybackControls ref={playbackRef} sessionId={playbackQuery.data.sessionId} chunks={playbackQuery.data.chunks}
+      visible={visible} sourceTimeMs={sourceTimeMs} sourceNavigationKey={sourceNavigationKey} onAvailability={onPlaybackAvailability} onPositionChange={modern ? onPositionChange : undefined} />
+  );
+
+  function openCitation(ms: number) {
+    if (transcriptScroll.current) transcriptScroll.current.scrollTop = 0;
+    setCitation(ms);
+    setSearch(null);
+    setSelected("transcript");
+    if (ready && ms <= totalMs) seek(ms);
+    transcriptTab.current?.focus({ preventScroll: true });
+  }
+
+  const minutesFailure = minutesError || minutesQuery.data?.error || minutesQuery.error;
+  const toggleSearch = () => {
+    if (search !== null) searchButton.current?.focus();
+    setSearch(search === null ? "" : null);
+  };
   return (
     <SurfaceCard as="section" subtle aria-label="录音播放" className="voice-record-panel min-w-0 classic:rounded-[var(--radius-10)] classic:p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-body font-medium text-text">
-          <Volume2 size={16} className="text-accent" />
-          录音
-        </h2>
-        <span className="text-caption text-text-muted">
-          {playbackQuery.data.phase === "ended" ? playbackQuery.data.captureWarning ? "部分原音已保存" : "已保存" : "录制尚未结束"}
-        </span>
-      </div>
+      {!modern ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-body font-medium text-text">
+            <Volume2 size={16} className="text-accent" />
+            录音
+          </h2>
+          <span className="text-caption text-text-muted">
+            {playbackQuery.data.phase === "ended" ? playbackQuery.data.captureWarning ? "部分原音已保存" : "已保存" : "录制尚未结束"}
+          </span>
+        </div>
+      ) : !ended ? <p className="mb-2 text-caption text-text-muted">录制尚未结束</p> : null}
       {playbackQuery.data.captureWarning ? <p role="alert" className="mb-2 text-caption text-danger">原音可能不完整：{playbackQuery.data.captureWarning}</p> : null}
       {playbackQuery.isError ? <p role="alert" className="mb-2 text-caption text-danger">录音刷新失败：{String(playbackQuery.error)}</p> : null}
       {recoveryQuery.isError ? <p role="alert" className="mb-2 text-caption text-danger">补转写状态读取失败：{String(recoveryQuery.error)}</p> : null}
@@ -444,89 +544,100 @@ export function VoiceRecordPanel({ target: requestedTarget, visible = true, sour
           ) : null}
         </div>
       ) : null}
-      <VoicePlaybackControls ref={playbackRef} sessionId={playbackQuery.data.sessionId} chunks={playbackQuery.data.chunks}
-        visible={visible} sourceTimeMs={sourceTimeMs} sourceNavigationKey={sourceNavigationKey} onAvailability={onPlaybackAvailability} />
-      {ended ? <section aria-label="说话人区分" className="mt-4 border-t border-border pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-body font-medium text-text">说话人</h3>
-          {!diarizationQuery.isPending && (!diarizationQuery.data || ["not_started", "failed"].includes(diarizationQuery.data.status)) ? (
-            speakerModelQuery.data?.ready ? <Button size="sm" variant="secondary" disabled={speakerBusy} onClick={() => void startDiarization()}>{speakerBusy ? "提交中…" : diarizationQuery.data?.status === "failed" ? "重试说话人区分" : "开始区分说话人"}</Button>
-              : <p className="mt-2 text-caption text-text-muted">请前往设置 → 语音记录，下载并启用说话人区分。</p>
+      {modern ? <>
+        <div className="voice-reader__player">
+          <div className="min-w-0">{player}</div>
+          <IconButton type="button" size="sm" title={expanded ? "收起录音详情" : "展开录音详情"}
+            aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>
+            <ChevronDown size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+        {minutesFailure ? <p role="alert" className="mt-2 text-caption text-danger">{String(minutesFailure)}</p> : null}
+        <div id={detailsId} className="voice-reader__details" inert={!expanded} aria-hidden={!expanded}>
+          <Tabs value={active} onValueChange={setSelected} className="voice-reader">
+            <div className="voice-reader__bar">
+              <TabsList variant="line" aria-label="录音详情">
+                <TabsTrigger value="minutes">会议纪要</TabsTrigger>
+                <TabsTrigger value="transcript" ref={transcriptTab}>转写原文</TabsTrigger>
+                {ended && <TabsTrigger value="speakers">说话人</TabsTrigger>}
+              </TabsList>
+              <div className="flex items-center">
+                {active === "minutes" && displayedMinutes && !minutesBusy && <>
+                  {onCopyMinutes && <IconButton type="button" size="sm" title={copyingMinutes ? "复制中…" : "复制到正文"}
+                    disabled={copyingMinutes} onClick={() => void copyMinutes()}><CopyPlus size={15} /></IconButton>}
+                  <IconButton type="button" size="sm" title="重新生成纪要和标题" onClick={() => void generateMinutes()}><RefreshCw size={14} /></IconButton>
+                </>}
+                {active === "transcript" && <IconButton ref={searchButton} type="button" size="sm"
+                  title={search === null ? "搜索原文" : "关闭搜索"} aria-expanded={search !== null} onClick={toggleSearch}>
+                  {search === null ? <Search size={15} /> : <X size={15} />}
+                </IconButton>}
+              </div>
+            </div>
+            <TabsContent value="minutes" forceMount hidden={active !== "minutes"}>
+              <HomeSidebarList label="会议纪要内容" keyboardScroll>
+                {minutesBusy && <p role="status" className="mb-2 text-caption text-text-muted">正在生成纪要…</p>}
+                {displayedMinutes ? <VoiceMinutesContent content={displayedMinutes} onCitation={preview ? undefined : openCitation} />
+                  : minutesQuery.isPending ? <p className="text-body text-text-muted">正在读取纪要…</p>
+                  : !minutesBusy && <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-body text-text-muted">根据转写原文生成纪要和标题。</p>
+                    <Button type="button" size="sm" onClick={() => void generateMinutes()}>生成纪要</Button>
+                  </div>}
+              </HomeSidebarList>
+            </TabsContent>
+            <TabsContent value="transcript" className="voice-reader__transcript" forceMount hidden={active !== "transcript"}>
+              {search !== null && <SearchField autoFocus aria-label="搜索原文" placeholder={transcriptQuery.hasNextPage || from != null ? "搜索已加载的原文" : "搜索原文"}
+                value={search} onChange={event => {
+                  if (transcriptScroll.current) transcriptScroll.current.scrollTop = 0;
+                  setSearch(event.target.value);
+                }}
+                onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); toggleSearch(); } }} />}
+              {from != null && <div className="voice-reader__source">
+                <span>{formatTime(from)} 起{!ready || from > totalMs ? " · 对应音频尚不可用" : ""}</span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setCitation(null)}>查看全部原文</Button>
+              </div>}
+              <HomeSidebarList key={from ?? "all"} label="语音转写" scrollRef={transcriptScroll} keyboardScroll>{transcript}</HomeSidebarList>
+            </TabsContent>
+            {ended && <TabsContent value="speakers" forceMount hidden={active !== "speakers"}>
+              <HomeSidebarList label="说话人设置" keyboardScroll>{speakers}</HomeSidebarList>
+            </TabsContent>}
+          </Tabs>
+        </div>
+      </> : <>
+        {player}
+        {speakers}
+        <section aria-label="会议纪要" className="mt-4 border-t border-border pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-body font-medium text-text">会议纪要</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              {onCopyMinutes && minutesQuery.data?.content && !minutesBusy ? <Button type="button" size="sm" variant="secondary" disabled={copyingMinutes}
+                onClick={() => void copyMinutes()}>{copyingMinutes ? "复制中…" : "复制到正文"}</Button> : null}
+              <Button type="button" size="sm" variant="secondary" disabled={minutesBusy}
+                onClick={() => void generateMinutes()}>{generatingMinutes ? "提交中…" : "生成纪要"}</Button>
+            </div>
+          </div>
+          {minutesQuery.data?.status === "pending" || minutesQuery.data?.status === "running" ?
+            <p className="mt-2 text-caption text-text-muted">正在生成纪要…</p> : null}
+          {minutesError || minutesQuery.data?.error || minutesQuery.error ?
+            <p role="alert" className="mt-2 text-caption text-danger">{minutesError || minutesQuery.data?.error || String(minutesQuery.error)}</p> : null}
+          {displayedMinutes ? (
+            <div className="mt-3 grid min-w-0 gap-3 text-body text-text [overflow-wrap:anywhere]">{plainMinutes(displayedMinutes).split(/\n(?=## )/).map((section) => {
+              const [heading, ...body] = section.trim().split("\n");
+              return <div key={heading}><h4 className="font-medium">{heading.replace(/^## /, "")}</h4><p className="mt-1 whitespace-pre-wrap text-text-muted">{body.join("\n").trim()}</p></div>;
+            })}</div>
+          ) : minutesBusy ? null : <p className="mt-2 text-body text-text-muted">暂无会议纪要。选择文本模型后，可从最终转写生成纪要和 AI 标题。</p>}
+        </section>
+        <div className="mt-4 border-t border-border pt-3">
+          <Button type="button" size="sm" variant="ghost" aria-label="转写" trailingIcon={transcriptOpen ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />} aria-expanded={transcriptOpen} aria-controls={transcriptId}
+            onClick={() => setTranscriptOpen((current) => !current)}>
+            转写
+          </Button>
+          {transcriptOpen ? (
+            <div id={transcriptId} role="region" className="mt-3 min-w-0" aria-label="语音转写">
+              {transcript}
+            </div>
           ) : null}
         </div>
-        {diarizationQuery.isPending ? <p className="mt-2 text-caption text-text-muted">正在读取说话人状态…</p> : null}
-        {["pending", "running"].includes(diarizationQuery.data?.status ?? "") ? <p role="status" className="mt-2 text-caption text-text-muted">{diarizationQuery.data?.status === "running" ? "正在本地区分说话人…" : "等待本地区分说话人（本地转写优先）"}</p> : null}
-        {diarizationQuery.data?.status === "ready" ? <div className="mt-2 grid gap-2">
-          {diarizationQuery.data.speakers.length === 0 ? <p className="text-caption text-text-muted">未检测到说话人</p> : null}
-          <p className="text-caption text-text-muted">名称用于此录音的全部转写标签，不修改原始转写；一段可能包含多位说话人。</p>
-          {diarizationQuery.data.speakers.map((speaker) => <div key={`${diarizationQuery.data?.sessionId}:${speaker.id}`} className="flex flex-wrap items-end gap-2">
-            <label className="grid gap-1 text-caption text-text-muted"><span>说话人{speaker.id}的名称</span><TextField value={speakerDrafts[speaker.id] ?? speaker.name} onChange={(event) => setSpeakerDrafts((current) => ({ ...current, [speaker.id]: event.target.value }))} /></label>
-            <Button size="sm" variant="secondary" disabled={speakerBusy || speakerDrafts[speaker.id] === undefined} onClick={() => void renameSpeaker(speaker.id, speakerDrafts[speaker.id] ?? speaker.name)}>保存说话人{speaker.id}</Button>
-            <SpeakerContactSelector speaker={speaker} busy={speakerBusy} onLink={(contactId) => linkSpeakerContact(speaker.id, contactId)} />
-          </div>)}
-        </div> : null}
-        {speakerError || diarizationQuery.data?.error || diarizationQuery.error || speakerModelQuery.error ? <p role="alert" className="mt-2 text-caption text-danger">{speakerError || diarizationQuery.data?.error || String(diarizationQuery.error ?? speakerModelQuery.error)}</p> : null}
-        {diarizationQuery.isError ? <Button size="sm" variant="secondary" onClick={() => void diarizationQuery.refetch()}>重新读取说话人状态</Button> : null}
-      </section> : null}
-      <section aria-label="会议纪要" className="mt-4 border-t border-border pt-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-body font-medium text-text">会议纪要</h3>
-          <div className="flex flex-wrap items-center gap-2">
-            {onCopyMinutes && minutesQuery.data?.content && !minutesBusy ? <Button type="button" size="sm" variant="secondary" disabled={copyingMinutes}
-              onClick={() => void copyMinutes()}>{copyingMinutes ? "复制中…" : "复制到正文"}</Button> : null}
-            <Button type="button" size="sm" variant="secondary" disabled={minutesBusy}
-              onClick={() => void generateMinutes()}>{generatingMinutes ? "提交中…" : "生成纪要"}</Button>
-          </div>
-        </div>
-        {minutesQuery.data?.status === "pending" || minutesQuery.data?.status === "running" ?
-          <p className="mt-2 text-caption text-text-muted">正在生成纪要…</p> : null}
-        {minutesError || minutesQuery.data?.error || minutesQuery.error ?
-          <p role="alert" className="mt-2 text-caption text-danger">{minutesError || minutesQuery.data?.error || String(minutesQuery.error)}</p> : null}
-        {displayedMinutes ? (
-          <div className="mt-3 grid min-w-0 gap-3 text-body text-text [overflow-wrap:anywhere]">{displayedMinutes.split(/\n(?=## )/).map((section) => {
-            const [heading, ...body] = section.trim().split("\n");
-            return <div key={heading}><h4 className="font-medium">{heading.replace(/^## /, "")}</h4><p className="mt-1 whitespace-pre-wrap text-text-muted">{body.join("\n").trim()}</p></div>;
-          })}</div>
-        ) : minutesBusy ? null : <p className="mt-2 text-body text-text-muted">暂无会议纪要。选择文本模型后，可从最终转写生成纪要和 AI 标题。</p>}
-      </section>
-      <div className="mt-4 border-t border-border pt-3">
-        <Button type="button" size="sm" variant="ghost" aria-label="转写" trailingIcon={transcriptOpen ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />} aria-expanded={transcriptOpen} aria-controls={transcriptId}
-          onClick={() => setTranscriptOpen((current) => !current)}>
-          转写
-        </Button>
-        {transcriptOpen ? (
-          <div id={transcriptId} role="region" className="mt-3 min-w-0" aria-label="语音转写">
-            {playbackQuery.data?.recognitionError ? <p role="alert" className="mb-2 text-caption text-danger">本次录音的转写曾中断，可能缺少部分内容。{playbackQuery.data.recognitionError}</p> : null}
-            {transcriptQuery.isPending ? <p className="text-body text-text-muted">正在加载转写…</p> : null}
-            {liveTranscriptQuery.isError ? <p role="alert" className="text-body text-danger">转写更新失败：{String(liveTranscriptQuery.error)}</p> : null}
-            {transcriptQuery.isError ? <p role="alert" className="text-body text-danger">转写加载失败：{String(transcriptQuery.error)}</p> : null}
-            {segments.length === 0 ? (
-              <p className="text-body text-text-muted">暂无转写。</p>
-            ) : null}
-            <ol className="grid gap-1">
-              {segments.map((segment) => (
-                <li key={segment.id}>
-                  <Button variant="layout" size="layout" type="button" className="w-full min-w-0 whitespace-normal rounded-[var(--radius-6)] px-2 py-1.5 text-left [overflow-wrap:anywhere] text-body text-text hover:bg-bg-hover disabled:cursor-not-allowed disabled:text-text-muted"
-                    disabled={!ready || segment.startMs > totalMs}
-                    onClick={() => seek(segment.startMs)}
-                    title={segment.startMs > totalMs ? "对应音频尚不可用" : undefined}>
-                    <span className="mr-2 font-mono text-caption tabular-nums text-text-muted">{formatTime(segment.startMs)}</span>
-                    {diarizationQuery.data?.status === "ready" ? <span className="mr-2 text-caption text-text-muted">{speakerLabels.get(segment.id)}</span> : null}
-                    {segment.text}
-                  </Button>
-                </li>
-              ))}
-            </ol>
-            {transcriptQuery.hasNextPage ? (
-              <Button type="button" size="sm" variant="secondary" className="mt-2"
-                disabled={transcriptQuery.isFetchingNextPage}
-                onClick={() => void transcriptQuery.fetchNextPage()}>
-                {transcriptQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      </>}
     </SurfaceCard>
   );
 }

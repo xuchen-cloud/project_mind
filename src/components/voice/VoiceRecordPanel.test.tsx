@@ -73,6 +73,7 @@ class FakeAudio {
   load() {}
 }
 
+import { useLayoutMode } from "../../state/layout-mode";
 import { VoiceRecordPanel } from "./VoiceRecordPanel";
 import { createProjectMindQueryClient } from "../../lib/queryClient";
 
@@ -116,6 +117,100 @@ describe("VoiceRecordPanel", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  describe("现代录音阅读区", () => {
+    beforeEach(() => { useLayoutMode.setState({ mode: "modern" }); });
+    afterEach(() => { useLayoutMode.setState({ mode: "classic" }); });
+    function openReader() {
+      const copy = vi.fn(async () => undefined);
+      render(<QueryClientProvider client={createProjectMindQueryClient()}>
+        <VoiceRecordPanel target={{ scope: "workspace", recordId: 7 }} onCopyMinutes={copy} />
+      </QueryClientProvider>);
+      return copy;
+    }
+
+    it("优先展示纪要，切换原文、搜索、定位和收起均保留播放器", async () => {
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "s1", startMs: 1000, endMs: 5000, text: "安排下周会议。" },
+        { id: "s2", startMs: 7000, endMs: 9000, text: "周五发布。" },
+      ], nextCursor: null });
+      const copy = openReader();
+      expect(await screen.findByRole("tab", { name: "会议纪要" })).toHaveAttribute("aria-selected", "true");
+      fireEvent.click(await screen.findByRole("button", { name: "复制到正文" }));
+      expect(copy).toHaveBeenCalledWith("## 摘要\n讨论了发布计划。");
+      expect(mocks.transcriptList).not.toHaveBeenCalled();
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "转写原文" }));
+      await screen.findByText("周五发布。");
+      fireEvent.click(screen.getByRole("button", { name: "搜索原文" }));
+      const input = screen.getByRole("textbox", { name: "搜索原文" });
+      fireEvent.change(input, { target: { value: "周五" } });
+      expect(screen.getByText("周五").tagName).toBe("MARK");
+      expect(screen.queryByText("安排下周会议。")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "定位到 0:07" }));
+      expect(mocks.seek).toHaveBeenCalledWith(7);
+      expect(screen.getByRole("button", { name: "定位到 0:07" }).closest("li")).toHaveAttribute("aria-current", "true");
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(screen.getByText("安排下周会议。")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "收起录音详情" }));
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(screen.getByRole("button", { name: "播放录音" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "展开录音详情" }));
+      expect(screen.getByRole("tab", { name: "转写原文" })).toHaveAttribute("aria-selected", "true");
+      expect(mocks.created).toHaveBeenCalledTimes(1);
+    });
+
+    it("按引用毫秒打开原文、回到完整记录，复制到正文只写入纪要", async () => {
+      mocks.minutesGet.mockResolvedValue({ sessionId: "session-one", version: 2, status: "ready",
+        content: "## 摘要\n周五 9:30 发布。[[t:17321]]" });
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "later", startMs: 17321, endMs: 21000, text: "我们周五上午九点半发布。" },
+      ], nextCursor: null });
+      const copy = openReader();
+      fireEvent.click(await screen.findByRole("button", { name: "复制到正文" }));
+      expect(copy).toHaveBeenCalledWith("## 摘要\n周五 9:30 发布。");
+      fireEvent.click(screen.getByRole("button", { name: "查看 0:17 的原文" }));
+      expect(await screen.findByText("我们周五上午九点半发布。")).toBeVisible();
+      expect(mocks.seek).toHaveBeenCalledWith(17.321);
+      expect(mocks.transcriptList).toHaveBeenCalledWith(expect.objectContaining({ after: { startMs: 17321, id: "" } }));
+      fireEvent.click(screen.getByRole("button", { name: "查看全部原文" }));
+      await waitFor(() => expect(mocks.transcriptList).toHaveBeenLastCalledWith(expect.objectContaining({ after: null })));
+    });
+
+    it("原文在卡片内独立滚动，切换纪要保留位置，点击引用回到来源开头", async () => {
+      mocks.minutesGet.mockResolvedValue({ sessionId: "session-one", version: 2, status: "ready",
+        content: "## 摘要\n讨论了发布计划。[[t:1000]]" });
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "first", startMs: 1000, endMs: 2000, text: "发布计划" },
+      ], nextCursor: null });
+      openReader();
+      const tab = async (name: string) => fireEvent.mouseDown(await screen.findByRole("tab", { name }));
+      await tab("转写原文");
+      const viewport = screen.getByRole("region", { name: "语音转写" });
+      expect(viewport).toContainElement(await screen.findByText("发布计划"));
+      expect(viewport).not.toContainElement(screen.getByRole("slider"));
+      viewport.scrollTop = 120;
+      await tab("会议纪要");
+      await tab("转写原文");
+      expect(screen.getByRole("region", { name: "语音转写" }).scrollTop).toBe(120);
+      await tab("会议纪要");
+      fireEvent.click(screen.getByRole("button", { name: "查看 0:01 的原文" }));
+      expect(screen.getByRole("region", { name: "语音转写" }).scrollTop).toBe(0);
+    });
+
+    it("没有纪要时可生成，原文在音频缺失时仍可阅读和分页", async () => {
+      mocks.minutesGet.mockResolvedValue(null);
+      mocks.transcriptList.mockResolvedValueOnce({segments: [{ id: "s1", startMs: 61000, endMs: 62000, text: "声音缺失" }], nextCursor: {startMs:61000,id:"s1"}})
+        .mockResolvedValue({segments: [{id:"s2", startMs:63000, endMs:66000, text:"补充材料"}], nextCursor:null});
+      openReader();
+      fireEvent.click(await screen.findByRole("button", { name: "生成纪要" }));
+      await waitFor(() => expect(mocks.minutesGenerate).toHaveBeenCalled());
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "转写原文" }));
+      expect(await screen.findByRole("button", { name: "定位到 1:01" })).toBeDisabled();
+      expect(screen.getByText("声音缺失")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+      expect(await screen.findByText("补充材料")).toBeVisible();
+    });
   });
 
   async function advancePolling(milliseconds: number) {

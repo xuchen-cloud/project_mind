@@ -1,0 +1,73 @@
+.voice-transport {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  min-width: 0;
+  width: 100%;
+}
+.voice-transport-actions { display: flex; align-items: center; gap: 4px; }
+.voice-transport-play,
+.voice-transport-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  transition: opacity var(--duration-standard) var(--ease-soft), background-color var(--duration-standard) var(--ease-soft);
+}
+.voice-transport-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--color-text);
+  color: var(--color-bg);
+}
+.voice-transport-play:hover { opacity: .82; }
+.voice-transport-skip {
+  width: 28px;
+  height: 32px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+.voice-transport-skip:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.voice-transport button:focus-visible,
+.voice-transport select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.voice-transport button:disabled { opacity: .4; cursor: default; }
+.voice-transport-timeline {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.voice-transport-timeline input { min-width: 0; width: 100%; flex: 1; }
+.voice-transport-time {
+  flex-shrink: 0;
+  color: var(--color-text-soft);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.voice-transport-speed {
+  height: 28px;
+  width: 59px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+@container (max-width: 400px) {
+  .voice-transport-timeline { order: 3; flex-basis: 100%; }
+  .voice-transport-speed { margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-transport-play, .voice-transport-skip { transition: none; }
+}
