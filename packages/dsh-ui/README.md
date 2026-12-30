@@ -20,6 +20,10 @@
 - `adapters/transport.mjs`：通过 Tauri 承载 HTTP RPC、Remote WebSocket mux 与上传读取所需请求，保留 DSH 客户端协议。模型 Provider 的流式响应仍使用 SSE；前端不获取模型密钥。
 - `vite-aliases.mjs`：由 provenance.json 的包列表生成精确浏览器入口映射；运行依赖由根 `package-lock.json` 锁定，React / React DOM 去重到主应用实例。`styles/scoped.css` 由 `scope-styles.mjs` 生成，将上游主题规则限定于 `.dsh-ui-host`；Portal 使用宿主样式范围。
 
+### 新会话
+
+宿主可通过 `DshConversationHost.welcome` 提供欢迎内容。上游的品牌插槽只替换图标，仍会显示原标语和预览标记。`dshUiPlugin` 仅对 `ConversationContent` 引入的 `EmptyHero` 与 `apply` 引入的 `InputBar` 绑定[新会话适配](adapters/conversation-hero.jsx)。已绑定项目的空会话收起工作区选择入口，在可输入时显示简短提示。编辑器、阻塞提示和草稿仍由原组件管理。升级时用 `client-bootstrap.test.tsx` 检查这两个导入和默认回退。
+
 ### 内嵌浮层
 
 主应用与适配构建使用 [dshUiPlugin](vite-aliases.mjs) 同时注册浏览器入口与浮层绑定。仅限上游 UI primitives 目录的 react-dom 导入使用 [host-portal](adapters/host-portal.tsx)。其中的 createPortal 将默认 body 目标交给最近的宿主，显式目标不变。上游新增其他 react-dom 导入时，须先验证公开 API 与产物，避免将局部适配扩展成全局代理。独立构建只需静态入口映射时使用 dshUiAliases。

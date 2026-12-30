@@ -1,3 +1,5 @@
+import { ConversationWelcome } from "./ConversationWelcome";
+import { useModernLayout } from "../../state/layout-mode";
 import { FileIcon } from "../document/FileIcon";
 import type { AgentSourceRef } from '../../lib/agent-types';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -25,6 +27,7 @@ export interface ProjectSessionContentProps {
 
 /** Visited Session seats retain composer and reading DOM until their owner changes or the Tab closes. */
 export function ProjectSessionContent({ workspaceRoot, projectId, sessionId, visible, focused }: ProjectSessionContentProps) {
+  const modern = useModernLayout();
   const queryClient = useQueryClient();
   const subscribe = useCallback((notify: () => void) => queryClient.getQueryCache().subscribe(event => {
     if (event.query.queryKey[0] === queryKeys.aiSettings[0]) notify();
@@ -124,6 +127,6 @@ export function ProjectSessionContent({ workspaceRoot, projectId, sessionId, vis
       <p>引用 {pending.path} 失败：{referenceError.message}</p>
       <Button size="sm" onClick={() => setReferenceError(null)}>重试引用</Button>
     </div> : null}
-    {retainHost ? <DshConversationHost FileIcon={FileIcon} projectId={projectId} sessionId={sessionId} focused={visible && focused} {...callbacks} /> : null}
+    {retainHost ? <DshConversationHost welcome={modern ? <ConversationWelcome /> : undefined} FileIcon={FileIcon} projectId={projectId} sessionId={sessionId} focused={visible && focused} {...callbacks} /> : null}
   </section>;
 }

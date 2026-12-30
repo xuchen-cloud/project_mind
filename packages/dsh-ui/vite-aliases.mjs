@@ -26,6 +26,7 @@ export function isDshFileIconModule(id) {
 // React DOM stays untouched in Mind, in the adapter itself and in other packages.
 // Limit the binding to the static primitives package pinned in provenance.
 export function dshUiPlugin() {
+  const conversation = local('./upstream/client/ui-conversation/src/client/').replaceAll('\\', '/');
   const primitives = packages.find(pkg => pkg.name === '@deepseek-ai/dsh-client-ui-primitives');
   const prefix = local('./' + primitives.directory + '/src/client/').replaceAll('\\', '/');
   return {
@@ -39,7 +40,14 @@ export function dshUiPlugin() {
     },
     resolveId(source, importer) {
       if (source === 'virtual:mind-dsh-frame') return '\0' + source;
-      if (source === 'react-dom' && importer?.replaceAll('\\', '/').startsWith(prefix)) {
+      // Only these two imports customize the blank session. The adapter itself
+      // imports the original components and keeps the same editor mounted.
+      const owner = importer?.replaceAll('\\', '/');
+      if ((source === './EmptyHero.tsx' && owner === conversation + 'skeleton/ConversationContent.tsx') ||
+          (source === './skeleton/InputBar.tsx' && owner === conversation + 'apply.ts')) {
+        return local('./adapters/conversation-hero.jsx');
+      }
+      if (source === 'react-dom' && owner?.startsWith(prefix)) {
         return local('./adapters/host-portal.tsx');
       }
     },
