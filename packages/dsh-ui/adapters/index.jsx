@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DshSurface, useDshPortal } from './surface.jsx';
+import { ConversationWelcomeContext } from './conversation-hero.jsx';
 import { HostFileIconProvider } from './host-file-icon';
 import { installScrollEdges } from './scroll-edges.mjs';
 import { createDshClient } from './client.jsx';
@@ -93,7 +94,7 @@ export async function insertDshFileReference(projectId, sessionId, path, sourceR
   await (await entry.promise).insertFile(sessionId, path, sourceRef, selection);
 }
 
-function Host({ FileIcon, projectId, sessionId, focused = true, mode, ...callbacks }) {
+function Host({ FileIcon, welcome, projectId, sessionId, focused = true, mode, ...callbacks }) {
   const element = useRef(null);
   const handlers = useRef(callbacks);
   handlers.current = { ...callbacks, focused };
@@ -157,7 +158,11 @@ function Host({ FileIcon, projectId, sessionId, focused = true, mode, ...callbac
   return <div ref={element} className="dsh-ui-host" data-dsh-component-host data-dsh-focused={focused} data-mode={mode}>
     {error ? <p role="alert">{error}</p> : client === null || portal === null || (mode === 'chat' && reference?.sessionId !== sessionId)
       ? <p role="status">正在连接助手…</p>
-      : <HostFileIconProvider value={FileIcon}><DshSurface value={portal}>{client.ctx.slots.renderSlot('root', { mode, reference })}</DshSurface></HostFileIconProvider>}
+      : <HostFileIconProvider value={FileIcon}>
+        <ConversationWelcomeContext.Provider value={welcome}>
+          <DshSurface value={portal}>{client.ctx.slots.renderSlot('root', { mode, reference })}</DshSurface>
+        </ConversationWelcomeContext.Provider>
+      </HostFileIconProvider>}
   </div>;
 }
 export function DshConversationHost(props) {

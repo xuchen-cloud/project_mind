@@ -1,5 +1,6 @@
 import type { ContentObject } from "../../lib/project-content-layout";
 import { RightSidebar } from "../layout/RightSidebar";
+import { ConversationWelcome } from "./ConversationWelcome";
 import { ConversationHeader } from "./ConversationHeader";
 import { FileIcon } from "../document/FileIcon";
 import type { AgentSourceRef } from '../../lib/agent-types';
@@ -309,7 +310,7 @@ export function DshAssistantPanel({ modern = false, open, expanded, workspaceRoo
       {ready && !error && onOpenSession ? <div className="dsh-assistant__directory">
         <h3>{sessionLabel}</h3>{sessionList}
       </div> : null}
-      {ready && selectedSession && !onOpenSession ? <DshConversationHost FileIcon={FileIcon} key={syncedKey!} projectId={projectId} sessionId={selectedSession.id} focused={open} {...callbacks} /> : null}
+      {ready && selectedSession && !onOpenSession ? <DshConversationHost welcome={modern ? <ConversationWelcome /> : undefined} FileIcon={FileIcon} key={syncedKey!} projectId={projectId} sessionId={selectedSession.id} focused={open} {...callbacks} /> : null}
     </div>
   </section>;
   return modern ? <RightSidebar conversation={{ open, onClose }}>

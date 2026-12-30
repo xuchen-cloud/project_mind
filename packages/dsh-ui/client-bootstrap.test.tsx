@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => {
   streams: new Set<AbortSignal>(),
   closed: vi.fn(),
   catalog: false,
+  modelsReady: false,
   sessionIds: undefined as string[] | undefined,
   dual: false,
   followReleases: new Map<string, () => void>(),
@@ -55,6 +56,15 @@ vi.mock('./adapters/transport.mjs', async () => {
         const request = JSON.parse(String(init.body));
         const { path } = request.payload.args.request;
         return Promise.resolve(new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result: { ok: true, value: { sourceRef: { object: { workspaceId: 'fixture', scope: { kind: 'project', projectId: 7 }, kind: 'file', id: path }, revision: 'sha256:fixture', fileVersion: 1, recordVersion: null, blockId: null, locator: null, title: path, excerpt: '' } } } }), { headers: { 'content-type': 'application/json' } }));
+      }
+      if (fixture.modelsReady && String(input).endsWith('/models/catalog')) {
+        const { rpcId } = JSON.parse(String(init.body));
+        const value = {
+          default: { provider: 'local', model: 'test' },
+          groups: [{ id: 'local', name: 'Local', models: [{ id: 'test', name: 'Test' }] }],
+          failures: [],
+        };
+        return Promise.resolve(Response.json({ type: 'server-response', rpcId, result: { ok: true, value } }));
       }
       if (fixture.catalog && String(input).endsWith('/session/prompt')) {
         const request = JSON.parse(String(init.body));
@@ -430,6 +440,32 @@ it('keeps two original Session scopes independently rendered and explicitly rout
     expect(reopened.sessionId).toBe('fixture-session');
     reopened.release();
   } finally { cleanup(); await client.dispose(); fixture.catalog = false; fixture.dual = false;
+    if (fontsDescriptor) Object.defineProperty(document, 'fonts', fontsDescriptor); else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
+it('shows the host welcome only on request and preserves the blank session composer', async () => {
+  fixture.modelsReady = true; fixture.catalog = true; fixture.blank = true; fixture.releaseFollow = undefined;
+  const fontsDescriptor = Object.getOwnPropertyDescriptor(document, 'fonts');
+  Object.defineProperty(document, 'fonts', { configurable: true, value: Object.assign(new EventTarget(), { ready: Promise.resolve() }) });
+  try {
+    const props = { projectId: 7, sessionId: 'fixture-session' };
+    const view = render(<DshConversationHost {...props} welcome={<h2>Welcome</h2>} />);
+    await waitFor(() => expect(fixture.releaseFollow).toBeDefined());
+    await act(async () => { fixture.releaseFollow!(); });
+    const editor = await screen.findByRole('textbox', { name: '输入消息，@ 引用，/ 调用指令' });
+    await act(async () => { await insertDshFileReference(7, 'fixture-session', 'note.md'); });
+    expect(screen.getByRole('heading', { name: 'Welcome' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Choose workspace|选择工作区/i })).toBeNull();
+    view.rerender(<DshConversationHost {...props} />);
+    expect(screen.queryByRole('heading', { name: 'Welcome' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Choose workspace|选择工作区/i })).toBeVisible();
+    expect(screen.getByRole('textbox')).toBe(editor);
+    expect(editor).toHaveTextContent('note.md');
+    expect(editor).not.toHaveAccessibleName('输入消息，@ 引用，/ 调用指令');
+  } finally {
+    cleanup(); await disposeDshClients();
+    fixture.modelsReady = false; fixture.catalog = false; fixture.blank = false;
     if (fontsDescriptor) Object.defineProperty(document, 'fonts', fontsDescriptor); else Reflect.deleteProperty(document, 'fonts');
   }
 });

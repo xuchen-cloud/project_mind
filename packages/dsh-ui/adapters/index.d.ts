@@ -8,6 +8,7 @@ export interface DshSessionModel {
   reasoningEffort?: string;
 }
 export interface DshConversationHostProps {
+  welcome?: ReactElement;
   FileIcon?: HostFileIcon;
   projectId: number | null;
   sessionId: string;
