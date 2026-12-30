@@ -15,7 +15,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "../../ui/shadcn/tabs";
 import { HomeSidebarList } from "../home/HomeSidebarList";
 import { VoiceMinutesContent, plainMinutes } from "./VoiceMinutesContent";
 import { formatTime } from "./voice-time";
-import { VoiceTranscriptRows } from "./VoiceTranscriptRows";
+import { VoiceTranscriptRows, type TranscriptSpeaker } from "./VoiceTranscriptRows";
 import { VoicePlaybackControls, type VoicePlaybackHandle } from "./VoicePlaybackControls";
 
 export interface VoiceRecordPanelProps {
@@ -364,12 +364,16 @@ function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, so
   const segments = useMemo(() => transcriptQuery.data?.pages.flatMap(page => page.segments) ?? [], [transcriptQuery.data?.pages]);
   const speakerIndex = useMemo(() => indexSpeakerTurns(diarizationQuery.data?.turns ?? []), [diarizationQuery.data?.turns]);
   const speakerLabels = useMemo(() => {
-    const labels = new Map<string, string>();
+    const labels = new Map<string, TranscriptSpeaker>();
     if (diarizationQuery.data?.status !== "ready") return labels;
     for (const segment of segments) {
       const ids = new Set<number>();
       overlappingSpeakers(speakerIndex, segment.startMs, segment.endMs, ids);
-      labels.set(segment.id, diarizationQuery.data.speakers.filter(speaker => ids.has(speaker.id)).map(speaker => speaker.name).join("、") || "未确定");
+      const speakers = diarizationQuery.data.speakers.filter(speaker => ids.has(speaker.id));
+      labels.set(segment.id, {
+        key: speakers.map(speaker => speaker.id).join(","),
+        name: speakers.map(speaker => speaker.name).join("、") || "未确定",
+      });
     }
     return labels;
   }, [segments, speakerIndex, diarizationQuery.data?.speakers, diarizationQuery.data?.status]);
@@ -476,7 +480,7 @@ function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, so
               onClick={() => seek(segment.startMs)}
               title={segment.startMs > totalMs ? "对应音频尚不可用" : undefined}>
               <span className="mr-2 font-mono text-caption tabular-nums text-text-muted">{formatTime(segment.startMs)}</span>
-              {diarizationQuery.data?.status === "ready" ? <span className="mr-2 text-caption text-text-muted">{speakerLabels.get(segment.id)}</span> : null}
+              {diarizationQuery.data?.status === "ready" ? <span className="mr-2 text-caption text-text-muted">{speakerLabels.get(segment.id)?.name}</span> : null}
               {segment.text}
             </Button>
           </li>
