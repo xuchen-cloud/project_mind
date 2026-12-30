@@ -244,6 +244,7 @@ function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, so
   const transcriptOpen = modern ? expanded && active === "transcript" : classicOpen;
   const searchButton = useRef<HTMLButtonElement>(null);
   const transcriptTab = useRef<HTMLButtonElement>(null);
+  const transcriptScroll = useRef<HTMLDivElement>(null);
   const position = useRef(0);
   const listener = useRef<((ms: number) => void) | null>(null);
   const onPositionChange = useCallback((ms: number) => {
@@ -497,6 +498,7 @@ function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, so
   );
 
   function openCitation(ms: number) {
+    if (transcriptScroll.current) transcriptScroll.current.scrollTop = 0;
     setCitation(ms);
     setSearch(null);
     setSelected("transcript");
@@ -582,15 +584,18 @@ function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, so
                   </div>}
               </HomeSidebarList>
             </TabsContent>
-            <TabsContent value="transcript">
+            <TabsContent value="transcript" className="voice-reader__transcript" forceMount hidden={active !== "transcript"}>
               {search !== null && <SearchField autoFocus aria-label="搜索原文" placeholder={transcriptQuery.hasNextPage || from != null ? "搜索已加载的原文" : "搜索原文"}
-                value={search} onChange={event => setSearch(event.target.value)}
+                value={search} onChange={event => {
+                  if (transcriptScroll.current) transcriptScroll.current.scrollTop = 0;
+                  setSearch(event.target.value);
+                }}
                 onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); toggleSearch(); } }} />}
               {from != null && <div className="voice-reader__source">
                 <span>{formatTime(from)} 起{!ready || from > totalMs ? " · 对应音频尚不可用" : ""}</span>
                 <Button type="button" variant="ghost" size="sm" onClick={() => setCitation(null)}>查看全部原文</Button>
               </div>}
-              <HomeSidebarList label="语音转写" keyboardScroll>{transcript}</HomeSidebarList>
+              <HomeSidebarList key={from ?? "all"} label="语音转写" scrollRef={transcriptScroll} keyboardScroll>{transcript}</HomeSidebarList>
             </TabsContent>
             {ended && <TabsContent value="speakers" forceMount hidden={active !== "speakers"}>
               <HomeSidebarList label="说话人设置" keyboardScroll>{speakers}</HomeSidebarList>

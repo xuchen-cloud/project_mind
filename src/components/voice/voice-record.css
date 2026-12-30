@@ -50,20 +50,25 @@
 .voice-reader .home-side__list { max-height: min(430px, 44dvh); scroll-padding-block: 24px; }
 .voice-reader .home-side__list:focus-visible { outline-offset: -2px; }
 .voice-reader .home-side__list > div { display: block; padding: 18px 4px 4px 0; }
-.voice-reader .voice-transcript { margin-top: -10px; }
+.voice-reader__transcript .home-side__list {
+  max-height: min(320px, 36dvh);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.voice-reader__transcript .home-side__list > div { padding-block: 8px 2px; }
 .voice-transcript li {
   display: grid;
-  grid-template-columns: 50px minmax(0, 1fr);
+  grid-template-columns: 46px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   border-radius: var(--radius-6);
-  padding: 10px 6px 10px 0;
+  padding: 5px 6px 5px 0;
   font-size: 14px;
-  line-height: 1.72;
+  line-height: 22px;
 }
 .voice-transcript li[aria-current] { background: var(--muted); }
 .voice-transcript__time {
-  padding: 2px 4px;
+  padding: 1px 2px;
   font-size: var(--text-caption);
   line-height: 20px;
   font-variant-numeric: tabular-nums;
@@ -72,13 +77,29 @@
 }
 .voice-transcript__time:hover:not(:disabled), [aria-current] .voice-transcript__time { color: var(--color-accent); }
 .voice-transcript__time:hover:not(:disabled) { text-decoration: underline; }
-.voice-transcript strong { display: block; font-size: 13px; line-height: 24px; font-weight: 600; }
+.voice-transcript__speech {
+  display: grid;
+  grid-template-columns: 4.25em minmax(0, 1fr);
+  gap: 8px;
+}
+.voice-transcript strong {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .voice-transcript p { white-space: pre-wrap; }
 .voice-transcript mark { background: color-mix(in srgb, var(--color-accent) 20%, transparent); color: inherit; }
 .voice-speakers button { max-width: 100%; height: auto; min-height: var(--control-sm); white-space: normal; }
 .voice-speakers .voice-speaker { padding-top: 12px; }
 .voice-speakers .voice-speaker + .voice-speaker { border-top: 1px solid var(--color-border); }
 .voice-speakers .voice-speaker > label { flex: 1; min-width: 100px; }
+@container voice-record (max-width: 440px) {
+  .voice-transcript__speech { display: block; }
+  .voice-transcript__speech strong { white-space: normal; margin-right: 8px; }
+  .voice-transcript__speech p { display: inline; }
+}
 @container voice-record (max-width: 360px) {
   .voice-reader__player { align-items: start; gap: 4px; }
   .voice-reader__player > button { margin-top: 4px; }

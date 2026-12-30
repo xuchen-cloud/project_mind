@@ -177,6 +177,27 @@ describe("VoiceRecordPanel", () => {
       await waitFor(() => expect(mocks.transcriptList).toHaveBeenLastCalledWith(expect.objectContaining({ after: null })));
     });
 
+    it("原文在卡片内独立滚动，切换纪要保留位置，点击引用回到来源开头", async () => {
+      mocks.minutesGet.mockResolvedValue({ sessionId: "session-one", version: 2, status: "ready",
+        content: "## 摘要\n讨论了发布计划。[[t:1000]]" });
+      mocks.transcriptList.mockResolvedValue({ segments: [
+        { id: "first", startMs: 1000, endMs: 2000, text: "发布计划" },
+      ], nextCursor: null });
+      openReader();
+      const tab = async (name: string) => fireEvent.mouseDown(await screen.findByRole("tab", { name }));
+      await tab("转写原文");
+      const viewport = screen.getByRole("region", { name: "语音转写" });
+      expect(viewport).toContainElement(await screen.findByText("发布计划"));
+      expect(viewport).not.toContainElement(screen.getByRole("slider"));
+      viewport.scrollTop = 120;
+      await tab("会议纪要");
+      await tab("转写原文");
+      expect(screen.getByRole("region", { name: "语音转写" }).scrollTop).toBe(120);
+      await tab("会议纪要");
+      fireEvent.click(screen.getByRole("button", { name: "查看 0:01 的原文" }));
+      expect(screen.getByRole("region", { name: "语音转写" }).scrollTop).toBe(0);
+    });
+
     it("没有纪要时可生成，原文在音频缺失时仍可阅读和分页", async () => {
       mocks.minutesGet.mockResolvedValue(null);
       mocks.transcriptList.mockResolvedValueOnce({segments: [{ id: "s1", startMs: 61000, endMs: 62000, text: "声音缺失" }], nextCursor: {startMs:61000,id:"s1"}})

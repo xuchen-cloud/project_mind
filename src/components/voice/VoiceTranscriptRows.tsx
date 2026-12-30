@@ -35,6 +35,7 @@ export function VoiceTranscriptRows({ segments, labels, query, availableMs, seek
   return <ol className="voice-transcript">
     {rows.map(segment => {
       const time = formatTime(segment.startMs);
+      const speaker = labels.get(segment.id);
       const unavailable = segment.startMs > availableMs;
       return <li key={segment.id} aria-current={segment.id === current || undefined}>
         <Button type="button" variant="layout" size="layout" className="voice-transcript__time"
@@ -42,8 +43,8 @@ export function VoiceTranscriptRows({ segments, labels, query, availableMs, seek
           title={unavailable ? "对应音频尚不可用" : `定位到 ${time}`} onClick={() => seek(segment.startMs)}>
           {time}
         </Button>
-        <div>
-          {labels.has(segment.id) && <strong>{labels.get(segment.id)}</strong>}
+        <div className={speaker ? "voice-transcript__speech" : undefined}>
+          {speaker && <strong title={speaker}>{speaker}</strong>}
           <p>{pattern ? segment.text.split(pattern).map((part, index) =>
             index % 2 ? <mark key={index}>{part}</mark> : part) : segment.text}</p>
         </div>
