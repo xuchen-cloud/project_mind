@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { useLayoutMode } from "../../state/layout-mode";
 import RecordHistoryDialog from "./RecordHistoryDialog";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
 import type { RecordVersion, RecordVersionSummary } from "../../lib/record-document-types";
@@ -20,6 +21,7 @@ const old = version(1,"Earlier idea");
 const latest = version(2,"Revised idea");
 beforeEach(() => {
   vi.resetAllMocks();
+  useLayoutMode.setState({ mode: "classic" });
   vi.mocked(recordDocumentApi.versionsList).mockResolvedValue({ versions: [summary(latest),summary(old)], nextBefore: null });
   vi.mocked(recordDocumentApi.capacity).mockResolvedValue({ versionCount: 2, snapshotBytes: 1024, retainedAssetCount: 1, receiptCount: 3, receiptBytes: 500 });
   vi.mocked(recordDocumentApi.versionPreview).mockImplementation(async (_binding,_target,id) => ({ version: id === old.id ? old : latest, html: id === old.id ? old.projection.html : latest.projection.html }));
@@ -36,6 +38,9 @@ it("previews immutable versions, shows changed block text and restores only afte
   expect(screen.getByRole("button",{ name: "恢复此版本" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button",{ name: /版本 1 · 手动编辑/ }));
   await waitFor(() => expect(screen.getByTestId("historic-body")).toHaveTextContent("Earlier idea"));
+  expect(screen.getByText("新增 0 块")).toBeInTheDocument();
+  expect(screen.getByText("删除 0 块")).toBeInTheDocument();
+  expect(screen.getByText("移动 0 块")).toBeInTheDocument();
   fireEvent.click(screen.getByText("修改 1 块"));
   expect(screen.getByText("历史：Earlier idea")).toBeVisible();
   expect(screen.getByText("最新：Revised idea")).toBeVisible();
@@ -64,4 +69,43 @@ it("loads older pages without repeating versions and keeps the body when a resto
   expect(screen.getByTestId("historic-body")).toHaveTextContent("Earlier idea");
   expect(recordDocumentApi.restore).not.toHaveBeenCalled();
   expect(onRestored).not.toHaveBeenCalled();
+});
+
+it("modern history puts the selected body before meaningful differences and keeps storage details available", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  render(<RecordHistoryDialog binding={binding} target={target} onClose={vi.fn()} onRestored={vi.fn()} />);
+  await screen.findByTestId("historic-body");
+  expect(screen.getAllByText("Historic title")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Historic title" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /版本 1 · 手动编辑/ })).toHaveAttribute("title", "Historic title");
+  const storage = screen.getByText("存储详情").closest("details");
+  expect(storage).not.toHaveAttribute("open");
+  expect(storage).toHaveTextContent("3 条保存记录");
+  expect(storage).toHaveTextContent("保留 1 个资源");
+  fireEvent.click(screen.getByRole("button", { name: /版本 1 · 手动编辑/ }));
+  await waitFor(() => expect(screen.getByTestId("historic-body")).toHaveTextContent("Earlier idea"));
+  expect(screen.queryByText("新增 0 块")).not.toBeInTheDocument();
+  expect(screen.queryByText("删除 0 块")).not.toBeInTheDocument();
+  expect(screen.queryByText("移动 0 块")).not.toBeInTheDocument();
+  const changed = screen.getByText("修改 1 块");
+  expect(screen.getByTestId("historic-body").compareDocumentPosition(changed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "恢复此版本" }));
+  expect(screen.queryByRole("button", { name: "恢复此版本" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "确认恢复正文" }).closest('[data-slot="dialog-footer"]')).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "关闭" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("button", { name: "恢复此版本" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument();
+});
+it("modern history explains an unchanged body and resets preview scrolling after version selection", async () => {
+  useLayoutMode.setState({ mode: "modern" });
+  vi.mocked(recordDocumentApi.versionsCompare).mockResolvedValue({ added: [], deleted: [], modified: [], moved: [] });
+  render(<RecordHistoryDialog binding={binding} target={target} onClose={vi.fn()} onRestored={vi.fn()} />);
+  await screen.findByTestId("historic-body");
+  const viewport = screen.getByRole("region", { name: "版本正文预览" });
+  viewport.scrollTop = 220;
+  fireEvent.click(screen.getByRole("button", { name: /版本 1 · 手动编辑/ }));
+  await screen.findByText("正文与最新版本一致。");
+  expect(viewport.scrollTop).toBe(0);
+  expect(viewport.querySelectorAll("details")).toHaveLength(0);
 });

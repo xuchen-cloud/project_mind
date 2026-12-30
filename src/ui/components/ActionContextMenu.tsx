@@ -1,20 +1,16 @@
 import { Button as ShadcnButton } from "../shadcn/button";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 
+import { createPortal } from "react-dom";
+import { MENU_INSET, useContextMenuPosition } from "./useContextMenuPosition";
+import { focusMenuCommand } from "./menuNavigation";
 import { cn } from "../lib/cn";
 import { HomeSidebarList } from "../../components/home/HomeSidebarList";
 import { PopoverPanel } from "./PopoverPanel";
 
 const MENU_WIDTH = 176;
 const MENU_ITEM_HEIGHT = 34;
-const MENU_QUICK_ACTIONS_HEIGHT = 26;
-const MENU_INLINE_ACTION_ROW_HEIGHT = 32;
-const MENU_GRID_ACTION_ROW_HEIGHT = 26;
-const MENU_SECTION_LABEL_HEIGHT = 20;
-const MENU_SEPARATOR_HEIGHT = 4;
-const MENU_VERTICAL_PADDING = 4;
-const VIEWPORT_PADDING = 12;
 const SUBMENU_GAP = 5;
 const DEFAULT_INLINE_COLUMNS = 5;
 const DEFAULT_GRID_COLUMNS = 2;
@@ -41,6 +37,7 @@ export type ContextMenuAction =
       key?: string;
       label: string;
       icon?: LucideIcon;
+      iconColor?: string;
       onSelect: () => void;
       disabled?: boolean;
       tone?: "default" | "danger";
@@ -122,6 +119,17 @@ function isActionWithTone(
   return action.type === undefined || action.type === "action";
 }
 
+function groupDangerActions(actions: ContextMenuAction[]) {
+  return actions.flatMap((action, index): ContextMenuAction[] => {
+    const previous = actions[index - 1];
+    if (isActionWithTone(action) && action.tone === "danger" && previous && isActionButton(previous)
+      && !(isActionWithTone(previous) && previous.tone === "danger")) {
+      return [{ type: "separator" }, action];
+    }
+    return [action];
+  });
+}
+
 export function ActionContextMenu({
   x,
   y,
@@ -130,6 +138,7 @@ export function ActionContextMenu({
   ariaLabel = "操作菜单",
   autoFocus = true,
   wide = false,
+  compact = false,
 }: {
   x: number;
   y: number;
@@ -138,6 +147,7 @@ export function ActionContextMenu({
   ariaLabel?: string;
   autoFocus?: boolean;
   wide?: boolean;
+  compact?: boolean;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -149,7 +159,7 @@ export function ActionContextMenu({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
         onClose();
       }
     };
@@ -180,49 +190,22 @@ export function ActionContextMenu({
     };
   }, [onClose]);
 
-  const menuWidth = wide ? 292 : MENU_WIDTH;
-  const position = useMemo(() => {
-    const menuHeight =
-      actions.reduce(
-        (total, action) => total + getActionHeight(action),
-        MENU_VERTICAL_PADDING,
-      ) + MENU_VERTICAL_PADDING;
-
-    if (typeof window === "undefined") {
-      return { left: x, top: y, menuHeight };
-    }
-
-    return {
-      left: Math.min(
-        Math.max(VIEWPORT_PADDING, x),
-        Math.max(VIEWPORT_PADDING, window.innerWidth - menuWidth - VIEWPORT_PADDING),
-      ),
-      top: Math.min(
-        Math.max(VIEWPORT_PADDING, y),
-        Math.max(VIEWPORT_PADDING, window.innerHeight - menuHeight - VIEWPORT_PADDING),
-      ),
-      menuHeight,
-    };
-  }, [actions, menuWidth, x, y]);
-
-  return (
+  const position = useContextMenuPosition(menuRef, x, y, wide ? 292 : compact ? 140 : MENU_WIDTH);
+  return createPortal(
     <PopoverPanel
       ref={menuRef}
-      className="context-menu__panel fixed z-[80] w-[11rem] rounded-[8px] border p-1 outline-none backdrop-blur-[18px]"
-      style={{
-        width: menuWidth,
-        left: position.left,
-        top: position.top,
-        transformOrigin: `${Math.min(menuWidth, Math.max(0, x - position.left))}px ${Math.min(position.menuHeight, Math.max(0, y - position.top))}px`,
-      }}
+      onPointerDown={event => event.stopPropagation()}
+      className="context-menu__panel fixed z-[80] rounded-[8px] border p-1 outline-none backdrop-blur-[18px]"
+      style={position}
+      onClick={event => event.stopPropagation()}
     >
       <ActionContextMenuLevel
-        actions={actions}
+        actions={groupDangerActions(actions)}
         ariaLabel={ariaLabel}
         autoFocus={autoFocus}
         onClose={onClose}
       />
-    </PopoverPanel>
+    </PopoverPanel>, document.body,
   );
 }
 
@@ -230,86 +213,61 @@ function ActionContextMenuLevel({
   actions,
   ariaLabel,
   autoFocus = false,
+  onBack,
   onClose,
 }: {
   actions: ContextMenuAction[];
   ariaLabel?: string;
   autoFocus?: boolean;
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [openSubmenuIndex, setOpenSubmenuIndex] = useState<number | null>(null);
-  const [openSubmenuTop, setOpenSubmenuTop] = useState(0);
-  const [openSubmenuSide, setOpenSubmenuSide] = useState<"left" | "right">("right");
+  const submenuRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<CSSProperties>({});
+  const [enterSubmenu, setEnterSubmenu] = useState(false);
 
-  useEffect(() => {
+  const nested = onBack !== undefined;
+  const navigationItems = () => Array.from(scrollRef.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+  useLayoutEffect(() => {
     if (!autoFocus || menuRef.current?.contains(document.activeElement)) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    menuRef.current?.focus();
-  }, [autoFocus]);
+    const target = nested ? navigationItems()[0] ?? menuRef.current : menuRef.current;
+    target?.focus({ preventScroll: true });
+  }, [autoFocus, nested]);
 
-  const navigationItems = () => actions.some(action => action.type === "scroll-actions")
-      ? Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(':scope > button[role="menuitem"], :scope > .context-menu__scroll-actions button[role="menuitem"]') ?? [])
-      : itemRefs.current;
-  const focusItem = (startIndex: number, direction: 1 | -1) => {
-    const items = navigationItems();
-    const itemCount = items.length;
-
-    if (itemCount === 0) {
-      return;
-    }
-
-    for (let offset = 1; offset <= itemCount; offset += 1) {
-      const nextIndex = (startIndex + offset * direction + itemCount) % itemCount;
-      const candidate = items[nextIndex];
-
-      if (candidate && !candidate.disabled) {
-        candidate.focus();
-        return;
-      }
-    }
-  };
-
-  const openSubmenu = (index: number) => {
-    const anchor = itemRefs.current[index];
-    const menuRect = menuRef.current?.getBoundingClientRect();
-    const anchorRect = anchor?.getBoundingClientRect();
-    const nextSubmenu = actions[index]?.type === "submenu" ? actions[index] : null;
-    const submenuHeight = nextSubmenu
-      ? nextSubmenu.actions.reduce(
-          (total, action) => total + getActionHeight(action),
-          MENU_VERTICAL_PADDING,
-        ) + MENU_VERTICAL_PADDING
-      : 0;
-    const submenuWidth = MENU_WIDTH;
-    const spaceRight =
-      typeof window === "undefined" || !anchorRect
-        ? Number.POSITIVE_INFINITY
-        : window.innerWidth - anchorRect.right - SUBMENU_GAP - VIEWPORT_PADDING;
-    const spaceLeft =
-      typeof window === "undefined" || !anchorRect
-        ? 0
-        : anchorRect.left - SUBMENU_GAP - VIEWPORT_PADDING;
-    const shouldOpenLeft = spaceRight < submenuWidth && spaceLeft >= submenuWidth;
-    const rawTop = anchor ? anchor.offsetTop - MENU_VERTICAL_PADDING : 0;
-    const viewportTop = menuRect ? menuRect.top + rawTop : rawTop;
-    const overflowBottom =
-      typeof window === "undefined"
-        ? 0
-        : Math.max(0, viewportTop + submenuHeight - (window.innerHeight - VIEWPORT_PADDING));
-    const overflowTop = menuRect
-      ? Math.max(0, VIEWPORT_PADDING - (viewportTop - overflowBottom))
-      : 0;
-
+  function openSubmenu(index: number, keyboard = false) {
+    setEnterSubmenu(keyboard);
     setOpenSubmenuIndex(index);
-    setOpenSubmenuSide(shouldOpenLeft ? "left" : "right");
-    setOpenSubmenuTop(Math.max(
-      menuRect ? VIEWPORT_PADDING - menuRect.top : 0,
-      rawTop - overflowBottom + overflowTop,
-    ));
-  };
+  }
+
+  useLayoutEffect(() => {
+    if (openSubmenuIndex === null) return;
+    const anchor = itemRefs.current[openSubmenuIndex];
+    const level = menuRef.current;
+    const child = submenuRef.current;
+    if (!anchor || !level || !child) return;
+    const place = () => {
+      const rect = level.getBoundingClientRect();
+      const spaceRight = window.innerWidth - rect.right - MENU_INSET;
+      const spaceLeft = rect.left - MENU_INSET;
+      const left = spaceRight < child.offsetWidth + SUBMENU_GAP && spaceLeft > spaceRight;
+      const room = left ? spaceLeft : spaceRight;
+      // If neither side fits, overlap the parent only as far as necessary.
+      const offset = Math.min(SUBMENU_GAP, room - child.offsetWidth);
+      const top = Math.max(MENU_INSET, Math.min(anchor.getBoundingClientRect().top - 4,
+        window.innerHeight - child.offsetHeight - MENU_INSET));
+      setPlacement({ [left ? "right" : "left"]: `calc(100% + ${offset}px)`, top: top - rect.top });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(child);
+    return () => observer.disconnect();
+  }, [openSubmenuIndex]);
 
   const activeSubmenu =
     openSubmenuIndex === null ? null : actions[openSubmenuIndex]?.type === "submenu"
@@ -322,52 +280,41 @@ function ActionContextMenuLevel({
       role="menu"
       aria-label={ariaLabel}
       tabIndex={-1}
-      className="context-menu__list relative grid gap-0.5 outline-none"
-      onContextMenu={(event) => event.preventDefault()}
+      className="context-menu__list relative outline-none"
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
+      onScrollCapture={event => {
+        if (event.target === scrollRef.current) setOpenSubmenuIndex(null);
+      }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        const key = event.key;
+        if (key === "Escape" || (key === "ArrowLeft" && onBack)) {
           event.preventDefault();
           event.stopPropagation();
-          onClose();
-          opener.current?.focus({ preventScroll: true });
-          return;
-        }
-        const activeIndex = navigationItems().findIndex(item => item === document.activeElement);
-
-        if (event.key === "ArrowDown") {
-          event.preventDefault();
-          focusItem(activeIndex < 0 ? -1 : activeIndex, 1);
-          return;
-        }
-
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          focusItem(activeIndex < 0 ? 0 : activeIndex, -1);
-          return;
-        }
-
-        if (event.key === "Home") {
-          event.preventDefault();
-          focusItem(-1, 1);
-          return;
-        }
-
-        if (event.key === "End") {
-          event.preventDefault();
-          focusItem(0, -1);
-          return;
-        }
-
-        if (event.key === "ArrowRight" && activeIndex >= 0) {
-          const actionIndex = itemRefs.current.findIndex(item => item === document.activeElement);
-          const action = actions[actionIndex];
-          if (action?.type === "submenu" && !action.disabled) {
-            event.preventDefault();
-            openSubmenu(actionIndex);
+          if (onBack) onBack();
+          else {
+            onClose();
+            opener.current?.focus({ preventScroll: true });
           }
+          return;
         }
+        if (key === "ArrowRight" || key === "Enter" || key === " ") {
+          const index = itemRefs.current.findIndex(item => item === document.activeElement);
+          if (actions[index]?.type === "submenu") {
+            event.preventDefault();
+            event.stopPropagation();
+            openSubmenu(index, true);
+          }
+          return;
+        }
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOpenSubmenuIndex(null);
+        focusMenuCommand(navigationItems(), key);
       }}
     >
+      <HomeSidebarList scrollRef={scrollRef} label={`${ariaLabel}列表`}>
       {actions.map((action, index) => {
         if (action.type === "separator") {
           return (
@@ -469,6 +416,7 @@ function ActionContextMenuLevel({
                 <ShadcnButton variant="layout" size="layout"
                   key={inlineAction.key}
                   type="button"
+                  aria-pressed={inlineAction.active}
                   aria-label={inlineAction.label}
                   title={inlineAction.label}
                   disabled={inlineAction.disabled}
@@ -676,14 +624,6 @@ function ActionContextMenuLevel({
 
               setOpenSubmenuIndex(null);
             }}
-            onFocus={() => {
-              if (action.type === "submenu" && !action.disabled) {
-                openSubmenu(index);
-                return;
-              }
-
-              setOpenSubmenuIndex(null);
-            }}
             onClick={() => {
               if (action.type === "submenu") {
                 if (!action.disabled) {
@@ -697,7 +637,7 @@ function ActionContextMenuLevel({
             }}
           >
             <span className="flex w-3.5 shrink-0 items-center justify-center">
-              {action.icon ? <action.icon size={MENU_ICON_SIZE} /> : null}
+              {action.icon ? <action.icon size={MENU_ICON_SIZE} color={isActionWithTone(action) ? action.iconColor : undefined} /> : null}
             </span>
             <span className="min-w-0 flex-1 truncate">{action.label}</span>
             <span className="flex shrink-0 items-center gap-2">
@@ -719,24 +659,18 @@ function ActionContextMenuLevel({
           </ShadcnButton>
         );
       })}
+      </HomeSidebarList>
       {activeSubmenu ? (
-        <div
-          className="absolute z-[81]"
-          style={{
-            left:
-              openSubmenuSide === "right"
-                ? `calc(100% + ${SUBMENU_GAP}px)`
-                : undefined,
-            right:
-              openSubmenuSide === "left"
-                ? `calc(100% + ${SUBMENU_GAP}px)`
-                : undefined,
-            top: openSubmenuTop,
-          }}
-        >
-          <PopoverPanel className="context-menu__submenu-panel w-[11rem] rounded-[8px] border p-1 backdrop-blur-[18px]">
+        <div ref={submenuRef} className="absolute z-[81] w-[11rem] max-w-[calc(100vw-24px)]" style={placement}>
+          <PopoverPanel className="context-menu__submenu-panel w-full rounded-[8px] border p-1 backdrop-blur-[18px]">
             <ActionContextMenuLevel
-              actions={activeSubmenu.actions}
+              key={openSubmenuIndex}
+              autoFocus={enterSubmenu}
+              onBack={() => {
+                if (openSubmenuIndex !== null) itemRefs.current[openSubmenuIndex]?.focus({ preventScroll: true });
+                setOpenSubmenuIndex(null);
+              }}
+              actions={groupDangerActions(activeSubmenu.actions)}
               ariaLabel={`${activeSubmenu.label} 子菜单`}
               onClose={onClose}
             />
@@ -745,35 +679,4 @@ function ActionContextMenuLevel({
       ) : null}
     </div>
   );
-}
-
-function getActionHeight(action: ContextMenuAction) {
-  if (action.type === "separator") {
-    return MENU_SEPARATOR_HEIGHT;
-  }
-
-  if (action.type === "quick-actions") {
-    return MENU_QUICK_ACTIONS_HEIGHT;
-  }
-
-  if (action.type === "inline-actions") {
-    const columns = action.columns ?? DEFAULT_INLINE_COLUMNS;
-    return Math.ceil(action.actions.length / Math.max(columns, 1)) * MENU_INLINE_ACTION_ROW_HEIGHT;
-  }
-
-  if (action.type === "grid-actions") {
-    const columns = action.columns ?? DEFAULT_GRID_COLUMNS;
-    const titleHeight = action.title ? MENU_SECTION_LABEL_HEIGHT : 0;
-    return titleHeight + Math.ceil(action.actions.length / Math.max(columns, 1)) * MENU_GRID_ACTION_ROW_HEIGHT;
-  }
-
-  if (action.type === "scroll-actions") {
-    return Math.min(action.actions.length, action.maxVisibleItems ?? 3) * MENU_ITEM_HEIGHT;
-  }
-
-  if (action.type === "section-label") {
-    return MENU_SECTION_LABEL_HEIGHT;
-  }
-
-  return MENU_ITEM_HEIGHT;
 }

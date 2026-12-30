@@ -1,11 +1,11 @@
 import { Textarea } from "../../ui/shadcn/textarea";
 import "./editor-controls.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PopoverPanel } from "../../ui/components";
 
-const MENU_WIDTH = 256;
-const VIEWPORT_PADDING = 12;
+import { createPortal } from "react-dom";
+import { useContextMenuPosition } from "../../ui/components/useContextMenuPosition";
 
 interface RichEditorAiMenuProps {
   x: number;
@@ -39,7 +39,7 @@ export function RichEditorAiMenu({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented) {
         onClose();
       }
     };
@@ -52,33 +52,18 @@ export function RichEditorAiMenu({
     };
   }, [onClose]);
 
-  const position = useMemo(() => {
-    if (typeof window === "undefined") {
-      return { left: x, top: y };
-    }
-
-    return {
-      left: Math.min(
-        Math.max(VIEWPORT_PADDING, x),
-        Math.max(VIEWPORT_PADDING, window.innerWidth - MENU_WIDTH - VIEWPORT_PADDING),
-      ),
-      top: Math.min(
-        Math.max(VIEWPORT_PADDING, y),
-        Math.max(VIEWPORT_PADDING, window.innerHeight - 124),
-      ),
-    };
-  }, [x, y]);
-
+  const position = useContextMenuPosition(rootRef, x, y, 256);
   const submitDisabled =
     Boolean(disabledReason) || prompt.trim().length === 0;
 
-  return (
+  return createPortal(
     <PopoverPanel
       ref={rootRef}
+      onPointerDown={event => event.stopPropagation()}
       role="dialog"
       aria-label="AI 编辑菜单"
       className="context-menu__panel rich-editor__ai-menu fixed z-[80] w-64 rounded-[8px] border p-1 outline-none backdrop-blur-[18px]"
-      style={position}
+      style={{ ...position, overflowY: "auto" }}
       onContextMenu={(event) => event.preventDefault()}
     >
       <div className="rich-editor__ai-menu-prompt">
@@ -97,6 +82,7 @@ export function RichEditorAiMenu({
 
             if (event.key === "Escape") {
               event.preventDefault();
+              event.stopPropagation();
               onClose();
               return;
             }
@@ -116,6 +102,6 @@ export function RichEditorAiMenu({
           </span>
         </div>
       </div>
-    </PopoverPanel>
+    </PopoverPanel>, document.body,
   );
 }

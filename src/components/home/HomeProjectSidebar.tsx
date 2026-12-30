@@ -118,7 +118,7 @@ export function HomeProjectSidebar({
       <section hidden={modern && directoryTab !== "files"} id={`project-directory-${projectId}-files`} className="project-navigation__section project-navigation__files" aria-label="项目文件导航"><HomeProjectFiles activeFileId={activeFileId} activeRelativePath={activeRelativePath} fileScope={{ workspaceRoot, projectId: project.id, rootPath: project.rootPath, name: project.name }} documents={documents} filter={{ query, tagId: selectedTagId }} /></section>
     </div>
     {!modern ? <HomeSidebarFooter /> : null}
-    {menu ? <ActionContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} actions={[
+    {menu ? <ActionContextMenu ariaLabel="记录操作" x={menu.x} y={menu.y} onClose={() => setMenu(null)} actions={[
       { label: isPinned(menu.id) ? "取消置顶" : "置顶", icon: isPinned(menu.id) ? PinOff : Pin, onSelect: () => togglePin(menu.id) },
       { label: "重命名", icon: Pencil, disabled: !onRenameRecord, onSelect: () => setEditing({ id: menu.id, title: records.find(record => record.id === menu.id)?.title ?? "" }) },
       { label: "删除记录", icon: Trash2, tone: "danger", disabled: !onDeleteRecord, onSelect: () => { void onDeleteRecord?.(menu.id).catch(error => pushToast({ tone: "error", title: "删除记录失败", detail: String(error) })); } },

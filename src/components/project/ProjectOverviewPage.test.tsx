@@ -528,7 +528,7 @@ describe("ProjectOverviewPage", () => {
 
     const record = await screen.findByRole("button", { name: /目标记录/ });
     fireEvent.contextMenu(record, { clientX: 64, clientY: 96 });
-    fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除记录" }));
 
     await waitFor(() => {
       expect(projectMindApi.projectRecordDelete).toHaveBeenCalledWith({ noteId: 7 });

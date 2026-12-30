@@ -8,6 +8,13 @@
 
 .dsh-ui-host [data-mind-scroll-edges] { mask-image: linear-gradient(to bottom, rgba(0,0,0,var(--dsh-edge-top)) 0, black var(--dsh-edge-height), black calc(100% - var(--dsh-edge-height)), rgba(0,0,0,var(--dsh-edge-bottom)) 100%); }
 
+/* WebView can omit backdrop blur. Keep the surface opaque behind the scrolling
+   list, including the footer and the areas exposed by its edge fades. */
+.dsh-ui-host:is([data-dsh-component-host], .dsh-ui-portals) {
+  --dsw-menu-surface-fill: var(--dsw-alias-bg-layer-2);
+  --dsw-menu-backdrop-filter: none;
+}
+
 /* Model selection sits beside the send action in the original input toolbar. */
 .dsh-ui-host .mind-model-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(240px, 42vw); padding: 5px 7px; border: 0; border-radius: 6px; color: var(--dsw-alias-label-secondary); background: transparent; font: inherit; font-size: 13px; cursor: pointer; transition: background-color 150ms ease; }
 .dsh-ui-host .mind-model-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); }
@@ -16,8 +23,10 @@
 .dsh-ui-host .mind-model-trigger__label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dsh-ui-host .mind-model-trigger__chevron { display: inline-flex; flex: none; transition: transform 150ms ease; }
 .dsh-ui-host .mind-model-trigger__chevron[data-open="true"] { transform: rotate(180deg); }
-.dsh-ui-host .mind-model-menu { min-width: 220px; max-width: min(340px, calc(100vw - 24px)); }
+.dsh-ui-host .mind-model-menu { background-color: var(--dsw-menu-surface-fill); min-width: min(220px, calc(100vw - 24px)); max-width: min(340px, calc(100vw - 24px)); }
 .dsh-ui-host .mind-model-menu > [role="presentation"]:not(:last-child) { max-height: min(320px, 55vh); overflow-y: auto; }
+.dsh-ui-host .mind-model-option { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-ui-host .mind-model-option__provider { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .dsh-ui-host .mind-model-menu [role="alert"] { white-space: normal; color: var(--dsw-alias-state-error-primary); }
 @media (prefers-reduced-motion: reduce) { .dsh-ui-host .mind-model-trigger, .dsh-ui-host .mind-model-trigger__chevron { transition: none; } }
 /* Keep the model directory compact, including its provider headings. */

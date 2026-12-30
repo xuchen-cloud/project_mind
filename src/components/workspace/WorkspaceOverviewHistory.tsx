@@ -328,7 +328,7 @@ export function WorkspaceOverviewHistory({
               },
             },
             {
-              label: "删除",
+              label: "删除记录",
               icon: Trash2,
               tone: "danger",
               onSelect: () => {

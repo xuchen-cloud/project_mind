@@ -910,6 +910,12 @@ export function ProjectSidebar({
                         event.preventDefault();
                         onFocusRecord?.(record.id);
                       }}
+                      onKeyDown={event => {
+                        if (isEditingRecord || (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))) return;
+                        event.preventDefault();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setRecordContextMenu({ recordId: record.id, x: rect.left + 12, y: rect.bottom + 6 });
+                      }}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         if (isEditingRecord) {
@@ -1108,7 +1114,7 @@ export function ProjectSidebar({
               onSelect: () => { setRecordContextMenu(null); openMove({ kind: "record", id: contextMenuRecord.id }); },
             },
             {
-              label: "删除",
+              label: "删除记录",
               icon: Trash2,
               tone: "danger",
               onSelect: () => {
@@ -1123,7 +1129,7 @@ export function ProjectSidebar({
 
       {/* Context Menu */}
       {contextMenuDocument && contextMenu ? (
-        <FileContextMenuPanel x={contextMenu.x} y={contextMenu.y} menuRef={contextMenuRef}>
+        <FileContextMenuPanel x={contextMenu.x} y={contextMenu.y} menuRef={contextMenuRef} onClose={() => setContextMenu(null)}>
           <div className="grid gap-0.5">
             {contextMenu.items.length > 1 ? <DocumentContextMenuAction icon={<Trash2 size={14} />}
               label={`删除所选 ${contextMenu.items.length} 项`} danger disabled={navigationTrash.busy || editingDocument !== null}
@@ -1181,6 +1187,7 @@ export function ProjectSidebar({
                 toggleDocumentStar(contextMenuDocument);
               }}
             />
+            <div role="separator" className="my-0.5 h-px bg-border" />
             <DocumentContextMenuAction
               icon={<Trash2 size={14} />}
               label="删除"

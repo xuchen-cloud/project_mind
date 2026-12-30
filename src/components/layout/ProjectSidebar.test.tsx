@@ -400,11 +400,9 @@ describe("ProjectSidebar", () => {
   });
 
   it("portals the file menu outside transformed ancestors and clamps its measured dimensions", async () => {
-    const originalRect = HTMLElement.prototype.getBoundingClientRect;
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("aria-label") === "文件操作"
-        ? { width: 240, height: 210, left: 0, top: 0, right: 240, bottom: 210, x: 0, y: 0, toJSON() {} }
-        : originalRect.call(this);
+    // The entry animation scales getBoundingClientRect(), so menus use the unscaled layout height.
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("aria-label") === "文件操作" ? 210 : 0;
     });
     try {
       const view = renderWithProviders(<div style={{ transform: "translateX(120px)" }}><ProjectSidebar filesOnly resident
@@ -417,7 +415,7 @@ describe("ProjectSidebar", () => {
       expect(await within(menu).findByPlaceholderText("新增标签")).toBeInTheDocument();
       fireEvent.keyDown(window, { key: "Escape" });
       expect(menu).not.toBeInTheDocument();
-    } finally { rect.mockRestore(); }
+    } finally { height.mockRestore(); }
   });
 
   it("chooses a sidebar file version without also opening the latest file", async () => {

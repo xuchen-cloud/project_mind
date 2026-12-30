@@ -2,7 +2,6 @@ import { Button as LayoutButton } from "../../ui/shadcn/button";
 import { Input as LayoutInput } from "../../ui/shadcn/input";
 import { withWorkspaceBinding } from "../../lib/workspace-operation";
 import { useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2 } from "lucide-react";
 import type { DocumentTagRecord } from "../../lib/types";
@@ -65,17 +64,24 @@ export function SidebarTagItem({ tag, projectId, selected, onSelect, appearance 
     </div> : <LayoutButton variant="layout" size="layout" ref={rowRef} type="button" className={appearance === "chip" ? "entity-tag-chip entity-tag-chip--interactive" : `home-side__item ${selected ? "is-active" : ""}`}
       aria-pressed={appearance === "chip" ? selected : undefined}
       disabled={busy} title={tag.label} onClick={() => onSelect(tag.id)}
+      onKeyDown={event => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        if (busy) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        setMenu({ x: rect.left + 12, y: rect.bottom + 6 });
+      }}
       onContextMenu={event => {
         event.preventDefault();
         if (busy) return;
-        setMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 148)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 88)) });
+        setMenu({ x: event.clientX, y: event.clientY });
       }}>
       {appearance === "chip" ? <span>#{tag.label}</span> : <><span className="home-side__hash">#</span><span>{tag.label}</span></>}
     </LayoutButton>}
-    {menu ? createPortal(<ActionContextMenu {...menu} ariaLabel="标签操作"
+    {menu ? <ActionContextMenu {...menu} compact ariaLabel="标签操作"
       onClose={() => { setMenu(null); rowRef.current?.focus(); }} actions={[
         { label: "编辑标签", icon: Pencil, disabled: busy, onSelect: () => { setLabel(tag.label); setEditing(true); } },
         { label: "删除标签", icon: Trash2, tone: "danger", disabled: busy, onSelect: () => { void commit(true); } },
-      ]} />, document.body) : null}
+      ]} /> : null}
   </>;
 }

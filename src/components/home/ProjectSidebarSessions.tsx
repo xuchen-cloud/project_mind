@@ -43,7 +43,7 @@ function ScopedSessions({ presentation = "sidebar", workspaceRoot, projectId, qu
   const loading = enabled && (binding.isPending || summaries.isFetching);
   const [opening, setOpening] = useState(false);
   const [busyLabel, setBusyLabel] = useState("正在打开会话");
-  const [menu, setMenu] = useState<{ session: Session; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null);
   const [editing, setEditing] = useState<{ session: Session; title: string } | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
@@ -52,6 +52,17 @@ function ScopedSessions({ presentation = "sidebar", workspaceRoot, projectId, qu
   const scopeLabel = projectId === null ? "工作区" : "项目";
   const scopeKey = dshProjectRunKey(workspaceRoot, projectId);
   const sessionRuns = useAgentPanelStore(state => state.sessionsByProject[scopeKey]);
+  const latestSessions = useRef({ sessions, sessionRuns });
+  latestSessions.current = { sessions, sessionRuns };
+  const menuSession = menu ? sessions.find(session => session.id === menu.sessionId) : null;
+  const deletingSession = deleting ? sessions.find(session => session.id === deleting.id) : null;
+  const isRunning = (session: Session) => sessionRuns ? !!sessionRuns[session.id] : !!session.running;
+
+  useEffect(() => {
+    if (menu && !menuSession) setMenu(null);
+    if (deleting && !deletingSession) setDeleting(null);
+  }, [menu, menuSession, deleting, deletingSession]);
+
 
   useLayoutEffect(() => {
     active.current = enabled;
@@ -97,6 +108,14 @@ function ScopedSessions({ presentation = "sidebar", workspaceRoot, projectId, qu
 
   async function manage(session: Session, change: ProjectSessionAction) {
     if (!active.current || action.current) return;
+    const current = latestSessions.current.sessions.find(item => item.id === session.id);
+    if (!current) {
+      setError({ message: "会话已移除", retry: () => { void load(); } });
+      return;
+    }
+    const runs = latestSessions.current.sessionRuns;
+    if ((change.kind === "archive" || change.kind === "delete") && (runs ? !!runs[current.id] : current.running)) return;
+    session = current;
     const controller = new AbortController();
     action.current = controller;
     setOpening(true);
@@ -160,24 +179,31 @@ function ScopedSessions({ presentation = "sidebar", workspaceRoot, projectId, qu
       {visible.map(session => editing?.session.id === session.id ? <LayoutInput data-appearance="layout" key={session.id} autoFocus aria-label="重命名会话" className="home-side__rename"
         value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })}
         onBlur={() => { const title = editing.title.trim(); if (title && title !== session.title) void manage(session, { kind: "rename", title }); else setEditing(null); }}
-        onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setEditing(null); } else if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} /> : <LayoutButton variant="layout" size="layout" key={session.id} type="button" className={`home-side__item ${session.id === activeSessionId ? "is-active" : ""}`} aria-current={session.id === activeSessionId ? "true" : undefined} title={session.title || "新会话"}
+        onKeyDown={event => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === "Escape") { event.preventDefault(); setEditing(null); } else if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} /> : <LayoutButton variant="layout" size="layout" key={session.id} type="button" className={`home-side__item ${session.id === activeSessionId ? "is-active" : ""}`} aria-current={session.id === activeSessionId ? "true" : undefined} title={session.title || "新会话"}
         disabled={opening} onClick={() => { void open(session); }}
-        onContextMenu={event => { event.preventDefault(); if (!opening) setMenu({ session, x: event.clientX, y: event.clientY }); }}>
+        onContextMenu={event => { event.preventDefault(); if (!opening) { event.currentTarget.focus({ preventScroll: true }); setMenu({ sessionId: session.id, x: event.clientX, y: event.clientY }); } }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || opening || !(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          setMenu({ sessionId: session.id, x: rect.left + 12, y: rect.top + rect.height / 2 });
+        }}>
         {presentation === "history" ? null : <AiChatIcon size={12} />}<span className="min-w-0 flex-1 truncate">{session.title || "新会话"}</span>
-        {(sessionRuns ? !!sessionRuns[session.id] : session.running) ? <LoaderCircle size={14} role="status" aria-label="运行中" aria-hidden={false} className="home-side__running spin" /> : null}
+        {isRunning(session) ? <LoaderCircle size={14} role="status" aria-label="运行中" aria-hidden={false} className="home-side__running shrink-0 spin" /> : null}
         {session.pinned ? <ListPinIndicator /> : null}
       </LayoutButton>)}
       {enabled && !loading && !displayedError && !visible.length ? <p className="home-side__empty">{needle ? "没有匹配的会话" : "暂无会话"}</p> : null}
     </HomeSidebarList>
-    {menu ? createPortal(<ActionContextMenu x={menu.x} y={menu.y} ariaLabel="会话操作" onClose={() => setMenu(null)} actions={[
-      { label: "重命名", icon: Pencil, onSelect: () => setEditing({ session: menu.session, title: menu.session.title }) },
-      { label: menu.session.pinned ? "取消置顶" : "置顶", icon: menu.session.pinned ? PinOff : Pin, onSelect: () => void manage(menu.session, { kind: menu.session.pinned ? "unpin" : "pin" }) },
-      { label: "分叉会话", icon: GitFork, onSelect: () => void manage(menu.session, { kind: "fork", childSessionId: `session-${crypto.randomUUID()}` }) },
-      { label: "归档", icon: Archive, disabled: !!(sessionRuns ? !!sessionRuns[menu.session.id] : menu.session.running), onSelect: () => void manage(menu.session, { kind: "archive" }) },
-      { label: "删除", icon: Trash2, tone: "danger", disabled: !!(sessionRuns ? !!sessionRuns[menu.session.id] : menu.session.running), onSelect: () => setDeleting(menu.session) },
+    {menu && menuSession ? createPortal(<ActionContextMenu x={menu.x} y={menu.y} ariaLabel="会话操作" onClose={() => setMenu(null)} actions={[
+      { label: menuSession.pinned ? "取消置顶" : "置顶", icon: menuSession.pinned ? PinOff : Pin, onSelect: () => void manage(menuSession, { kind: menuSession.pinned ? "unpin" : "pin" }) },
+      { label: "重命名", icon: Pencil, onSelect: () => setEditing({ session: menuSession, title: menuSession.title }) },
+      { label: "分叉会话", icon: GitFork, onSelect: () => void manage(menuSession, { kind: "fork", childSessionId: `session-${crypto.randomUUID()}` }) },
+      ...(isRunning(menuSession) ? [{ type: "section-label" as const, label: "运行中，暂不可归档或删除" }] : []),
+      { label: "归档", icon: Archive, disabled: isRunning(menuSession), onSelect: () => void manage(menuSession, { kind: "archive" }) },
+      { label: "删除", icon: Trash2, tone: "danger", disabled: isRunning(menuSession), onSelect: () => setDeleting(menuSession) },
     ]} />, document.body) : null}
-    <Dialog open={!!deleting} title="删除会话" onClose={() => setDeleting(null)} footer={<>
-      <Button onClick={() => setDeleting(null)}>取消</Button><Button variant="danger" onClick={() => { if (deleting) void manage(deleting, { kind: "delete" }); }}>删除</Button>
-    </>}>{deleting ? <p>删除“{deleting.title || "新会话"}”？会话将从当前范围移除，历史文件保留。</p> : null}</Dialog>
+    <Dialog open={!!deletingSession} title="删除会话" onClose={() => setDeleting(null)} footer={<>
+      <Button onClick={() => setDeleting(null)}>取消</Button><Button variant="danger" disabled={!deletingSession || isRunning(deletingSession)} onClick={() => { if (deletingSession) void manage(deletingSession, { kind: "delete" }); }}>删除</Button>
+    </>}>{deletingSession ? <><p>删除“{deletingSession.title || "新会话"}”？会话将从当前范围移除，历史文件保留。</p>{isRunning(deletingSession) ? <p className="text-caption text-text-muted">运行中，暂不可删除</p> : null}</> : null}</Dialog>
   </section>;
 }

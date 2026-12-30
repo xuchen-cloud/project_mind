@@ -1,6 +1,6 @@
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, CopyPlus, RefreshCw, Search, Volume2, X } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, CopyPlus, Pencil, RefreshCw, Search, Volume2, X } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { VoiceRecordLookup, VoiceTranscriptCursor, VoiceTranscriptPage, VoiceSpeaker, VoiceSpeakerTurn } from "../../lib/voice-types";
 import type { ContactRecord } from "../../lib/types";
@@ -50,7 +50,7 @@ function overlappingSpeakers(node: SpeakerInterval | null, start: number, end: n
   overlappingSpeakers(node.right, start, end, ids);
 }
 
-function SpeakerContactSelector({ speaker, busy, onLink }: { speaker: VoiceSpeaker; busy: boolean; onLink: (contactId: number | null) => Promise<boolean> }) {
+function SpeakerContactSelector({ speaker, busy, compact = false, onLink }: { speaker: VoiceSpeaker; busy: boolean; compact?: boolean; onLink: (contactId: number | null) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<ContactRecord | null>(null);
@@ -65,7 +65,7 @@ function SpeakerContactSelector({ speaker, busy, onLink }: { speaker: VoiceSpeak
     if (await onLink(contactId)) { setSelected(null); setOpen(false); }
   }
   return <div className="grid w-full gap-2 text-caption text-text-muted">
-    {speaker.contactId !== null ? <p>{speaker.association === "automatic" ? "自动匹配联系人" : "已关联联系人"}：{speaker.name}</p> : null}
+    {!compact && speaker.contactId !== null ? <p>{speaker.association === "automatic" ? "自动匹配联系人" : "已关联联系人"}：{speaker.name}</p> : null}
     {speaker.contactId !== null ? <p>修改自定义名称将解除联系人关联。</p> : null}
     {!speaker.voiceprintReady ? <p>声音样本不足，仅关联本次记录</p> : null}
     <div className="flex flex-wrap gap-2">
@@ -79,6 +79,25 @@ function SpeakerContactSelector({ speaker, busy, onLink }: { speaker: VoiceSpeak
       {selected ? <div className="flex flex-wrap items-center gap-2"><span>已选择：{selected.name}</span><Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void confirm(selected.id)}>{speaker.voiceprintReady ? "确认并记住声音" : "确认关联本次记录"}</Button></div> : null}
       {contactsQuery.data?.length === 0 ? <p>可在设置 → 联系人中新增联系人。</p> : null}
     </div> : null}
+  </div>;
+}
+
+function SpeakerEditor({ speaker, children }: { speaker: VoiceSpeaker; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const editorId = useId();
+  return <div className="voice-speaker">
+    <div className="voice-speaker__summary">
+      <div className="voice-speaker__identity">
+        <span className="voice-speaker__name">{speaker.name}</span>
+        {speaker.contactId !== null && <span className="text-caption text-text-muted">{speaker.association === "automatic" ? "自动匹配联系人" : "已关联联系人"}</span>}
+      </div>
+      <Button size="sm" variant="ghost" aria-label={`${open ? "收起" : "编辑"}说话人${speaker.id}`} aria-expanded={open} aria-controls={editorId} onClick={() => setOpen(current => !current)}>
+        <Pencil size={14} aria-hidden="true" />{open ? "收起" : "编辑"}
+      </Button>
+    </div>
+    <div id={editorId} className="voice-speaker__editor" data-open={open} aria-hidden={!open} inert={!open}>
+      <div className="voice-speaker__editor-inner"><div className="voice-speaker__form">{children}</div></div>
+    </div>
   </div>;
 }
 
@@ -452,12 +471,17 @@ function RecordPanel({ target: requestedTarget, visible = true, sourceTimeMs, so
     {["pending", "running"].includes(diarizationQuery.data?.status ?? "") ? <p role="status" className="mt-2 text-caption text-text-muted">{diarizationQuery.data?.status === "running" ? "正在本地区分说话人…" : "等待本地区分说话人（本地转写优先）"}</p> : null}
     {diarizationQuery.data?.status === "ready" ? <div className="mt-2 grid gap-2">
       {diarizationQuery.data.speakers.length === 0 ? <p className="text-caption text-text-muted">未检测到说话人</p> : null}
-      <p className="text-caption text-text-muted">{modern ? "修改名称会同步更新本次录音的说话人标签。" : "名称用于此录音的全部转写标签，不修改原始转写；一段可能包含多位说话人。"}</p>
-      {diarizationQuery.data.speakers.map((speaker) => <div key={`${diarizationQuery.data?.sessionId}:${speaker.id}`} className="voice-speaker flex flex-wrap items-end gap-2">
-        <label className="grid gap-1 text-caption text-text-muted"><span>说话人{speaker.id}的名称</span><TextField value={speakerDrafts[speaker.id] ?? speaker.name} onChange={(event) => setSpeakerDrafts((current) => ({ ...current, [speaker.id]: event.target.value }))} /></label>
-        <Button size="sm" variant="secondary" disabled={speakerBusy || speakerDrafts[speaker.id] === undefined} onClick={() => void renameSpeaker(speaker.id, speakerDrafts[speaker.id] ?? speaker.name)} aria-label={`保存说话人${speaker.id}`}>{modern ? "保存" : `保存说话人${speaker.id}`}</Button>
-        <SpeakerContactSelector speaker={speaker} busy={speakerBusy} onLink={(contactId) => linkSpeakerContact(speaker.id, contactId)} />
-      </div>)}
+      {!modern && <p className="text-caption text-text-muted">名称用于此录音的全部转写标签，不修改原始转写；一段可能包含多位说话人。</p>}
+      {diarizationQuery.data.speakers.map((speaker) => {
+        const form = <>
+          <label className="grid gap-1 text-caption text-text-muted"><span>说话人{speaker.id}的名称</span><TextField value={speakerDrafts[speaker.id] ?? speaker.name} onChange={(event) => setSpeakerDrafts((current) => ({ ...current, [speaker.id]: event.target.value }))} /></label>
+          <Button size="sm" variant="secondary" disabled={speakerBusy || speakerDrafts[speaker.id] === undefined} onClick={() => void renameSpeaker(speaker.id, speakerDrafts[speaker.id] ?? speaker.name)} aria-label={`保存说话人${speaker.id}`}>{modern ? "保存" : `保存说话人${speaker.id}`}</Button>
+          <SpeakerContactSelector speaker={speaker} busy={speakerBusy} compact={modern} onLink={(contactId) => linkSpeakerContact(speaker.id, contactId)} />
+        </>;
+        const key = `${diarizationQuery.data?.sessionId}:${speaker.id}`;
+        return modern ? <SpeakerEditor key={key} speaker={speaker}>{form}</SpeakerEditor>
+          : <div key={key} className="voice-speaker flex flex-wrap items-end gap-2">{form}</div>;
+      })}
     </div> : null}
     {speakerError || diarizationQuery.data?.error || diarizationQuery.error || speakerModelQuery.error ? <p role="alert" className="mt-2 text-caption text-danger">{speakerError || diarizationQuery.data?.error || String(diarizationQuery.error ?? speakerModelQuery.error)}</p> : null}
     {diarizationQuery.isError ? <Button size="sm" variant="secondary" onClick={() => void diarizationQuery.refetch()}>重新读取说话人状态</Button> : null}

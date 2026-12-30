@@ -130,6 +130,30 @@ describe("VoiceRecordPanel", () => {
       return copy;
     }
 
+    it("说话人默认紧凑展示，按需编辑并在收起后保留草稿与关联提醒", async () => {
+      mocks.diarizationGet.mockResolvedValue({ sessionId: "session-one", revision: 1, status: "ready", error: null,
+        speakers: [{ id: 1, name: "小明", contactId: 9, association: "automatic", voiceprintReady: true }], turns: [] });
+      openReader();
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "说话人" }));
+      const edit = await screen.findByRole("button", { name: "编辑说话人1" });
+      expect(edit).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("textbox", { name: "说话人1的名称" })).not.toBeInTheDocument();
+      expect(screen.getByText("自动匹配联系人")).toBeInTheDocument();
+      expect(mocks.speakerLinkContact).not.toHaveBeenCalled();
+      fireEvent.click(edit);
+      expect(screen.getByRole("button", { name: "收起说话人1" })).toHaveAttribute("aria-expanded", "true");
+      expect(screen.queryByRole("button", { name: "编辑说话人1" })).not.toBeInTheDocument();
+      const input = screen.getByRole("textbox", { name: "说话人1的名称" });
+      expect(screen.getByText("修改自定义名称将解除联系人关联。")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "确认并记住声音" })).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "小红" } });
+      fireEvent.click(screen.getByRole("button", { name: "收起说话人1" }));
+      expect(screen.getByRole("button", { name: "编辑说话人1" })).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("textbox", { name: "说话人1的名称" })).not.toBeInTheDocument();
+      fireEvent.click(edit);
+      expect(screen.getByRole("textbox", { name: "说话人1的名称" })).toHaveValue("小红");
+    });
+
     it("优先展示纪要，切换原文、搜索、定位和收起均保留播放器", async () => {
       mocks.transcriptList.mockResolvedValue({ segments: [
         { id: "s1", startMs: 1000, endMs: 5000, text: "安排下周会议。" },

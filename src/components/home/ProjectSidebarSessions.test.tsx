@@ -338,7 +338,7 @@ it("offers the standard session context menu and commits an inline rename", asyn
   fireEvent.contextMenu(await screen.findByRole("button", { name: "Alpha 方案" }), { clientX: 40, clientY: 70 });
   const menu = screen.getByRole("menu", { name: "会话操作" });
   expect(menu.closest(".context-menu__panel")).not.toBeNull();
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["重命名", "置顶", "分叉会话", "归档", "删除"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["置顶", "重命名", "分叉会话", "归档", "删除"]);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "重命名" }));
   const field = screen.getByRole("textbox", { name: "重命名会话" });
   fireEvent.change(field, { target: { value: "新标题" } });
@@ -553,4 +553,71 @@ it("refreshes a reopened history page even while its previous result is cached",
   view.rerender(history);
   expect(await screen.findByTitle("刚创建的会话")).toBeVisible();
   expect(screen.queryByTitle("Alpha 方案")).toBeNull();
+});
+
+
+it.each(["sidebar", "history"] as const)("opens %s session menus by keyboard and restores focus on Escape", async (presentation) => {
+  render(component({ presentation }));
+  const row = await screen.findByRole("button", { name: "Alpha 方案" });
+  row.focus();
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  const menu = screen.getByRole("menu", { name: "会话操作" });
+  expect(within(menu).getAllByRole("menuitem")[0]).toHaveTextContent("置顶");
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(row).toHaveFocus();
+  fireEvent.keyDown(row, { key: "ContextMenu" });
+  expect(screen.getByRole("menu", { name: "会话操作" })).toBeInTheDocument();
+  expect(api.open).not.toHaveBeenCalled();
+});
+
+it("updates an open menu from current summaries and explains running restrictions", async () => {
+  render(component());
+  fireEvent.contextMenu(await screen.findByTitle("Alpha 方案"));
+  api.summaries.mockResolvedValue([{ ...saved[0], pinned: true, running: true }]);
+  act(() => window.dispatchEvent(new CustomEvent("mind:dsh-sessions-changed", { detail: { projectId: 7 } })));
+  expect(await screen.findByRole("menuitem", { name: "取消置顶" })).toBeInTheDocument();
+  expect(screen.getByText("运行中，暂不可归档或删除")).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "归档" })).toBeDisabled();
+  expect(screen.getByRole("menuitem", { name: "删除" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("menuitem", { name: "取消置顶" }));
+  await waitFor(() => expect(api.manage).toHaveBeenCalledWith(expect.objectContaining({ action: { kind: "unpin" } })));
+});
+
+it("prevents a pending deletion once the session starts running and removes stale menus", async () => {
+  render(component());
+  fireEvent.contextMenu(await screen.findByTitle("Alpha 方案"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+  act(() => useAgentPanelStore.getState().setSessionRuns("/workspace", 7, { alpha: true }));
+  const dialog = screen.getByRole("dialog", { name: "删除会话" });
+  expect(within(dialog).getByRole("button", { name: "删除" })).toBeDisabled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+  expect(api.manage).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  fireEvent.contextMenu(screen.getByTitle("Alpha 方案"));
+  api.summaries.mockResolvedValue([]);
+  act(() => window.dispatchEvent(new CustomEvent("mind:dsh-sessions-changed", { detail: { projectId: 7 } })));
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  expect(api.manage).not.toHaveBeenCalled();
+});
+
+it("keeps an inline rename during composition and exposes full long or empty titles with status markers", async () => {
+  const title = "很长的会话标题".repeat(30);
+  api.summaries.mockResolvedValue([{ id: "alpha", title, running: true, pinned: true }, { id: "empty", title: "", running: false }]);
+  render(component({ presentation: "history" }));
+  const row = await screen.findByTitle(title);
+  expect(within(row).getByLabelText("已置顶")).toBeInTheDocument();
+  expect(within(row).getByRole("status", { name: "运行中" })).toBeInTheDocument();
+  expect(screen.getByTitle("新会话")).toBeVisible();
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: "重命名" }));
+  const field = screen.getByRole("textbox", { name: "重命名会话" });
+  fireEvent.change(field, { target: { value: "输入中的新名称" } });
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  expect(field).toHaveFocus();
+  expect(api.manage).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+  expect(api.manage).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(api.manage).not.toHaveBeenCalled();
 });

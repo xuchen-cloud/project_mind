@@ -381,7 +381,7 @@ describe("WorkspaceOverviewHistory", () => {
     );
 
     fireEvent.contextMenu(screen.getByRole("button", { name: /已有记录/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /删除/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除记录" }));
 
     expect(onDeleteRecord).toHaveBeenCalledWith(7);
   });

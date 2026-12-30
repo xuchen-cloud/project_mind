@@ -37,3 +37,14 @@ it("pins through the real menu, preserves existing order within partitions and s
   fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
   expect(onDeleteTodo).toHaveBeenCalledWith(3);
 });
+
+it("shows readable one-click priority options and the current priority in its menu", () => {
+  render(<QueryClientProvider client={new QueryClient()}><TodoList workspaceRoot="/one" todos={todos} expandedTodoIds={new Set()} onToggleExpanded={vi.fn()} emptyText="empty" onToggleStatus={vi.fn()} onUpdatePriority={vi.fn()} onUpdateContent={vi.fn()} onAddProgress={vi.fn()} onUpdateProgress={vi.fn()} onDeleteProgress={vi.fn()} onDeleteTodo={vi.fn()} /></QueryClientProvider>);
+  fireEvent.contextMenu(document.getElementById("todo-1")!);
+  expect(screen.getByText("优先级")).toBeVisible();
+  const selected = screen.getByRole("menuitem", { name: "不紧急但重要" });
+  expect(selected).toHaveAttribute("data-selected", "true");
+  expect(selected.querySelector(".lucide-check")).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "紧急且重要" })).toBeEnabled();
+  expect(screen.getByRole("menu")).not.toHaveTextContent(/P[1-4]/);
+});

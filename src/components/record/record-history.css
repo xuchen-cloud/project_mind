@@ -20,3 +20,44 @@
   line-height: var(--type-label-line);
 }
 .mind-modern .record-history__version[aria-pressed="true"] { background: var(--secondary); border-color: var(--color-border); }
+
+.mind-modern .record-history-dialog [data-slot="dialog-header"],
+.mind-modern .record-history-dialog [data-slot="dialog-footer"] { flex-shrink: 0; }
+.mind-modern .record-history-dialog [data-slot="dialog-footer"] {
+  flex-wrap: wrap;
+  max-height: 45dvh;
+  overflow-y: auto;
+}
+.mind-modern .record-history__body { overflow-y: auto; }
+.mind-modern .record-history__capacity {
+  margin-bottom: var(--space-12);
+  color: var(--color-text-soft);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.mind-modern .record-history__capacity summary { width: fit-content; cursor: pointer; }
+.mind-modern .record-history__capacity p { margin-top: var(--space-8); }
+.mind-modern .record-history__comparison {
+  margin-top: var(--space-16);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--color-border);
+}
+.mind-modern .record-history__confirmation { width: 100%; margin-bottom: var(--space-4); }
+.mind-modern .record-history__confirmation > div { flex-wrap: wrap; }
+.mind-modern .record-history__columns { min-height: 200px; }
+
+/* Leave room to read the first paragraph when a short window stacks both panes. */
+@media (max-height: 560px) {
+  .mind-modern .record-history-dialog [data-slot="dialog-description"] { display: none; }
+  .mind-modern .record-history-dialog :is([data-slot="dialog-header"], [data-slot="dialog-footer"], .record-history__body) {
+    padding-block: var(--space-8);
+  }
+  .mind-modern .record-history__body { display: flex; flex-direction: column; }
+  .mind-modern .record-history__body > :not(.record-history__columns) { flex: none; }
+  .mind-modern .record-history__columns { min-height: 148px; }
+}
+@media (max-width: 640px) {
+  .mind-modern .record-history__columns { grid-template-rows: clamp(68px, 19dvh, 150px) minmax(0, 1fr); }
+  .mind-modern .record-history__version { flex-flow: row wrap; justify-content: space-between; align-items: center; }
+  .mind-modern .record-history__version span { white-space: normal; }
+}

@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useLayoutMode } from "../../state/layout-mode";
+import { formatHomeDate, formatRecentTime } from "../../lib/formatters";
 import { RecordListItem } from "./RecordListItem";
 import { createRecordSaveCoordinator, RecordSaveCoordinatorProvider } from "../../lib/record-save-runtime";
 import { recordDocumentApi } from "../../services/recordDocumentApi";
@@ -156,10 +158,10 @@ it("keeps a pinned voice record marker last in the header outside title and acti
   expect(screen.getByRole("img", { name: "语音记录" }).parentElement).toHaveClass("project-history-record__title");
 });
 
-function showHomepage(onOpenFocusPage: () => Promise<void> | void, project = false, onOpenContextMenu = vi.fn()) {
+function showHomepage(onOpenFocusPage: () => Promise<void> | void, project = false, onOpenContextMenu = vi.fn(), overrides: Partial<typeof record> & { isVoice?: boolean } = {}) {
   const client = new QueryClient();
   return render(<QueryClientProvider client={client}>
-    <RecordListItem homepage active record={{ ...record, isVoice: true }}
+    <RecordListItem homepage active record={{ ...record, isVoice: true, ...overrides }}
       scope={project ? { kind: "project", projectId: 3, assetHandlers: {} } : { kind: "workspace" }}
       focused={false} availableTags={[]} busy={false} aiSettings={null} contactMentionOptions={{}}
       scrollParentSelector="body" onOpenFocusPage={onOpenFocusPage} onOpenContextMenu={onOpenContextMenu}
@@ -209,4 +211,43 @@ it("opens the same record menu from the keyboard without navigating", () => {
   fireEvent.contextMenu(row, { clientX: 43, clientY: 52 });
   expect(onMenu).toHaveBeenLastCalledWith({ x: 43, y: 52 }, record.id);
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+afterEach(() => { useLayoutMode.setState({ mode: "classic" }); });
+
+it("modern homepage omits empty voice preview while keeping a genuinely empty regular record hint", () => {
+  useLayoutMode.setState({ mode: "modern" });
+  const voice = showHomepage(vi.fn(), false, vi.fn(), { contentHtml: "<p></p>", contentMarkdown: "" });
+  expect(screen.queryByText("空记录")).not.toBeInTheDocument();
+  expect(voice.container.querySelector(".home-record-preview")).toBeNull();
+  voice.unmount();
+  showHomepage(vi.fn(), false, vi.fn(), { isVoice: false, contentHtml: "<p></p>", contentMarkdown: "" });
+  expect(screen.getByText("空记录")).toBeInTheDocument();
+});
+
+it("modern homepage media previews omit empty hints and attachment text duplication, retaining actual prose", () => {
+  useLayoutMode.setState({ mode: "modern" });
+  const view = showHomepage(vi.fn(), false, vi.fn(), { contentHtml: '<div data-type="attachment" data-title="计划.pdf"><span>FILE</span><strong>计划.pdf</strong><span>附件</span></div>', contentMarkdown: "" });
+  expect(screen.getAllByText("计划.pdf")).toHaveLength(1);
+  expect(screen.queryByText("空记录")).not.toBeInTheDocument();
+  expect(view.container.querySelector(".home-record-preview > p")).toBeNull();
+  view.unmount();
+  const image = showHomepage(vi.fn(), false, vi.fn(), { contentHtml: '<p><img src="https://example.com/image.png" alt="草图" /></p>', contentMarkdown: "" });
+  expect(screen.queryByText("空记录")).not.toBeInTheDocument();
+  expect(image.container.querySelector(".home-record-preview__image")).toBeInTheDocument();
+  expect(image.container.querySelector(".home-record-preview > p")).toBeNull();
+  image.unmount();
+  showHomepage(vi.fn(), false, vi.fn(), { contentHtml: '<p>会议正文</p><div data-type="attachment" data-title="计划.pdf"><strong>计划.pdf</strong></div>', contentMarkdown: "" });
+  expect(screen.getByText("会议正文")).toBeInTheDocument();
+  expect(screen.getAllByText("计划.pdf")).toHaveLength(1);
+});
+
+it("modern homepage shows recent update time with the complete update date as tooltip", () => {
+  useLayoutMode.setState({ mode: "modern" });
+  const updatedAt = new Date(Date.now() - 20_000).toISOString();
+  const view = showHomepage(vi.fn(), false, vi.fn(), { updatedAt });
+  const time = view.container.querySelector("time");
+  expect(time).toHaveTextContent(formatRecentTime(updatedAt));
+  expect(time).toHaveAttribute("dateTime", updatedAt);
+  expect(time).toHaveAttribute("title", formatHomeDate(updatedAt, true));
 });

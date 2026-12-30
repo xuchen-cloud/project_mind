@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pin, PinOff, Trash2 } from "lucide-react";
+import { Flag, Pin, PinOff, Trash2 } from "lucide-react";
 
 import type { InternalReferenceTarget } from "../../lib/internalReferences";
 import type { ContactMentionTarget } from "../../lib/contactMentions";
@@ -217,23 +217,18 @@ export function TodoList({
           onClose={() => setContextMenu(null)}
           actions={[
             { key: "pin", label: isPinned(contextMenuTodo.id) ? "取消置顶" : "置顶", icon: isPinned(contextMenuTodo.id) ? PinOff : Pin, onSelect: () => { togglePin(contextMenuTodo.id); setContextMenu(null); } },
-            {
-              type: "inline-actions",
-              key: "priority",
-              ariaLabel: "优先级",
-              actions: TODO_PRIORITY_OPTIONS.map((option) => ({
-                key: option.value,
-                label: option.optionLabel,
-                active: contextMenuTodo.priority === option.value,
-                swatch: {
-                  color: option.colorValue,
-                  shape: "dot",
-                },
-                onSelect: () => {
-                  void handleUpdatePriority(contextMenuTodo.id, option.value);
-                },
-              })),
-            },
+            { type: "separator", key: "separator-priority" },
+            { type: "section-label", key: "priority-label", label: "优先级" },
+            ...TODO_PRIORITY_OPTIONS.map((option) => ({
+              key: option.value,
+              label: option.label,
+              icon: Flag,
+              iconColor: option.colorValue,
+              selected: contextMenuTodo.priority === option.value,
+              onSelect: () => {
+                void handleUpdatePriority(contextMenuTodo.id, option.value);
+              },
+            })),
             { type: "separator", key: "separator-delete" },
             {
               key: "delete",

@@ -64,3 +64,17 @@ it("navigates the shared tag menu with arrow keys and restores its trigger on Es
   expect(row).toHaveFocus();
   expect(api.projectTagDelete).not.toHaveBeenCalled();
 });
+
+it.each([{ key: "F10", shiftKey: true }, { key: "ContextMenu" }])("opens the compact tag menu with $key and restores focus on Escape", keys => {
+  const { select } = setup(3);
+  const row = screen.getByRole("button", { name: "#原标签" });
+  row.focus();
+  fireEvent.keyDown(row, keys);
+  const menu = screen.getByRole("menu", { name: "标签操作" });
+  expect(menu).toHaveFocus();
+  expect(menu.closest(".context-menu__panel")).toHaveStyle({ width: "140px" });
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(row).toHaveFocus();
+  expect(select).not.toHaveBeenCalled();
+});

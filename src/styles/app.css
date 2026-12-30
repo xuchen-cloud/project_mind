@@ -4505,6 +4505,28 @@ textarea {
   box-shadow: var(--shadow-md);
 }
 
+/* Keep nested menus outside their parent's scrolling viewport. */
+.context-menu__list { --home-sidebar: var(--color-bg); }
+.context-menu__list > .home-side__list-frame {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px);
+}
+.context-menu__list > .home-side__list-frame > .home-side__list {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.context-menu__list > .home-side__list-frame > .home-side__list > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 0;
+}
+.context-menu__list > .home-side__list-frame > .home-side__list > div > * { flex: none; }
+.context-menu__list > .home-side__list-frame::before,
+.context-menu__list > .home-side__list-frame::after { right: 0; height: min(16px, 30%); }
+
 /* Shared context-menu baseline: sidebar tags are the visual reference. */
 .context-menu__item {
   display: flex;
