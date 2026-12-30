@@ -95,20 +95,19 @@
   place-items: center;
   min-width: 0;
   padding-inline: var(--space-16);
+  margin: 0;
   color: var(--color-text-primary);
   text-align: center;
-}
-.mind-modern .conversation-welcome__content { display: grid; justify-items: center; gap: var(--space-12); }
-.mind-modern .conversation-welcome img { width: 96px; height: 96px; object-fit: contain; user-select: none; }
-.mind-modern .conversation-welcome h2 {
-  margin: 0;
   font-size: var(--type-headline-size);
   font-weight: var(--weight-subheading);
   line-height: var(--type-headline-line);
 }
-.mind-modern .workspace-right-sidebar .conversation-welcome h2 {
-  font-size: var(--type-title-size);
-  line-height: var(--type-title-line);
+.mind-modern .workspace-right-sidebar .conversation-welcome {
+  flex: 1 0 auto;
+  color: var(--color-text-secondary);
+  font-size: var(--type-reading-size);
+  font-weight: var(--weight-medium);
+  line-height: var(--type-reading-line);
 }
 .mind-modern [data-content-phase="hero"] [data-composer-seat] div:has(> .conversation-welcome) {
   gap: var(--space-24);
@@ -120,9 +119,3 @@
   margin-block-start: 0;
 }
 .mind-modern .workspace-right-sidebar [data-content-phase="hero"] [data-composer-seat] div:has(> .conversation-welcome) { flex: 1; }
-.mind-modern .workspace-right-sidebar .conversation-welcome { flex: 1; min-height: 160px; }
-@media (max-height: 600px) {
-  .mind-modern .conversation-welcome img { width: 64px; height: 64px; }
-  .mind-modern .conversation-welcome__content { gap: var(--space-8); }
-  .mind-modern .workspace-right-sidebar .conversation-welcome { min-height: 116px; }
-}
